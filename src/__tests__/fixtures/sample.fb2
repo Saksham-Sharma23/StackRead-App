@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+<description><title-info><book-title>Пробная книга</book-title></title-info></description>
+<body><title><p>Глава первая</p></title><section><p>Текст с <emphasis>курсивом</emphasis> и сноской<a l:href="#n1" type="note">[1]</a>.</p><image l:href="#pic"/></section></body>
+<body name="notes"><section id="n1"><p>Сноска.</p></section></body>
+<binary id="pic" content-type="image/png">iVBORw0KGgoAAAANSUhEUgAAACgAAAA8CAIAAACb22+3AAAAX0lEQVR4nO3NMQGAMADEwBLlSGd+A+lAzsA95z1XcKc9xR7EaxRr8KpVrMGrVrEGr1rFGrxqFWvwqlWswatWsQavWsUavGoVa/CqVazBq1axBq9axRq8ahVr8Krz8/gD8BgA+OFf+54AAAAASUVORK5CYII=</binary>
+</FictionBook>

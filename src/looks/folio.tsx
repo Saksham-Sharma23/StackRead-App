@@ -1,0 +1,492 @@
+import { memo, useEffect } from 'react'
+import { Pressable, StyleSheet, Text, View } from 'react-native'
+import Animated, {
+  interpolate,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withSequence,
+  withTiming,
+  type SharedValue,
+} from 'react-native-reanimated'
+import { Image } from 'expo-image'
+
+import { cardLabel } from '../components/cardLabel'
+import { thumbUri } from '../storage/paths'
+import { usePageNav } from '../store/pageNav'
+import { useLastRead } from '../store/lastRead'
+import { CARD, type Theme } from '../ui/theme'
+import { usePressAnimation } from '../ui/usePressAnimation'
+import { Duration, Ease, Timing } from '../ui/motion'
+import type { FileFormat } from '../types'
+import { luminance } from './appearance'
+import { Icon } from './Icon'
+import { makeLayout } from './layout'
+import { getShownProgress, setShownProgress } from './shownProgress'
+import {
+  face,
+  type BoardHeaderProps,
+  type FabProps,
+  type GroupHeaderProps,
+  type LookCardProps,
+  type LookFonts,
+  type ReaderBottomProps,
+  type ReaderTopProps,
+  type Skin,
+} from './skin'
+import { cleanTitle } from './text'
+import { useCard } from './useCard'
+
+/**
+ * FOLIO — the Apple-style look, trialled behind its own switch
+ * (Library ⋯ → Folio look). Design: the "StackRead — new look" canvas.
+ *
+ * Built on the shared layout (layout.tsx) for everything it does not redraw —
+ * the sheets, search, empty board — so every menu, sheet and action the other
+ * looks have is here unchanged. What Folio redraws is presentation only:
+ *
+ * - a large "Library" title with one round ⋯ button;
+ * - covers set in type (or the real cover, when the file has one) at the
+ *   shared card slot, so drag-to-reorder maths is untouched (CARD.width + gap);
+ * - a floating Add button that opens the same add / new-group choices;
+ * - a floating reader bar — Back · File ▾ · Group ▾ · ⋯, the same pickers and
+ *   menu as every look — and a bottom capsule with page, progress and the
+ *   group's dots.
+ *
+ * Type is Geist (UI) and Source Serif 4 (covers): both already bundled, so the
+ * look needs no native rebuild.
+ */
+
+const FONTS: LookFonts = {
+  display: face('Geist-SemiBold'),
+  title: face('Geist-SemiBold'),
+  strong: face('Geist-SemiBold'),
+  body: face('Geist-Regular'),
+  medium: face('Geist-Medium'),
+  meta: face('Geist-Regular'),
+  metaStrong: face('Geist-Medium'),
+}
+const SERIF = face('SourceSerif4-Regular')
+const CORNER = 14
+/** Cover corner — a little tighter than panels, like a book's. */
+const COVER_R = 12
+
+const base = makeLayout({ fonts: FONTS, corner: CORNER })
+
+/*
+ * Cover tints by format: [paper, ink]. Quiet, desaturated, one family per
+ * format so a row reads at a glance; comics are the one dark cover in light
+ * mode (and the one light cover in dark), as comic covers usually are.
+ */
+type Tone = readonly [string, string]
+const LIGHT: Record<FileFormat, Tone> = {
+  pdf: ['#F1E8DF', '#6B3A26'],
+  epub: ['#E6E5F4', '#3C3785'],
+  comic: ['#1D1D1F', '#F5F5F7'],
+  docx: ['#E2ECF6', '#1F4A75'],
+  xlsx: ['#E2F0E7', '#22593A'],
+  csv: ['#E2F0E7', '#22593A'],
+  markdown: ['#ECEEF1', '#3A3F47'],
+  text: ['#EFEDE8', '#45413A'],
+  html: ['#E9EEF5', '#2B4A6F'],
+  image: ['#E8E8ED', '#3A3A3C'],
+  archive: ['#ECEAE4', '#4A463E'],
+  // AUDIT5 X3: each joins the family it reads like.
+  fb2: ['#E6E5F4', '#3C3785'],
+  odt: ['#E2ECF6', '#1F4A75'],
+  rtf: ['#E2ECF6', '#1F4A75'],
+  slides: ['#F6E6DC', '#7A3416'],
+  notebook: ['#F4EADF', '#6E3F12'],
+  mime: ['#E9EEF5', '#2B4A6F'],
+  tiff: ['#E8E8ED', '#3A3A3C'],
+}
+const DARK: Record<FileFormat, Tone> = {
+  pdf: ['#3A2A22', '#F1D9C9'],
+  epub: ['#2A2848', '#D9D6FA'],
+  comic: ['#F5F5F7', '#1D1D1F'],
+  docx: ['#1E3147', '#CFE2F6'],
+  xlsx: ['#1D3527', '#CDEBD8'],
+  csv: ['#1D3527', '#CDEBD8'],
+  markdown: ['#2C2C2E', '#E5E5EA'],
+  text: ['#2A2925', '#E8E4DA'],
+  html: ['#1F2A3A', '#D0DEF0'],
+  image: ['#2C2C2E', '#E5E5EA'],
+  archive: ['#2E2C27', '#E6E1D6'],
+  fb2: ['#2A2848', '#D9D6FA'],
+  odt: ['#1E3147', '#CFE2F6'],
+  rtf: ['#1E3147', '#CFE2F6'],
+  slides: ['#3A261C', '#F6D7C6'],
+  notebook: ['#382A1C', '#F2DCC4'],
+  mime: ['#1F2A3A', '#D0DEF0'],
+  tiff: ['#2C2C2E', '#E5E5EA'],
+}
+const toneOf = (theme: Theme, format: FileFormat): Tone => (theme.dark ? DARK : LIGHT)[format] ?? LIGHT.text
+/** A cover whose paper is dark gets light overlays (menu dot, progress), and the reverse. */
+const isDarkTone = (t: Tone) => luminance(t[0]) < 0.3
+
+// Soft, layered shadows (RN's `boxShadow`, New Architecture). Invisible on
+// black, which is right: dark mode separates with surfaces, not shadows.
+const LIFT = '0px 1px 2px rgba(0,0,0,0.06), 0px 6px 16px rgba(0,0,0,0.07)'
+const FLOAT = '0px 1px 2px rgba(0,0,0,0.06), 0px 10px 28px rgba(0,0,0,0.12)'
+
+const COVER_H = CARD.height
+// Return-to-board timings, as the shared card (layout.tsx) explains.
+const GROW_DELAY = 220
+const RING_HOLD = 450
+const RING_WINDOW = 1200
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
+
+const s = StyleSheet.create({
+  flex: { flex: 1, minWidth: 0 },
+  round: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+
+  headRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 12, paddingTop: 10 },
+  caption: { ...FONTS.medium, fontSize: 13 },
+  large: { ...FONTS.display, fontSize: 34, lineHeight: 41, letterSpacing: -0.9 },
+
+  groupHead: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 20, paddingRight: 8, paddingTop: 10, paddingBottom: 8 },
+  count: { ...FONTS.medium, fontSize: 15 },
+  groupMenu: { marginLeft: 'auto', width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+
+  slot: { width: CARD.width, marginRight: CARD.gap, gap: 8 },
+  cover: { width: CARD.width, height: COVER_H, borderRadius: COVER_R, overflow: 'hidden', padding: 12, paddingBottom: 15, justifyContent: 'space-between' },
+  coverImg: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
+  badge: { ...FONTS.metaStrong, fontSize: 9.5, letterSpacing: 0.8, opacity: 0.65 },
+  badgePill: { alignSelf: 'flex-start', paddingHorizontal: 7, paddingVertical: 3, borderRadius: 7, backgroundColor: 'rgba(0,0,0,0.45)' },
+  badgeOnImg: { ...FONTS.metaStrong, fontSize: 9.5, letterSpacing: 0.8, color: '#FFFFFF' },
+  coverTitle: { ...SERIF, fontSize: 17, lineHeight: 21, letterSpacing: -0.2 },
+  track: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 3 },
+  fill: { height: 3 },
+  menuHit: { position: 'absolute', top: 2, right: 2, width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  menuDot: { width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
+  name: { ...FONTS.strong, fontSize: 13, letterSpacing: -0.1, paddingHorizontal: 2 },
+  meta: { ...FONTS.meta, fontSize: 12, paddingHorizontal: 2, marginTop: -6 },
+  ring: { position: 'absolute', top: -3, left: -3, width: CARD.width + 6, height: COVER_H + 6, borderRadius: COVER_R + 3, borderWidth: 2 },
+
+  addTile: { width: CARD.width, height: COVER_H, marginRight: CARD.gap, borderRadius: COVER_R, borderWidth: 1.5, borderStyle: 'dashed', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  addText: { ...FONTS.medium, fontSize: 12 },
+  newGroup: { flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', marginHorizontal: 20, marginTop: 6, height: 50, borderRadius: CORNER, borderWidth: 1.5, borderStyle: 'dashed' },
+  newGroupText: { ...FONTS.medium, fontSize: 15 },
+
+  fabWrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
+  fab: { height: 50, paddingLeft: 18, paddingRight: 22, borderRadius: 25, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  fabText: { ...FONTS.strong, fontSize: 15 },
+
+  rTop: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingBottom: 8 },
+  pill: { height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  side: { width: 44 },
+  picker: { flex: 1, minWidth: 0, flexDirection: 'row', gap: 6, paddingHorizontal: 12 },
+  pickText: { flex: 1, minWidth: 0, gap: 1 },
+  pickLabel: { ...FONTS.metaStrong, fontSize: 10, letterSpacing: 0.5 },
+  pickValue: { ...FONTS.strong, fontSize: 13.5, letterSpacing: -0.15 },
+
+  rBottom: { paddingHorizontal: 14, gap: 10 },
+  nextChip: { alignSelf: 'flex-end', flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7, paddingLeft: 12, paddingRight: 8, borderRadius: 16, maxWidth: '80%' },
+  nextText: { alignItems: 'flex-end', flexShrink: 1 },
+  nextLabel: { ...FONTS.medium, fontSize: 11 },
+  nextName: { ...FONTS.strong, fontSize: 13, letterSpacing: -0.1 },
+  nextCover: { width: 22, height: 30, borderRadius: 4 },
+  lastChip: { alignSelf: 'flex-end', paddingHorizontal: 14, paddingVertical: 9, borderRadius: 16 },
+  capsule: { height: 54, borderRadius: 27, flexDirection: 'row', alignItems: 'center', gap: 14, paddingLeft: 20, paddingRight: 18 },
+  pageNo: { ...FONTS.strong, fontSize: 13, fontVariant: ['tabular-nums'] },
+  bar: { flex: 1, height: 4, borderRadius: 2, justifyContent: 'center' },
+  barFill: { position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 2 },
+  barKnob: { position: 'absolute', width: 14, height: 14, marginLeft: -7, borderRadius: 7, boxShadow: '0px 1px 4px rgba(0,0,0,0.3)' },
+  dots: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  dot: { height: 6, borderRadius: 3 },
+  dotsText: { ...FONTS.metaStrong, fontSize: 12, fontVariant: ['tabular-nums'] },
+})
+
+/** Translucent page-coloured surface for floating chrome (there is no blur in the build). */
+const glass = (theme: Theme) => ({
+  backgroundColor: theme.dark ? 'rgba(28,28,30,0.92)' : 'rgba(255,255,255,0.92)',
+  boxShadow: theme.dark ? undefined : FLOAT,
+  borderWidth: theme.dark ? StyleSheet.hairlineWidth : 0,
+  borderColor: theme.border,
+})
+
+// ------------------------------------------------------------------- board
+
+function BoardHeader({ theme, fileCount, groupCount, onMenu }: BoardHeaderProps) {
+  return (
+    <View style={s.headRow}>
+      <View style={s.flex}>
+        <Text style={[s.caption, { color: theme.fgDim }]}>
+          {fileCount === 0
+            ? 'No files yet'
+            : `${fileCount} file${fileCount === 1 ? '' : 's'} · ${groupCount} group${groupCount === 1 ? '' : 's'}`}
+        </Text>
+        <Text style={[s.large, { color: theme.fg }]} accessibilityRole="header">
+          Library
+        </Text>
+      </View>
+      <Pressable
+        onPress={onMenu}
+        hitSlop={6}
+        style={[s.round, { backgroundColor: theme.surface, boxShadow: theme.dark ? undefined : LIFT }]}
+        accessibilityRole="button"
+        accessibilityLabel="Library options"
+      >
+        <Icon name="more" size={20} color={theme.fg} />
+      </Pressable>
+    </View>
+  )
+}
+
+function GroupHeader({ group, count, theme, title, onMenu }: GroupHeaderProps) {
+  return (
+    <View style={s.groupHead}>
+      <View style={{ flexShrink: 1 }}>{title}</View>
+      <Text style={[s.count, { color: theme.fgFaint }]}>{count === 0 ? 'Empty' : count}</Text>
+      <Pressable onPress={onMenu} hitSlop={4} style={s.groupMenu} accessibilityLabel={`Options for group ${group.title}`}>
+        <Icon name="more" size={20} color={theme.fgDim} />
+      </Pressable>
+    </View>
+  )
+}
+
+const groupTitle = (theme: Theme) => ({ ...FONTS.title, fontSize: 20, letterSpacing: -0.4, color: theme.fg })
+
+function statusOf(p: number): string {
+  if (p >= 100) return 'Finished'
+  if (p > 0) return `${Math.round(p)}%`
+  return 'New'
+}
+
+function FolioCardImpl({ fileId, theme, onOpen, onMenu }: LookCardProps) {
+  const c = useCard(fileId, onOpen)
+  const press = usePressAnimation()
+  const p = c.progress
+
+  // Progress grows from what this card last showed — see layout.tsx's card.
+  const fill = useSharedValue(getShownProgress(fileId) ?? p)
+  useEffect(() => {
+    const from = getShownProgress(fileId)
+    setShownProgress(fileId, p)
+    fill.value = from !== undefined && from !== p ? withDelay(GROW_DELAY, withTiming(p, Timing.standard)) : p
+  }, [fileId, p, fill])
+  const fillStyle = useAnimatedStyle(() => ({ width: `${fill.value}%` }))
+
+  // The brief ring on the card you just came back from.
+  const returnedAt = useLastRead((st) => (st.id === fileId ? st.returnedAt : 0))
+  const ring = useSharedValue(0)
+  useEffect(() => {
+    if (!returnedAt || Date.now() - returnedAt > RING_WINDOW) return
+    ring.value = withSequence(
+      withTiming(1, Timing.enter),
+      withDelay(RING_HOLD, withTiming(0, { duration: Duration.slow, easing: Ease.standard })),
+    )
+  }, [returnedAt, ring])
+  const ringStyle = useAnimatedStyle(() => ({ opacity: ring.value }))
+
+  if (!c.entry) return null
+  const tone = toneOf(theme, c.file.format)
+  const hasCover = !!c.file.thumb
+  const darkCover = hasCover || isDarkTone(tone)
+  return (
+    <View style={s.slot}>
+      <Animated.View pointerEvents="none" style={[s.ring, { borderColor: theme.accent }, ringStyle]} />
+      <AnimatedPressable
+        ref={c.ref}
+        onPress={c.open}
+        accessibilityRole="button"
+        accessibilityLabel={cardLabel(c.format, c.file.name, p)}
+        accessibilityHint="Opens the file. The options button on the cover has more."
+        {...press.pressProps}
+        style={[s.cover, { backgroundColor: tone[0], boxShadow: theme.dark ? undefined : LIFT }, press.animatedStyle]}
+      >
+        {hasCover ? (
+          <>
+            <Image
+              source={{ uri: thumbUri(c.file.thumb!) }}
+              style={s.coverImg}
+              contentFit="cover"
+              recyclingKey={c.file.id}
+              placeholder={c.file.thumbhash ? { thumbhash: c.file.thumbhash } : undefined}
+              transition={120}
+            />
+            <View style={s.badgePill}>
+              <Text style={s.badgeOnImg}>{c.format}</Text>
+            </View>
+          </>
+        ) : (
+          <>
+            <Text style={[s.badge, { color: tone[1] }]}>{c.format}</Text>
+            <Text numberOfLines={4} style={[s.coverTitle, { color: tone[1] }]}>
+              {c.title}
+            </Text>
+          </>
+        )}
+        {p > 0 && (
+          <View style={[s.track, { backgroundColor: darkCover ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.07)' }]}>
+            <Animated.View style={[s.fill, { backgroundColor: darkCover ? '#FFFFFF' : theme.accent }, fillStyle]} />
+          </View>
+        )}
+      </AnimatedPressable>
+      <Pressable onPress={() => onMenu(c.file)} style={s.menuHit} accessibilityLabel={`Options for ${c.file.name}`}>
+        <View style={[s.menuDot, { backgroundColor: darkCover ? 'rgba(0,0,0,0.38)' : 'rgba(255,255,255,0.72)' }]}>
+          <Icon name="more" size={15} color={darkCover ? '#FFFFFF' : '#1D1D1F'} strokeWidth={2.2} />
+        </View>
+      </Pressable>
+      <Text numberOfLines={1} style={[s.name, { color: theme.fg }]}>
+        {c.title}
+      </Text>
+      <Text numberOfLines={1} style={[s.meta, { color: theme.fgDim }]}>
+        {`${c.format} · ${statusOf(p)}`}
+      </Text>
+    </View>
+  )
+}
+
+function AddTile({ theme, onPress }: { theme: Theme; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} style={[s.addTile, { borderColor: theme.border }]} accessibilityRole="button" accessibilityLabel="Add files to this group">
+      <Icon name="plus" size={22} color={theme.fgDim} />
+      <Text style={[s.addText, { color: theme.fgDim }]}>Add files</Text>
+    </Pressable>
+  )
+}
+
+function NewGroup({ theme, onPress }: { theme: Theme; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} style={[s.newGroup, { borderColor: theme.border }]} accessibilityRole="button">
+      <Icon name="plus" size={18} color={theme.fgDim} />
+      <Text style={[s.newGroupText, { color: theme.fgDim }]}>New group</Text>
+    </Pressable>
+  )
+}
+
+function Fab({ theme, bottomInset, onPress }: FabProps) {
+  const press = usePressAnimation()
+  return (
+    <View pointerEvents="box-none" style={[s.fabWrap, { bottom: bottomInset + 22 }]}>
+      <AnimatedPressable
+        onPress={onPress}
+        {...press.pressProps}
+        accessibilityRole="button"
+        accessibilityLabel="Add files or a new group"
+        style={[s.fab, { backgroundColor: theme.fg, boxShadow: '0px 10px 28px rgba(0,0,0,0.24)' }, press.animatedStyle]}
+      >
+        <Icon name="plus" size={18} color={theme.bg} strokeWidth={2.4} />
+        <Text style={[s.fabText, { color: theme.bg }]}>Add</Text>
+      </AnimatedPressable>
+    </View>
+  )
+}
+
+// ------------------------------------------------------------------ reader
+
+/*
+ * The reader's top bar: Back · File ▾ · Group ▾ · ⋯ — the same four controls,
+ * callbacks and sheets as every look, drawn as floating pills over the page.
+ */
+function Picker({ theme, label, value, onPress, a11y }: { theme: Theme; label: string; value: string; onPress: () => void; a11y: string }) {
+  return (
+    <Pressable onPress={onPress} style={[s.pill, s.picker, glass(theme)]} accessibilityRole="button" accessibilityLabel={`${a11y}: ${value}`}>
+      <View style={s.pickText}>
+        <Text style={[s.pickLabel, { color: theme.fgDim }]}>{label}</Text>
+        <Text numberOfLines={1} style={[s.pickValue, { color: theme.fg }]}>
+          {value}
+        </Text>
+      </View>
+      <Icon name="down" size={13} color={theme.fgDim} strokeWidth={2.4} />
+    </Pressable>
+  )
+}
+
+function ReaderTop(p: ReaderTopProps) {
+  const { theme } = p
+  return (
+    <View pointerEvents="box-none" style={[s.rTop, { paddingTop: p.insetTop + 8 }]}>
+      <Pressable onPress={p.onBack} style={[s.pill, s.side, glass(theme)]} accessibilityLabel="Back to library">
+        <Icon name="back" size={20} color={theme.fg} strokeWidth={2.2} />
+      </Pressable>
+      <Picker theme={theme} label="FILE" value={cleanTitle(p.file.name)} onPress={p.onFile} a11y="Jump to file" />
+      <Picker theme={theme} label="GROUP" value={p.groupTitle} onPress={p.onGroup} a11y="Switch group" />
+      <Pressable onPress={p.onMenu} style={[s.pill, s.side, glass(theme)]} accessibilityLabel="More options">
+        <Icon name="more" size={20} color={theme.fg} />
+      </Pressable>
+    </View>
+  )
+}
+
+/** Above this many files the dots become "3 / 12": a row of 40 dots is noise. */
+const MAX_DOTS = 7
+
+function Dot({ i, swipe, theme }: { i: number; swipe: SharedValue<number>; theme: Theme }) {
+  const style = useAnimatedStyle(() => {
+    // 1 when the pager sits on this file, falling to 0 a file away — so the
+    // long dot slides with the finger rather than jumping on commit.
+    const t = Math.max(0, 1 - Math.abs(swipe.value - i))
+    return { width: interpolate(t, [0, 1], [6, 16]), opacity: interpolate(t, [0, 1], [0.35, 1]) }
+  })
+  return <Animated.View style={[s.dot, { backgroundColor: theme.fg }, style]} />
+}
+
+function ReaderBottom({ theme, insetBottom, files, index, fileId, swipe }: ReaderBottomProps) {
+  const pos = usePageNav((st) => st.byFile[fileId])
+  const next = files[index + 1]
+  const pct = pos && pos.total > 0 ? Math.min(1, Math.max(0, pos.current / pos.total)) : null
+  const many = files.length > MAX_DOTS
+  return (
+    <View style={[s.rBottom, { paddingBottom: insetBottom + 12 }]} pointerEvents="box-none">
+      {next ? (
+        <View style={[s.nextChip, glass(theme)]} accessibilityLabel={`Swipe left for ${cleanTitle(next.name)}`}>
+          <View style={s.nextText}>
+            <Text style={[s.nextLabel, { color: theme.fgDim }]}>Swipe for next</Text>
+            <Text numberOfLines={1} style={[s.nextName, { color: theme.fg }]}>
+              {cleanTitle(next.name)}
+            </Text>
+          </View>
+          <View style={[s.nextCover, { backgroundColor: toneOf(theme, next.format)[0], borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border }]} />
+        </View>
+      ) : files.length > 1 ? (
+        <View style={[s.lastChip, glass(theme)]}>
+          <Text style={[s.nextLabel, { color: theme.fgDim }]}>Last file in this group</Text>
+        </View>
+      ) : null}
+      <View style={[s.capsule, glass(theme)]}>
+        <Text style={[s.pageNo, { color: theme.fg }]}>
+          {pos ? `${pos.label ?? pos.current}` : `${index + 1}`}
+          <Text style={{ color: theme.fgDim }}>{pos ? ` / ${pos.total}` : ` / ${files.length}`}</Text>
+        </Text>
+        <View style={[s.bar, { backgroundColor: theme.border }]}>
+          <View style={[s.barFill, { backgroundColor: theme.accent, width: `${(pct ?? (index + 1) / files.length) * 100}%` }]} />
+          <View style={[s.barKnob, { backgroundColor: theme.dark ? theme.fg : '#FFFFFF', left: `${(pct ?? (index + 1) / files.length) * 100}%` }]} />
+        </View>
+        {files.length > 1 &&
+          (many ? (
+            <Text style={[s.dotsText, { color: theme.fgDim }]} accessibilityLabel={`File ${index + 1} of ${files.length} in this group`}>
+              {`${index + 1}/${files.length}`}
+            </Text>
+          ) : (
+            <View style={s.dots} accessibilityLabel={`File ${index + 1} of ${files.length} in this group`}>
+              {files.map((f, i) => (
+                <Dot key={f.id} i={i} swipe={swipe} theme={theme} />
+              ))}
+            </View>
+          ))}
+      </View>
+    </View>
+  )
+}
+
+export const folioSkin: Skin = {
+  ...base,
+  headerStyle: { paddingHorizontal: 20, marginBottom: 10 },
+  BoardHeader,
+  GroupHeader,
+  groupTitle,
+  rowStyle: { marginBottom: 18 },
+  // Vertical room for the return ring, which sits 3px outside its cover.
+  stripStyle: { paddingHorizontal: 20, paddingVertical: 4 },
+  Card: memo(FolioCardImpl),
+  AddTile,
+  NewGroup,
+  Fab,
+  ReaderTop,
+  // 8 above the pills + 48 pill + 8 below: see s.rTop and s.pill.
+  readerTopHeight: 64,
+  ReaderBottom,
+}

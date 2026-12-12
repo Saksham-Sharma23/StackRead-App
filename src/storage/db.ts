@@ -1,4 +1,5 @@
 import { containsPattern, planSearch } from './searchQuery'
+import { noteError } from '../ui/crashLog'
 import { openDatabaseSync, type SQLiteDatabase } from 'expo-sqlite'
 
 import type { FileEntry, Library } from '../types'
@@ -100,6 +101,7 @@ interface FileRow {
   thumbhash: string | null
   size: number | null
   addedAt: number
+  lastOpened: number | null
 }
 
 interface GroupRow {
@@ -148,7 +150,8 @@ export function getDb(): SQLiteDatabase {
       thumb        TEXT,
       thumbhash    TEXT,
       size         INTEGER,
-      addedAt      INTEGER NOT NULL
+      addedAt      INTEGER NOT NULL,
+      lastOpened   INTEGER
     );
 
     -- Membership becomes a range scan rather than a filter over every file.
@@ -223,6 +226,10 @@ export function getDb(): SQLiteDatabase {
     if (!cols.some((c) => c.name === 'lastProgress')) {
       opened.execSync('ALTER TABLE files ADD COLUMN lastProgress REAL')
     }
+    // `lastOpened`, for the Continue reading shelf (AUDIT5); same pattern.
+    if (!cols.some((c) => c.name === 'lastOpened')) {
+      opened.execSync('ALTER TABLE files ADD COLUMN lastOpened INTEGER')
+    }
   } catch (err) {
     console.warn('[stackread] could not add lastProgress column', err)
   }
@@ -255,6 +262,7 @@ export function getDb(): SQLiteDatabase {
     // A search index that cannot be built must not stop the library opening.
     // Search then returns nothing, which is a degraded feature, not a dead app.
     console.warn('[stackread] could not build the search index', err)
+    noteError(err, 'db:search-index')
   }
 
   /*
@@ -354,7 +362,7 @@ export function readLibrary(): Library {
     'SELECT id, title, sortOrder FROM groups ORDER BY sortOrder ASC',
   )
   const fileRows = database.getAllSync<FileRow>(
-    'SELECT id, name, storedName, format, groupId, orderInGroup, lastScroll, lastProgress, thumb, thumbhash, size, addedAt' +
+    'SELECT id, name, storedName, format, groupId, orderInGroup, lastScroll, lastProgress, thumb, thumbhash, size, addedAt, lastOpened' +
       ' FROM files ORDER BY groupId ASC, orderInGroup ASC',
   )
 
@@ -372,12 +380,24 @@ export function readLibrary(): Library {
  * `thumbhash ?? previous` fallback in `setThumb` and blank a working
  * placeholder — so absent columns are dropped rather than passed through.
  */
+/**
+ * A row's format, brought up to date. TIFF was imported as `image` before it
+ * had a reader of its own (AUDIT5 X3), and the native image view cannot draw
+ * it; such rows open as `tiff` now. Done on read rather than by a migration:
+ * the row is rewritten with the new format only when it is next saved for
+ * some other reason (a rename, a move), so nothing is written just for this.
+ */
+function currentFormat(row: FileRow): FileEntry['format'] {
+  if (row.format === 'image' && /\.tiff?$/i.test(row.storedName)) return 'tiff'
+  return row.format as FileEntry['format']
+}
+
 function toEntry(row: FileRow): FileEntry {
   const entry: FileEntry = {
     id: row.id,
     name: row.name,
     storedName: row.storedName,
-    format: row.format as FileEntry['format'],
+    format: currentFormat(row),
     groupId: row.groupId,
     orderInGroup: row.orderInGroup,
     addedAt: row.addedAt,
@@ -387,6 +407,7 @@ function toEntry(row: FileRow): FileEntry {
   if (row.thumb !== null) entry.thumb = row.thumb
   if (row.thumbhash !== null) entry.thumbhash = row.thumbhash
   if (row.size !== null) entry.size = row.size
+  if (row.lastOpened !== null && row.lastOpened !== undefined) entry.lastOpened = row.lastOpened
   return entry
 }
 
@@ -446,7 +467,7 @@ export function searchFiles(query: string, limit = 50): SearchPage {
 
   const COLUMNS =
     'f.id, f.name, f.storedName, f.format, f.groupId, f.orderInGroup,' +
-    ' f.lastScroll, f.lastProgress, f.thumb, f.thumbhash, f.size, f.addedAt'
+    ' f.lastScroll, f.lastProgress, f.thumb, f.thumbhash, f.size, f.addedAt, f.lastOpened'
 
   try {
     let rows: FileRow[]
@@ -511,6 +532,7 @@ export function searchFiles(query: string, limit = 50): SearchPage {
      * it throw would break the board on a keystroke.
      */
     console.warn('[stackread] search query rejected', err)
+    noteError(err, 'db:search')
     return EMPTY_PAGE
   }
 }
@@ -567,14 +589,14 @@ export function applyDiff(diff: LibraryDiff): void {
     for (const file of diff.filesUpserted) {
       database.runSync(
         'INSERT INTO files' +
-          ' (id, name, storedName, format, groupId, orderInGroup, lastScroll, lastProgress, thumb, thumbhash, size, addedAt)' +
-          ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)' +
+          ' (id, name, storedName, format, groupId, orderInGroup, lastScroll, lastProgress, thumb, thumbhash, size, addedAt, lastOpened)' +
+          ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)' +
           ' ON CONFLICT(id) DO UPDATE SET' +
           ' name = excluded.name, storedName = excluded.storedName, format = excluded.format,' +
           ' groupId = excluded.groupId, orderInGroup = excluded.orderInGroup,' +
           ' lastScroll = excluded.lastScroll, lastProgress = excluded.lastProgress,' +
           ' thumb = excluded.thumb, thumbhash = excluded.thumbhash, size = excluded.size,' +
-          ' addedAt = excluded.addedAt',
+          ' addedAt = excluded.addedAt, lastOpened = excluded.lastOpened',
         [
           file.id,
           file.name,
@@ -588,6 +610,7 @@ export function applyDiff(diff: LibraryDiff): void {
           file.thumbhash ?? null,
           file.size ?? null,
           file.addedAt,
+          file.lastOpened ?? null,
         ],
       )
     }
@@ -620,8 +643,8 @@ export function replaceAll(library: Library): void {
     for (const file of library.files) {
       database.runSync(
         'INSERT INTO files' +
-          ' (id, name, storedName, format, groupId, orderInGroup, lastScroll, lastProgress, thumb, thumbhash, size, addedAt)' +
-          ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          ' (id, name, storedName, format, groupId, orderInGroup, lastScroll, lastProgress, thumb, thumbhash, size, addedAt, lastOpened)' +
+          ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [
           file.id,
           file.name,
@@ -635,6 +658,7 @@ export function replaceAll(library: Library): void {
           file.thumbhash ?? null,
           file.size ?? null,
           file.addedAt,
+          file.lastOpened ?? null,
         ],
       )
     }

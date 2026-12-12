@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { noteError } from '../ui/crashLog'
 import { StyleSheet } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated'
@@ -29,6 +30,8 @@ import { PERF, now, perf } from '../ui/perf'
 import type { RendererProps } from './types'
 import { offerExternalLink } from './externalLink'
 import { ErrorView } from '../components/ErrorView'
+import { PdfPasswordPrompt } from '../components/PdfPasswordPrompt'
+import { setFilePassword } from '../store/pdfPasswords'
 import { parseViewerMessage } from './webview/viewerMessage'
 
 /**
@@ -315,6 +318,8 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
    * WebView with its restart count cleared.
    */
   const [retry, setRetry] = useState(0)
+  /** A protected Word or Excel file waiting for its password (AUDIT5). */
+  const [locked, setLocked] = useState<'open' | 'ask' | 'wrong'>('open')
   const retryOpen = useCallback(() => {
     rendererDeaths.current = 0
     setError(null)
@@ -665,6 +670,17 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
         if (cancelled) return
         apply(prepared)
       } catch (err) {
+        /*
+         * A protected Word or Excel file asks for its password instead of
+         * failing (AUDIT5). Caught by `code`, the way prepare.ts marks it.
+         */
+        const code = (err as { code?: unknown }).code
+        if (code === 'password-required' || code === 'password-wrong') {
+          if (!cancelled) setLocked(code === 'password-wrong' ? 'wrong' : 'ask')
+          return
+        }
+        // A file that will not open is kept for a problem report (AUDIT5).
+        noteError(err, `open:${file.format}`)
         if (!cancelled) setError(err instanceof Error ? err.message : String(err))
       }
     })()
@@ -1240,6 +1256,24 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
     },
     [file.id, report, onScaleChange, reportViewer],
   )
+
+  if (locked !== 'open') {
+    return (
+      <PdfPasswordPrompt
+        theme={theme}
+        title="This document is password-protected"
+        wrong={locked === 'wrong'}
+        focus={active}
+        onSubmit={(password) => {
+          // Kept for the session only (store/pdfPasswords.ts); unlocking can
+          // take a few seconds on a phone, under the loading cover.
+          setFilePassword(file.id, password)
+          setLocked('open')
+          retryOpen()
+        }}
+      />
+    )
+  }
 
   if (error) {
     return <ErrorView theme={theme} file={file} message={error} onRetry={retryOpen} />

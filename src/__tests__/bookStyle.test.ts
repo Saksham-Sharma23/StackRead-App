@@ -199,7 +199,12 @@ test('the book stylesheet travels beside the content, and the viewer installs it
 
 test('a reading font the user chose beats the book’s, except in code', () => {
   const html = buildViewerHtml(THEME, 0)
-  assert.match(html, /\.sr-user-font #paper \*:not\(pre\):not\(code\):not\(kbd\):not\(samp\) \{\s*font-family: var\(--sr-font\) !important;/)
+  // …and except inside a fixed-layout page, whose type is part of its design
+  // (AUDIT5 X3).
+  assert.match(
+    html,
+    /\.sr-user-font #paper \*:not\(pre\):not\(code\):not\(kbd\):not\(samp\):not\(\.sr-fxl-inner \*\) \{\s*font-family: var\(--sr-font\) !important;/,
+  )
   assert.match(viewerScript(), /cl\.add\('sr-user-font'\)/)
 })
 

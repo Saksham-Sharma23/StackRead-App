@@ -20,8 +20,11 @@ export function PdfPasswordPrompt({
   wrong,
   focus,
   onSubmit,
+  title = 'This PDF is password-protected',
 }: {
   theme: Theme
+  /** What is protected; Word and Excel files use this prompt too (AUDIT5). */
+  title?: string
   /** The last password tried did not open it. */
   wrong: boolean
   focus: boolean
@@ -34,7 +37,7 @@ export function PdfPasswordPrompt({
 
   return (
     <View style={[styles.host, { backgroundColor: theme.bg }]}>
-      <Text style={[styles.title, { color: theme.fg }]}>This PDF is password-protected</Text>
+      <Text style={[styles.title, { color: theme.fg }]}>{title}</Text>
       <Text style={[styles.body, { color: theme.fgDim }]}>
         Enter its password to read it. StackRead keeps the password only until the app is closed.
       </Text>

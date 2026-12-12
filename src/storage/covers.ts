@@ -3,7 +3,8 @@ import { File } from 'expo-file-system'
 import { LIBRARY_DIR } from './paths'
 import { MAX_PREPARE_BYTES } from './formats'
 import { openArchive, type ArchiveHandle } from '../renderers/webview/offload'
-import { findComicCover, findEpubCover, type CoverBytes } from './coverSelect'
+import { findComicCover, findEpubCover, findFb2Cover, type CoverBytes } from './coverSelect'
+import { isTar, listTar, readTarEntry } from '../renderers/webview/tar'
 
 export type { CoverBytes } from './coverSelect'
 export { extensionOfPath } from './coverSelect'
@@ -33,7 +34,7 @@ export { extensionOfPath } from './coverSelect'
  */
 export async function extractCover(
   storedName: string,
-  format: 'epub' | 'comic',
+  format: CoverFormat,
 ): Promise<CoverBytes | null> {
   const file = new File(LIBRARY_DIR, storedName)
   if (!file.exists) return null
@@ -61,9 +62,41 @@ export async function extractCover(
    * may never open, and on the user lane they queued a book the user did open
    * behind them.
    */
+  let bytes: Uint8Array
+  try {
+    bytes = await file.bytes()
+  } catch {
+    return null
+  }
+
+  /*
+   * The formats that are not (only) zips (AUDIT5 X3). A CBT is a tar, read in
+   * place; an FB2 carries its cover as base64 in the book itself; a TIFF's
+   * cover is its first page, decoded.
+   */
+  try {
+    if (format === 'tiff') return await tiffCover(bytes)
+    if (format === 'fb2' && !isZipBytes(bytes)) return findFb2Cover(latin1(bytes))
+    if (format === 'comic' && isTar(bytes)) {
+      const list = listTar(bytes)
+      const byName = new Map(list.map((e) => [e.name, e]))
+      const entries = list.map((e) => ({ name: e.name, originalSize: e.size }))
+      return await findComicCover(entries, async (names) => {
+        const out: Record<string, Uint8Array> = {}
+        for (const name of names) {
+          const entry = byName.get(name)
+          if (entry) out[name] = readTarEntry(bytes, entry).slice()
+        }
+        return out
+      })
+    }
+  } catch {
+    return null
+  }
+
   let archive: ArchiveHandle
   try {
-    archive = await openArchive(() => file.bytes(), 'prefetch')
+    archive = await openArchive(async () => bytes, 'prefetch')
   } catch {
     // A corrupt or non-zip file is not an error here — the card shows a badge.
     return null
@@ -71,6 +104,12 @@ export async function extractCover(
 
   try {
     const read = (names: string[]) => archive.unzip(names)
+    if (format === 'fb2') {
+      // .fbz: the book inside, then its cover.
+      const name = archive.entries.map((e) => e.name).find((n) => /\.fb2$/i.test(n))
+      const inner = name ? (await read([name]))[name] : undefined
+      return inner ? findFb2Cover(latin1(inner)) : null
+    }
     return format === 'epub'
       ? await findEpubCover(archive.entries, read)
       : await findComicCover(archive.entries, read)
@@ -80,4 +119,34 @@ export async function extractCover(
     // One image was all this needed; the worker should not keep the book.
     archive.release()
   }
+}
+
+/** The formats `extractCover` can take a cover from. */
+export type CoverFormat = 'epub' | 'comic' | 'fb2' | 'tiff'
+
+/**
+ * Largest TIFF page made into a cover, in pixels. Covers are made on the JS
+ * thread while the board is on screen, so only pages that decode quickly: a
+ * fax page (1728 × 2200) is under it, a 300 dpi colour scan is not, and keeps
+ * its badge.
+ */
+const MAX_TIFF_COVER_PIXELS = 4_000_000
+
+async function tiffCover(bytes: Uint8Array): Promise<CoverBytes | null> {
+  const { openTiff } = await import('../renderers/webview/tiff')
+  const doc = openTiff(bytes)
+  const first = doc.pages[0]
+  if (!first || first.width * first.height > MAX_TIFF_COVER_PIXELS) return null
+  const png = doc.render(first)
+  return png ? { bytes: png, ext: 'png' } : null
+}
+
+function isZipBytes(bytes: Uint8Array): boolean {
+  return bytes[0] === 0x50 && bytes[1] === 0x4b
+}
+
+function latin1(bytes: Uint8Array): string {
+  let s = ''
+  for (let i = 0; i < bytes.length; i += 0x2000) s += String.fromCharCode(...bytes.subarray(i, i + 0x2000))
+  return s
 }

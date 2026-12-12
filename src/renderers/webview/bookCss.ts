@@ -81,10 +81,18 @@ export interface NormalizeOptions {
   overrideColours?: boolean
   /** Selector every rule is scoped beneath. */
   scope?: string
+  /**
+   * A fixed-layout book (AUDIT5 X3): its pages are designed at a fixed size
+   * and scaled whole, so positions, sizes, absolute type and line height are
+   * the design and are kept. `position: fixed` still becomes `absolute`, so
+   * nothing escapes its page box. Everything executable or remote is removed
+   * exactly as for any other book.
+   */
+  fixedLayout?: boolean
 }
 
 export function normalizeBookCss(css: string, options: NormalizeOptions = {}): string {
-  const { overrideColours = true, scope = '#paper' } = options
+  const { overrideColours = true, scope = '#paper', fixedLayout = false } = options
 
   // Comments first, so they cannot hide anything from the passes below.
   let out = css.replace(/\/\*[\s\S]*?\*\//g, '')
@@ -103,7 +111,7 @@ export function normalizeBookCss(css: string, options: NormalizeOptions = {}): s
    */
   out = out.replace(/url\(\s*(?!['"]?data:)[^)]*\)/gi, 'none')
 
-  return rewriteBlock(out, scope, overrideColours).trim()
+  return rewriteBlock(out, scope, overrideColours, fixedLayout).trim()
 }
 
 /** One `prelude { body }` at the current nesting level. */
@@ -174,7 +182,7 @@ function matchingBrace(css: string, open: number): number {
   return -1
 }
 
-function rewriteBlock(css: string, scope: string, overrideColours: boolean): string {
+function rewriteBlock(css: string, scope: string, overrideColours: boolean, fixedLayout = false): string {
   const out: string[] = []
   for (const { prelude, body } of topLevelBlocks(css)) {
     if (!prelude) continue
@@ -182,7 +190,7 @@ function rewriteBlock(css: string, scope: string, overrideColours: boolean): str
     if (prelude.startsWith('@')) {
       const name = prelude.slice(1).split(/[\s({]/)[0].toLowerCase()
       if (name === 'media' || name === 'supports') {
-        const inner = rewriteBlock(body, scope, overrideColours)
+        const inner = rewriteBlock(body, scope, overrideColours, fixedLayout)
         if (inner) out.push(`${prelude}{${inner}}`)
       } else if (name === 'font-face') {
         const face = rewriteFontFace(body)
@@ -193,7 +201,7 @@ function rewriteBlock(css: string, scope: string, overrideColours: boolean): str
     }
 
     const kept = splitDeclarations(body)
-      .map((decl) => rewriteDeclaration(decl, overrideColours))
+      .map((decl) => (fixedLayout ? rewriteFixedDeclaration(decl, overrideColours) : rewriteDeclaration(decl, overrideColours)))
       .filter(Boolean)
       .join(';')
     if (kept) out.push(`${scopeSelector(prelude, scope)}{${kept}}`)
@@ -287,6 +295,18 @@ function rewriteDeclaration(decl: string, overrideColours: boolean): string | nu
   return `${prop}:${value}`
 }
 
+/** A declaration in a fixed-layout book: kept as designed, but never `fixed`. */
+function rewriteFixedDeclaration(decl: string, overrideColours: boolean): string | null {
+  const at = decl.indexOf(':')
+  if (at < 0) return null
+  const prop = decl.slice(0, at).trim().toLowerCase()
+  const value = decl.slice(at + 1).replace(/!\s*important/gi, '').trim()
+  if (!prop || !value) return null
+  if (overrideColours && COLOUR_PROPS.includes(prop)) return null
+  if (prop === 'position' && /^fixed$/i.test(value)) return 'position:absolute'
+  return `${prop}:${value}`
+}
+
 /** `14px` / `11pt` / `120%` → an `em` value relative to the reader's base size. */
 function toRelativeSize(value: string): string | null {
   const px = value.match(/^(-?[\d.]+)px$/i)
@@ -320,6 +340,10 @@ function scopeSelector(selectorList: string, scope: string): string {
       const s = sel.trim()
       if (!s) return ''
       if (/^(html|body|:root)$/i.test(s)) return scope
+      // `body.page p` names the page itself plus a class: the class rides on
+      // the scope element (a fixed-layout page box carries its body's class).
+      const compound = /^(?:html|body)((?:[.#[][^\s>+~]*)+)(.*)$/i.exec(s)
+      if (compound) return `${scope}${compound[1]}${compound[2]}`
       return `${scope} ${s.replace(/^(html|body|:root)\s+/i, '')}`
     })
     .filter(Boolean)

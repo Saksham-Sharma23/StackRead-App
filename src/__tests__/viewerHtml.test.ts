@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 
 import { buildViewerHtml } from '../renderers/webview/viewerHtml.ts'
 
@@ -60,7 +61,10 @@ test('the viewer parses with timing enabled as well as disabled', () => {
       () => new Function(match[1]),
       `the emitted viewer script does not parse with debug=${debug}`,
     )
-    assert.match(match[1], debug ? /var SR_DEBUG = true;/ : /var SR_DEBUG = false;/)
+    // The flag is a config value since AUDIT5 E4 moved the script into a
+    // real file: one emitted line differs between the modes, and nothing else.
+    assert.match(match[1], debug ? /^\s*var SR_CONFIG = \{"debug":true,/ : /^\s*var SR_CONFIG = \{"debug":false,/)
+    assert.ok(match[1].includes('var SR_DEBUG = SR_CONFIG.debug;'))
   }
 
   // The CSP nonce is fresh per document (AUDIT4 D3), so it is normalised out
@@ -69,7 +73,7 @@ test('the viewer parses with timing enabled as well as disabled', () => {
   const off = sameNonce(buildViewerHtml(THEME, 0, false))
   const on = sameNonce(buildViewerHtml(THEME, 0, true))
   assert.equal(
-    off.replace('var SR_DEBUG = false;', 'var SR_DEBUG = true;'),
+    off.replace('"debug":false', '"debug":true'),
     on,
     'timing must gate a value, not a code path — otherwise this suite only ever tests one viewer',
   )
@@ -490,6 +494,9 @@ function measureHarness() {
     var scrollRange = 0;
     var PAGE_ASPECT = 1.414;
     var MAX_PAPER_WIDTH = 704;
+    // What the page's config line supplies since AUDIT5 E4 (the border used
+    // to be inlined into the script as a literal).
+    var SR_CONFIG = { debug: false, initialScroll: 0, border: '#333' };
     var window = deps.window;
     var document = deps.document;
     var el = deps.el;
@@ -786,4 +793,24 @@ test('base64 needs no escaping inside the injected string literal', () => {
     const b64 = Buffer.from(sample, 'utf8').toString('base64')
     assert.match(b64, alphabet, `base64 of ${JSON.stringify(sample)} needs escaping`)
   }
+})
+
+/*
+ * AUDIT5 E4: the script is a real file (viewer/viewer.js), turned into a
+ * string constant by `npm run viewer`, which `npm run check` runs first. A test
+ * run on its own must still notice an edit that was never regenerated, or the
+ * WebView would run yesterday's script while the tests read today's file.
+ */
+test('the generated viewer script is current with viewer.js', () => {
+  const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8')
+  const script = read('../renderers/webview/viewer/viewer.js')
+  const generated = read('../renderers/webview/viewer/viewerScript.generated.ts')
+  assert.ok(
+    generated.includes(`export const VIEWER_SCRIPT: string = ${JSON.stringify(script)}\n`),
+    'viewerScript.generated.ts is stale: run `npm run viewer`',
+  )
+  // And the page inlines it after its config line, with nothing interpolated into it.
+  const html = read('../renderers/webview/viewerHtml.ts')
+  assert.ok(html.includes('var SR_CONFIG = ${scriptConfig({ debug, initialScroll, border: theme.border })};\n${VIEWER_SCRIPT}'))
+  assert.doesNotMatch(script, /<\/script/i, 'the script is inlined in a script element')
 })

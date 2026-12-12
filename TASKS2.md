@@ -1523,11 +1523,12 @@ Resolves [AUDIT2 §3.11](AUDIT2.md) / [AUDIT §3.9](AUDIT.md).
 **Still the highest-leverage single change in the project.**
 
 - [ ] Add a reporter (Sentry has the best Expo integration)
-- [ ] Route the existing `console.error` sites through it — especially
-      `saveLibraryNow`'s failure path
+- [x] Route the existing `console.error` sites through it — especially
+      `saveLibraryNow`'s failure path (AUDIT5: `noteError` keeps them, locally)
       ([library.ts:152-168](src/storage/library.ts#L152-L168))
-- [ ] Report the *handled* failures too: a file that will not prepare, a
+- [x] Report the *handled* failures too: a file that will not prepare, a
       thumbnail that will not generate, a search query FTS5 rejects
+      (AUDIT5: kept on the device, sent only in an opt-in report)
 
 **Why this ranks above everything else in R7.** The defining incident of this
 project ([DETAIL.md §6.3](DETAIL.md)) was **a silent write failure**. Every fix

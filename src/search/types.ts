@@ -81,6 +81,11 @@ export interface SearchHit {
    * has no use for rectangles.
    */
   rects?: SearchRect[]
+  /**
+   * The page's size in the same units as `rects` (pdfium: points), so a
+   * highlight can be drawn as a fraction of the page (AUDIT5).
+   */
+  pageSize?: { width: number; height: number }
 }
 
 /** One highlight rectangle, in the coordinate space of its page. */

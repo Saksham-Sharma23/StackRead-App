@@ -53,7 +53,7 @@ export function parseCrashRecord(raw: string | null | undefined): CrashReportRec
 }
 
 /** The report as plain text: what the user reads before sending it. */
-export function crashReportText(record: CrashReportRecord, platform: string): string {
+export function crashReportText(record: CrashReportRecord, platform: string, problems: CrashReportRecord[] = []): string {
   const when = record.at ? new Date(record.at).toISOString() : 'unknown'
   const text = [
     'StackRead closed unexpectedly. Report:',
@@ -64,13 +64,45 @@ export function crashReportText(record: CrashReportRecord, platform: string): st
     `Error: ${record.name}: ${record.message}`,
     '',
     record.stack,
+    // What went wrong, and was handled, before the crash (AUDIT5).
+    ...(problems.length ? ['', 'Earlier problems (newest first):', ...problemLines(problems, 5)] : []),
   ].join('\n')
   return text.length > MAX_BODY_CHARS ? `${text.slice(0, MAX_BODY_CHARS)}\n…` : text
 }
 
+/**
+ * Handled failures as report lines, newest first (AUDIT5). Each is already
+ * scrubbed of paths (crashLog.ts), and none carries a file name.
+ */
+export function problemLines(problems: CrashReportRecord[], max = 10): string[] {
+  return problems
+    .slice(-max)
+    .reverse()
+    .map((p) => `${p.at ? new Date(p.at).toISOString() : '?'} ${p.where}: ${p.name}: ${p.message}`)
+}
+
+/** A problem report, from Settings: recent handled failures, and no crash. */
+export function problemReportText(problems: CrashReportRecord[], platform: string): string {
+  const lines = problemLines(problems)
+  const text = [
+    'StackRead problem report.',
+    '',
+    `Device: ${platform}`,
+    '',
+    lines.length ? 'Recent problems (newest first):' : 'No problems were recorded.',
+    ...lines,
+  ].join('\n')
+  return text.length > MAX_BODY_CHARS ? `${text.slice(0, MAX_BODY_CHARS)}\n…` : text
+}
+
+export function problemReportMailto(problems: CrashReportRecord[], platform: string): string {
+  const subject = encodeURIComponent('StackRead problem report')
+  return `mailto:${SUPPORT_EMAIL}?subject=${subject}&body=${encodeURIComponent(problemReportText(problems, platform))}`
+}
+
 /** A `mailto:` link to the support address carrying the report. */
-export function crashReportMailto(record: CrashReportRecord, platform: string): string {
+export function crashReportMailto(record: CrashReportRecord, platform: string, problems: CrashReportRecord[] = []): string {
   const subject = encodeURIComponent(`StackRead crash report: ${record.name}`)
-  const body = encodeURIComponent(crashReportText(record, platform))
+  const body = encodeURIComponent(crashReportText(record, platform, problems))
   return `mailto:${SUPPORT_EMAIL}?subject=${subject}&body=${body}`
 }

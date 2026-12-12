@@ -3,10 +3,15 @@ import { strFromU8 } from 'fflate'
 
 import type { FileEntry } from '../../types'
 import { LIBRARY_DIR } from '../../storage/paths'
-import { formatBytes, isMonospace, MAX_PREPARE_BYTES } from '../../storage/formats'
+import { extensionOf, formatBytes, isMonospace, MAX_PREPARE_BYTES } from '../../storage/formats'
 import { loadEpubAsHtml } from './epub'
 import { mimeForImage } from './bytes'
 import { markdownToHtml } from './markdown'
+import { zipEncryption } from './zipProbe'
+import { isTar, listTar, readTarEntry } from './tar'
+import type { DocResult } from './docXml'
+import type { ZipSource } from './docZip'
+import { forgetFilePassword, getFilePassword } from '../../store/pdfPasswords'
 // Images are carried as raw bytes and encoded once, lazily, as they are
 // delivered to the viewer. The one base64 step here is for text the viewer
 // has to decode itself (`Prepared.encoding`).
@@ -17,6 +22,7 @@ import {
   decodeWindows1252,
   detectEncoding,
   looksMisdecoded,
+  type TextEncoding,
 } from './textEncoding'
 import { beginPrepare, now, type PrepareTrace } from '../../ui/perf'
 import { sanitizeHtml } from './sanitize'
@@ -60,6 +66,12 @@ export interface Prepared {
   encoding?: string
   /** Plain text that keeps a monospace face: logs, whose columns need it. */
   mono?: boolean
+  /**
+   * Unlocked with a password (AUDIT5): never written to the disk cache. The
+   * whole point of the password is that the document is not readable at rest,
+   * and a cached copy of its HTML would be exactly that.
+   */
+  sensitive?: boolean
   /**
    * How the viewer should measure and present it.
    *
@@ -390,21 +402,72 @@ function isCompoundFile(bytes: Uint8Array): boolean {
   return bytes.length >= magic.length && magic.every((b, i) => bytes[i] === b)
 }
 
-/** Shown for protected Office files, which, unlike PDFs, cannot be unlocked yet (AUDIT5 A16). */
+/** Shown for Office protection StackRead cannot unlock: old .xls protection, Office 2007's scheme. */
 const PROTECTED_OFFICE =
-  'StackRead can open password-protected PDFs, but not protected Word or Excel files yet. ' +
+  'StackRead can unlock Word and Excel files protected by Office 2010 or later, but not this kind. ' +
   'Remove the password in Word or Excel, or save a copy as PDF, and add that instead.'
 
+/**
+ * Asked for, rather than failed (AUDIT5): the reader catches it by `code` and
+ * shows its password prompt instead of an error.
+ */
+export class FilePasswordError extends Error {
+  readonly code: 'password-required' | 'password-wrong'
+  constructor(code: 'password-required' | 'password-wrong') {
+    super(code === 'password-wrong' ? 'That password didn’t open it.' : 'This document is password-protected.')
+    this.name = 'FilePasswordError'
+    this.code = code
+  }
+}
+
+/**
+ * A protected .docx or .xlsx, unlocked with this session's password for it
+ * (AUDIT5). Office wraps an encrypted file in a compound file with
+ * `EncryptionInfo` and `EncryptedPackage` streams; any other compound file is
+ * an old .doc or .xls and is passed through untouched, as before.
+ *
+ * With no password yet, or a wrong one (which is then forgotten), throws
+ * `FilePasswordError`. SheetJS's compound-file reader is used, loaded lazily
+ * as the spreadsheet path already loads it; the decryption is officeCrypto.ts.
+ */
+async function unlockIfProtected(bytes: Uint8Array, entry: FileEntry): Promise<{ bytes: Uint8Array; sensitive: boolean }> {
+  if (!isCompoundFile(bytes)) return { bytes, sensitive: false }
+  const XLSX = await import('xlsx')
+  const cfb = XLSX.CFB.read(bytes, { type: 'array' })
+  const info = XLSX.CFB.find(cfb, 'EncryptionInfo')
+  const pkg = XLSX.CFB.find(cfb, 'EncryptedPackage')
+  if (!info?.content || !pkg?.content) return { bytes, sensitive: false }
+
+  const password = getFilePassword(entry.id)
+  if (!password) throw new FilePasswordError('password-required')
+  const { decryptOfficePackage, OfficeUnlockError } = await import('./officeCrypto')
+  try {
+    const plain = await decryptOfficePackage(
+      new Uint8Array(info.content as ArrayLike<number>),
+      new Uint8Array(pkg.content as ArrayLike<number>),
+      password,
+    )
+    return { bytes: plain, sensitive: true }
+  } catch (err) {
+    if (err instanceof OfficeUnlockError && err.code === 'password-wrong') {
+      forgetFilePassword(entry.id)
+      throw new FilePasswordError('password-wrong')
+    }
+    if (err instanceof OfficeUnlockError) throw new Error(`This file is password-protected. ${PROTECTED_OFFICE}`)
+    throw err
+  }
+}
+
 async function prepareDocx(bytes: Uint8Array): Promise<Prepared> {
-  // Otherwise mammoth reports a zip error ("end of central directory") that
-  // says nothing about why.
+  // Protected files are unlocked before this (`unlockIfProtected`); a compound
+  // file that reaches here is an old binary .doc renamed to .docx. Otherwise
+  // mammoth reports a zip error ("end of central directory") that says nothing.
   if (isCompoundFile(bytes)) {
-    throw new Error(`This Word document is password-protected, or is an older .doc file. ${PROTECTED_OFFICE}`)
+    throw new Error(
+      'This is an older Word document (.doc), not a .docx. Save it as .docx or PDF in Word, and add that instead.',
+    )
   }
-  if (typeof (globalThis as { Buffer?: unknown }).Buffer === 'undefined') {
-    const { Buffer } = await import('buffer')
-    ;(globalThis as { Buffer?: unknown }).Buffer = Buffer
-  }
+  await ensureBuffer()
 
   // Imported lazily: mammoth is heavy and most sessions never open a DOCX.
   // Must come *after* the polyfill above — the bundle touches `Buffer` while
@@ -556,6 +619,13 @@ async function prepareArchive(
   // ([AUDIT4 A11](../../../AUDIT4.md)).
   const archive = await openArchive(async () => bytes, lane, trace)
   try {
+    // A zipped FictionBook (`book.fb2.zip`, the usual way FB2 is passed
+    // around) opens as the book, not as a listing of one file (AUDIT5 X3).
+    const files = archive.entries.filter((e) => !e.name.endsWith('/') && !e.name.startsWith('__MACOSX'))
+    if (files.length === 1 && /\.fb2$/i.test(files[0].name)) {
+      const inner = (await archive.unzip([files[0].name], trace))[files[0].name]
+      if (inner) return await prepareFb2Text(inner)
+    }
     return await listingFromArchive(archive, trace)
   } finally {
     archive.release()
@@ -655,6 +725,227 @@ async function listingFromArchive(archive: ArchiveHandle, trace?: PrepareTrace):
   }
 }
 
+/* ==================== converted documents (AUDIT5 X3) ====================
+ *
+ * Each format's converter is a pure module that returns escaped HTML plus the
+ * images it refers to by token (`docXml.ts`). They are imported lazily, as
+ * mammoth and SheetJS are, so none is evaluated until a file of its kind is
+ * opened. Everything they produce goes through `sanitizeHtml` here and the
+ * viewer's sanitiser after, like every other document.
+ */
+
+/** A converted document as a `Prepared`: sanitised, paginated by its text. */
+function documentPrepared(doc: DocResult, perPage: number): Prepared {
+  const content = sanitizeHtml(doc.html)
+  if (!visibleTextLength(content) && !doc.images.length) throw new Error('This document appears to be empty')
+  return {
+    format: 'html',
+    content,
+    mode: 'paper',
+    totalPages: pagesFromChars(visibleTextLength(content), perPage),
+    toc: doc.toc?.length ? doc.toc : undefined,
+    images: doc.images.length ? doc.images : undefined,
+  }
+}
+
+/** Bytes as Latin-1 text: one character per byte, for formats that are ASCII with escapes. */
+function latin1(bytes: Uint8Array): string {
+  let s = ''
+  for (let i = 0; i < bytes.length; i += 0x2000) s += String.fromCharCode(...bytes.subarray(i, i + 0x2000))
+  return s
+}
+
+/** Whether bytes start a zip (`PK\x03\x04`). */
+function isZip(bytes: Uint8Array): boolean {
+  return bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04
+}
+
+/** A zip's entries as a `ZipSource`, read through the worker-parked archive. */
+function zipSource(archive: ArchiveHandle): ZipSource {
+  const sizes = new Map(archive.entries.map((e) => [e.name, e.originalSize]))
+  return {
+    names: archive.entries.map((e) => e.name),
+    sizeOf: (name) => sizes.get(name),
+    read: (names) => archive.unzip(names),
+  }
+}
+
+/**
+ * A tar as an archive handle, so a CBT goes through `comicFromArchive`
+ * unchanged. Entries are copied out rather than viewed: a view would carry the
+ * whole tar's buffer with it across every worklet crossing.
+ */
+function tarArchive(bytes: Uint8Array): ArchiveHandle {
+  const list = listTar(bytes)
+  const byName = new Map(list.map((e) => [e.name, e]))
+  return {
+    entries: list.map((e) => ({ name: e.name, originalSize: e.size })),
+    jsBytes: bytes.length,
+    async unzip(names) {
+      const out: Record<string, Uint8Array> = {}
+      for (const name of names) {
+        const entry = byName.get(name)
+        if (entry) out[name] = readTarEntry(bytes, entry).slice()
+      }
+      return out
+    },
+    release() {},
+  }
+}
+
+/**
+ * XML bytes as text, by the encoding its prolog declares. FB2 in particular
+ * is very often Windows-1251, which Hermes cannot decode, so anything but
+ * UTF-8, UTF-16 and Windows-1252 goes through iconv-lite.
+ */
+async function decodeXml(bytes: Uint8Array): Promise<string> {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return decodeUtf16(bytes, true, 2)
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return decodeUtf16(bytes, false, 2)
+  const head = latin1(bytes.subarray(0, 300))
+  const label = /<\?xml[^>]*encoding\s*=\s*["']([\w.:-]+)["']/i.exec(head)?.[1]?.toLowerCase()
+  if (!label || /^utf-?8$/.test(label)) {
+    try {
+      return stripBom(strFromU8(bytes))
+    } catch {
+      return decodeWindows1252(bytes)
+    }
+  }
+  if (label === 'windows-1252' || label === 'iso-8859-1' || label === 'us-ascii') return decodeWindows1252(bytes)
+  return decodeCharset(bytes, label)
+}
+
+async function prepareFb2(bytes: Uint8Array, lane: OffloadLane, trace: PrepareTrace): Promise<Prepared> {
+  if (!isZip(bytes)) return prepareFb2Text(bytes)
+  // .fbz: a zip holding the book.
+  refuseEncryptedZip(bytes, 'archive')
+  const archive = await openArchive(async () => bytes, lane, trace)
+  try {
+    const name = archive.entries.map((e) => e.name).find((n) => /\.fb2$/i.test(n))
+    if (!name) throw new Error('This FBZ has no book in it')
+    const inner = (await archive.unzip([name], trace))[name]
+    if (!inner) throw new Error('The book inside this FBZ could not be read')
+    return await prepareFb2Text(inner)
+  } finally {
+    archive.release()
+  }
+}
+
+async function prepareFb2Text(bytes: Uint8Array): Promise<Prepared> {
+  const { fb2ToHtml } = await import('./fb2')
+  return documentPrepared(fb2ToHtml(await decodeXml(bytes)), CHARS_PER_PAGE)
+}
+
+/** ODT, PPTX and ODP: zips of XML, converted by `odf.ts` and `pptx.ts`. */
+async function prepareZipDocument(
+  entry: FileEntry,
+  raw: Uint8Array,
+  lane: OffloadLane,
+  trace: PrepareTrace,
+): Promise<Prepared> {
+  // A protected PowerPoint file is wrapped like a protected Word one, and
+  // unlocks the same way (MS-OFFCRYPTO).
+  const unlocked = await unlockIfProtected(raw, entry)
+  if (isCompoundFile(unlocked.bytes)) {
+    throw new Error(
+      'This is an older PowerPoint file (.ppt), not a .pptx. Save it as .pptx or PDF in PowerPoint, and add that instead.',
+    )
+  }
+  const archive = await openArchive(async () => unlocked.bytes, lane, trace)
+  try {
+    const src = zipSource(archive)
+    // OpenDocument encrypts per entry and says so in its manifest; the XML
+    // would otherwise be ciphertext and fail to parse with a useless error.
+    if (src.names.includes('META-INF/manifest.xml')) {
+      const manifest = await src.read(['META-INF/manifest.xml'])
+      if (/encryption-data/.test(strFromU8(manifest['META-INF/manifest.xml'] ?? new Uint8Array(0)))) {
+        throw new Error(
+          'This document is password-protected. StackRead can’t open protected OpenDocument files yet: remove the password, or save a copy as PDF, and add that instead.',
+        )
+      }
+    }
+    if (entry.format === 'odt') {
+      const { odtToHtml } = await import('./odf')
+      const doc = documentPrepared(await odtToHtml(src), CHARS_PER_PAGE_DOCX)
+      return unlocked.sensitive ? { ...doc, sensitive: true } : doc
+    }
+    const deck = src.names.includes('ppt/presentation.xml')
+      ? await (await import('./pptx')).pptxToHtml(src)
+      : await (await import('./odf')).odpToHtml(src)
+    // `items`: a slide is a real page, counted exactly.
+    return {
+      format: 'html',
+      content: sanitizeHtml(deck.html),
+      mode: 'items',
+      totalPages: deck.slides,
+      images: deck.images.length ? deck.images : undefined,
+      sensitive: unlocked.sensitive || undefined,
+    }
+  } finally {
+    archive.release()
+  }
+}
+
+async function prepareRtf(bytes: Uint8Array): Promise<Prepared> {
+  // RTF is 7-bit text with escapes; a stray 8-bit byte reads as Latin-1.
+  const source = latin1(bytes)
+  const { rtfToHtml, rtfCodePages } = await import('./rtf')
+  // A decoder only when the document or one of its fonts needs one.
+  const decode = rtfCodePages(source).some((cp) => cp !== 1252) ? await loadDecoder() : null
+  const html = rtfToHtml(source, {
+    decodeBytes: decode
+      ? (b, cp) => decode(Uint8Array.from(b), cp === 10000 ? 'macintosh' : `cp${cp}`) ?? decodeWindows1252(Uint8Array.from(b))
+      : undefined,
+  })
+  return documentPrepared({ html, images: [] }, CHARS_PER_PAGE_DOCX)
+}
+
+async function prepareMime(bytes: Uint8Array, email: boolean): Promise<Prepared> {
+  const { mimeToHtml, charsetsIn, isBuiltinCharset } = await import('./mime')
+  const decode = charsetsIn(bytes).some((cs) => !isBuiltinCharset(cs)) ? await loadDecoder() : null
+  return documentPrepared(mimeToHtml(bytes, { email, decode: decode ?? undefined }), CHARS_PER_PAGE)
+}
+
+/**
+ * Multi-page TIFF, shown like a comic: a placeholder per page, each page
+ * decoded and turned into a PNG only when the stream delivers it, one at a
+ * time (`tiff.ts`). The file stays in memory for the stream, and is charged
+ * to the cache entry for it.
+ */
+async function prepareTiff(bytes: Uint8Array): Promise<Prepared> {
+  const { openTiff, MAX_PAGE_PIXELS } = await import('./tiff')
+  const doc = openTiff(bytes)
+  const markup = doc.pages.map((p, n) =>
+    p.width * p.height > MAX_PAGE_PIXELS
+      ? `<div class="sr-missing">Page ${n + 1} is too large to show</div>`
+      : `<img data-sr-img="sr-img-${n}" alt="">`,
+  )
+  const streamImages = (): ImageStream => {
+    let cursor = 0
+    return {
+      async next() {
+        while (cursor < doc.pages.length) {
+          const n = cursor++
+          const page = doc.pages[n]
+          if (page.width * page.height > MAX_PAGE_PIXELS) continue
+          // Let a frame through between pages; each decode is one long step.
+          await yieldToUi()
+          const png = doc.render(page)
+          return png ? [{ token: `sr-img-${n}`, mime: 'image/png', bytes: png }] : []
+        }
+        return null
+      },
+    }
+  }
+  return {
+    format: 'html',
+    content: `<div class="sr-comic">${markup.join('\n')}</div>`,
+    mode: 'items',
+    totalPages: doc.pages.length,
+    streamImages,
+    retainedBytes: bytes.length,
+  }
+}
+
 export async function prepareFile(
   entry: FileEntry,
   /**
@@ -740,7 +1031,8 @@ async function prepareByFormat(
         format: 'epub',
         content: book.html,
         css: book.css || undefined,
-        mode: 'paper',
+        // A fixed-layout book is discrete pages, like a comic (AUDIT5 X3).
+        mode: book.fixedLayout ? 'items' : 'paper',
         totalPages: book.totalPages,
         toc: book.toc,
         // Only EPUB defers content today: it is the format where assembly is
@@ -754,14 +1046,22 @@ async function prepareByFormat(
       }
     }
 
-    case 'docx':
-      return prepareDocx(await readBytes())
+    case 'docx': {
+      const unlocked = await unlockIfProtected(await readBytes(), entry)
+      const doc = await prepareDocx(unlocked.bytes)
+      return unlocked.sensitive ? { ...doc, sensitive: true } : doc
+    }
 
     case 'xlsx':
       try {
-        return await prepareSheet(await readBytes())
+        const unlocked = await unlockIfProtected(await readBytes(), entry)
+        const sheet = await prepareSheet(unlocked.bytes)
+        return unlocked.sensitive ? { ...sheet, sensitive: true } : sheet
       } catch (err) {
-        // SheetJS's own words are "File is password-protected".
+        // Ours, asking for a password: the reader shows its prompt.
+        if (err instanceof FilePasswordError) throw err
+        // SheetJS's own words are "File is password-protected": an old .xls
+        // with its own protection, which is not unlocked.
         if (err instanceof Error && /password/i.test(err.message)) {
           throw new Error(`This spreadsheet is password-protected. ${PROTECTED_OFFICE}`)
         }
@@ -771,17 +1071,47 @@ async function prepareByFormat(
     case 'comic': {
       // The first read is the open and is timed; later ones are the handle
       // reloading an evicted archive, and read straight from disk.
-      let first = true
-      const load = (): Promise<Uint8Array> => {
-        if (!first) return target.bytes()
-        first = false
-        return readBytes()
+      let held: Uint8Array | null = await readBytes()
+      // A CBT is a tar, not a zip, told apart by content so a misnamed file
+      // opens either way (AUDIT5 X3). It runs through the same comic path.
+      if (isTar(held)) return comicFromArchive(tarArchive(held))
+      refuseEncryptedZip(held, 'comic')
+      const load = async (): Promise<Uint8Array> => {
+        if (!held) return target.bytes()
+        const bytes = held
+        held = null
+        return bytes
       }
       return await prepareComic(load, lane, trace)
     }
 
-    case 'archive':
-      return await prepareArchive(await readBytes(), lane, trace)
+    // ---- converted documents (AUDIT5 X3) ----
+    case 'fb2':
+      return prepareFb2(await readBytes(), lane, trace)
+
+    case 'odt':
+    case 'slides':
+      return prepareZipDocument(entry, await readBytes(), lane, trace)
+
+    case 'rtf':
+      return prepareRtf(await readBytes())
+
+    case 'notebook': {
+      const { notebookToHtml } = await import('./notebook')
+      return documentPrepared(notebookToHtml(stripBom(await target.text())), CHARS_PER_PAGE)
+    }
+
+    case 'mime':
+      return prepareMime(await readBytes(), extensionOf(entry.storedName) === 'eml')
+
+    case 'tiff':
+      return prepareTiff(await readBytes())
+
+    case 'archive': {
+      const bytes = await readBytes()
+      refuseEncryptedZip(bytes, 'archive')
+      return await prepareArchive(bytes, lane, trace)
+    }
 
     case 'csv': {
       // CSV/TSV are text, but a table is far more readable than raw commas.
@@ -894,7 +1224,10 @@ async function readText(target: File, viewerDecodes: boolean): Promise<ReadText>
   if (encoding === 'utf-16le' || encoding === 'utf-16be') {
     return { text: decodeUtf16(bytes, encoding === 'utf-16le', bom) }
   }
-  if (encoding === 'windows-1252' || !viewerDecodes) return { text: decodeWindows1252(bytes) }
+  if (encoding === 'windows-1252') return { text: decodeWindows1252(bytes) }
+  // Markdown and HTML are converted here, before the viewer, so they are
+  // decoded here too (AUDIT5 A4); plain text goes to the viewer below.
+  if (!viewerDecodes) return { text: await decodeLegacy(bytes, encoding) }
 
   return {
     base64: await toBase64OffThread(bytes),
@@ -906,4 +1239,72 @@ async function readText(target: File, viewerDecodes: boolean): Promise<ReadText>
 /** Drops a leading byte-order mark, which UTF-8 decoders keep as U+FEFF. */
 function stripBom(text: string): string {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
+}
+
+/** Node's `Buffer`, which mammoth and iconv-lite expect and React Native lacks. */
+async function ensureBuffer(): Promise<void> {
+  if (typeof (globalThis as { Buffer?: unknown }).Buffer === 'undefined') {
+    const { Buffer } = await import('buffer')
+    ;(globalThis as { Buffer?: unknown }).Buffer = Buffer
+  }
+}
+
+/** iconv-lite's names where they differ from WHATWG's: "euc-kr" means Windows-949 on the web. */
+const ICONV_NAME: Partial<Record<TextEncoding, string>> = { 'euc-kr': 'cp949' }
+
+/**
+ * Decodes a legacy encoding on this side (AUDIT5 A4), for Markdown and HTML.
+ *
+ * Plain text in these encodings is decoded by the viewer's `TextDecoder`, but
+ * Markdown is rendered here and HTML sanitised here, both before the viewer
+ * sees a byte, so they need the text here. Hermes has no decoders for these,
+ * so iconv-lite (pure JS, with the CJK tables) does it. It is loaded only on
+ * this path, which nearly no file takes. A failure falls back to Windows-1252,
+ * which keeps ASCII readable.
+ */
+async function decodeLegacy(bytes: Uint8Array, encoding: TextEncoding): Promise<string> {
+  return decodeCharset(bytes, ICONV_NAME[encoding] ?? encoding)
+}
+
+/** Decodes bytes in any charset iconv-lite knows, falling back to Windows-1252. */
+async function decodeCharset(bytes: Uint8Array, label: string): Promise<string> {
+  const decode = await loadDecoder()
+  return decode?.(bytes, label) ?? decodeWindows1252(bytes)
+}
+
+/**
+ * iconv-lite as a synchronous decoder, loaded on first use: for converters
+ * that decode as they go (RTF runs, MIME parts). Null when it cannot load;
+ * the decoder returns null for a charset it does not know.
+ */
+async function loadDecoder(): Promise<((bytes: Uint8Array, label: string) => string | null) | null> {
+  try {
+    await ensureBuffer()
+    const mod = await import('iconv-lite')
+    const iconv = mod.default ?? mod
+    return (bytes, label) => {
+      try {
+        return iconv.encodingExists(label) ? iconv.decode(Buffer.from(bytes), label) : null
+      } catch {
+        return null
+      }
+    }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Refuses a password-protected ZIP or comic with a sentence that explains it
+ * (AUDIT5: protected files). Otherwise the inflater fails on scrambled bytes,
+ * or a comic, whose pages stream lazily, opens with every page blank.
+ */
+function refuseEncryptedZip(bytes: Uint8Array, kind: 'comic' | 'archive'): void {
+  const probe = zipEncryption(bytes)
+  if (!probe || probe.encrypted === 0) return
+  throw new Error(
+    kind === 'comic'
+      ? 'This comic is password-protected. StackRead can’t open encrypted archives: unzip it with a file manager, then add the pages, or a new CBZ made from them.'
+      : 'This ZIP is password-protected. StackRead can’t open encrypted archives: unzip it with a file manager and add the files inside.',
+  )
 }

@@ -1,5 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { readFileSync } from 'node:fs'
 
 import {
   charCount,
@@ -28,6 +30,10 @@ const TEXT = {
   ru: "Все счастливые семьи похожи друг на друга, каждая несчастливая семья несчастлива по-своему. Всё смешалось в доме Облонских. Жена узнала, что муж был в связи с бывшею в их доме француженкою-гувернанткой.",
   fr: "Il était une fois, dans un château très éloigné, une princesse qui rêvait de voyager. Elle préférait les forêts à la cour, et chaque matin elle s'échappait pour écouter les oiseaux. Ça, c'était sûr.",
   en_quotes: "He said “nothing” and left — that was all. It’s fine. The end.",
+  el: "Η Ελλάδα είναι μια χώρα της νοτιοανατολικής Ευρώπης. Η πρωτεύουσά της είναι η Αθήνα, μια από τις αρχαιότερες πόλεις του κόσμου. Οι άνθρωποι εδώ αγαπούν το φαγητό, τη θάλασσα και τις μεγάλες συζητήσεις μέχρι αργά το βράδυ.",
+  he: "ירושלים היא עיר עתיקה מאוד, והיא חשובה לאנשים רבים בכל העולם. בבוקר הלכנו לשוק וקנינו לחם טרי, פירות וגבינה. אחר כך ישבנו בבית קפה קטן ודיברנו על הספר החדש שקראנו בשבוע שעבר.",
+  ar: "القاهرة هي عاصمة مصر وأكبر مدنها، وتقع على ضفاف نهر النيل. يزور المدينة كل عام ملايين السياح من مختلف أنحاء العالم لمشاهدة الأهرامات والمتاحف والأسواق القديمة التي تمتلئ بالحياة.",
+  th: "กรุงเทพมหานครเป็นเมืองหลวงของประเทศไทย มีประชากรหลายล้านคน และมีวัดที่สวยงามมากมาย ทุกเช้าผู้คนจะออกไปทำงานและเด็กๆ ก็ไปโรงเรียน ตอนเย็นตลาดนัดจะเต็มไปด้วยอาหารอร่อย",
 }
 
 const LEGACY: { name: string; encoding: TextEncoding; text: string; b64: string }[] = [
@@ -49,6 +55,14 @@ const LEGACY: { name: string; encoding: TextEncoding; text: string; b64: string 
     'SWwg6XRhaXQgdW5lIGZvaXMsIGRhbnMgdW4gY2jidGVhdSB0cuhzIOlsb2lnbuksIHVuZSBwcmluY2Vzc2UgcXVpIHLqdmFpdCBkZSB2b3lhZ2VyLiBFbGxlIHBy6WbpcmFpdCBsZXMgZm9y6nRzIOAgbGEgY291ciwgZXQgY2hhcXVlIG1hdGluIGVsbGUgcyfpY2hhcHBhaXQgcG91ciDpY291dGVyIGxlcyBvaXNlYXV4LiDHYSwgYyfpdGFpdCBz+3Iu' },
   { name: "en_quotes:cp1252", encoding: 'windows-1252', text: TEXT.en_quotes, b64:
     'SGUgc2FpZCCTbm90aGluZ5QgYW5kIGxlZnQglyB0aGF0IHdhcyBhbGwuIEl0knMgZmluZS4gVGhlIGVuZC4=' },
+  { name: "el:cp1253", encoding: 'windows-1253', text: TEXT.el, b64:
+    'xyDF6+vc5OEg5d/t4ekg7OnhIPf+8eEg9OfyIO3v9Onv4e3h9O/r6ere8iDF9fH+8OfyLiDHIPDx+fTl/e/189wg9OfyIOXf7eHpIOcgweje7eEsIOzp4SDh8Pwg9OnyIOHx9+Hp/PTl8eXyIPD86+Xp8iD07/Ug6vzz7O/1LiDP6SDc7ejx+fDv6SDl5P4g4ePh8O/97SD07yD24ePn9PwsIPTnIOjc6+Hz8+Eg6uHpIPTp8iDs5ePc6+XyIPP15uf03vPl6fIg7N338ekg4fHj3CD07yDi8dzk9S4=' },
+  { name: "he:cp1255", encoding: 'windows-1255', text: TEXT.he, b64:
+    '6fjl+ezp7SDk6eAg8un4IPL66ffkIO7g5eMsIOXk6eAg5/nl4eQg7ODw+entIPjh6e0g4evsIOTy5eztLiDh4eX3+CDk7Ovw5SDs+eX3IOX38Onw5SDs5+0g6PjpLCD06fjl+iDl4uHp8OQuIODn+CDr6iDp+eHw5SDh4en6IPf05CD36O8g5ePp4fjw5SDy7CDk8fT4IOTn4/kg+ff44PDlIOH54eXyIPny4fgu' },
+  { name: "ar:cp1256", encoding: 'windows-1256', text: TEXT.ar, b64:
+    'x+Hex+XRySDl7SDax9XjySDj1dEg5sPfyNEg48/k5cehIObK3tog2uHsINbdx90g5OXRIMfh5O3hLiDt0ubRIMfh48/t5Mkg3+Eg2sfjIOPhx+3t5CDH4dPtx80g4+Qg487K4d0gw+TNx8Egx+Hax+HjIOHj1Mflz8kgx+HD5dHH48fKIObH4ePKx83dIObH4cPT5sfeIMfh3s/t48kgx+HK7SDK48rhxiDIx+HN7cfJLg==' },
+  { name: "th:cp874", encoding: 'windows-874', text: TEXT.th, b64:
+    'ocPYp+C3vsHL0rmkw+C757ngwdfNp8vFx6eizae7w9Dgt8jkt8IgwdW7w9Cq0qHDy8XSwsXp0rmkuSDhxdDB1cfRtLfV6MrHwqfSwcHSocHSwiC32KHgqunSvNnppLmo0M3NoeS7t9On0rnhxdDgtOeh5iCh5+S74sOn4MPVwrkgtc254MLnubXF0rS50bSo0OC158Hku7Tpx8LN0svSw83D6M3C' },
 ]
 
 const bytesOf = (b64: string) => new Uint8Array(Buffer.from(b64, 'base64'))
@@ -135,4 +149,20 @@ test('a wrong UTF-8 guess is recognisable', () => {
 test('plain ASCII never leaves the fast path', () => {
   // No high bytes, no NULs: UTF-8, whatever else it could also be.
   assert.equal(detectEncoding(new TextEncoder().encode('just ascii\n'.repeat(100))).encoding, 'utf-8')
+})
+
+
+/*
+ * Markdown and HTML in a legacy encoding are decoded on the native side by
+ * iconv-lite (prepare.ts `decodeLegacy`), plain text by the viewer's
+ * TextDecoder. Both must give the same text, under prepare.ts's names.
+ */
+test('iconv-lite decodes every legacy sample exactly as TextDecoder does', () => {
+  const iconv = createRequire(import.meta.url)('iconv-lite') as { decode: (b: Buffer, e: string) => string }
+  const prepare = readFileSync(new URL('../renderers/webview/prepare.ts', import.meta.url), 'utf8')
+  assert.ok(prepare.includes("const ICONV_NAME: Partial<Record<TextEncoding, string>> = { 'euc-kr': 'cp949' }"))
+  for (const f of LEGACY) {
+    const name = f.encoding === 'euc-kr' ? 'cp949' : f.encoding
+    assert.equal(iconv.decode(Buffer.from(f.b64, 'base64'), name), f.text, f.name)
+  }
 })

@@ -37,6 +37,7 @@ export type BoardSlots = Pick<
   | 'stripStyle'
   | 'Card'
   | 'AddTile'
+  | 'Fab'
 >
 
 function ClassicBoardHeader({ theme, fileCount, groupCount, onMenu }: BoardHeaderProps) {

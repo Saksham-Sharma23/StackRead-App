@@ -21,6 +21,18 @@ export type FileFormat =
   | 'html'
   | 'comic'
   | 'archive'
+  // AUDIT5 X3: converted to HTML by `webview/prepare.ts`, like DOCX.
+  | 'fb2'
+  | 'odt'
+  /** PPTX and ODP: one reading page per slide. */
+  | 'slides'
+  | 'rtf'
+  /** Jupyter .ipynb. */
+  | 'notebook'
+  /** MIME containers: saved web pages (.mhtml) and e-mail (.eml). */
+  | 'mime'
+  /** TIFF, multi-page: decoded to page images, shown like a comic. */
+  | 'tiff'
 
 export interface FileEntry {
   id: string
@@ -84,6 +96,13 @@ export interface FileEntry {
    */
   size?: number
   addedAt: number
+  /**
+   * When the file was last read, in ms; absent until it has been opened.
+   *
+   * For the board's "Continue reading" shelf (AUDIT5). In the index rather
+   * than MMKV, so a backup carries it and the shelf survives a restore.
+   */
+  lastOpened?: number
 }
 
 export interface Group {

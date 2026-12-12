@@ -208,7 +208,9 @@ test('A5: only the active renderer streams, and only into the current payload', 
 
 test('A6: covers open a handle on the prefetch lane and read by name', () => {
   const covers = source('storage/covers.ts')
-  assert.ok(/openArchive\(\(\) => file\.bytes\(\), 'prefetch'\)/.test(covers))
+  // The bytes are read first since AUDIT5 X3, to tell a CBT (tar) or an FB2
+  // from a zip; the archive is still a handle on the prefetch lane.
+  assert.ok(/openArchive\(async \(\) => bytes, 'prefetch'\)/.test(covers))
   assert.doesNotMatch(covers, /unzipOffThread/, 'covers must not unzip whole archives')
   assert.ok(/finally \{[\s\S]{0,120}archive\.release\(\)/.test(covers), 'the archive must be released')
 

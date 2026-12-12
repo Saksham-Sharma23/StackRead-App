@@ -39,7 +39,7 @@ test('A1: the renderer pumps a stream, and the cache never keeps one', () => {
 
   assert.match(source('renderers/webview/diskCache.ts'), /if \(prepared\.streamImages\) return/)
 
-  const viewer = source('renderers/webview/viewerHtml.ts')
+  const viewer = source('renderers/webview/viewerHtml.ts') + source('renderers/webview/viewer/viewer.js')
   assert.ok(viewer.includes(".sr-comic > img, .sr-comic > .sr-missing"), 'a missing page still counts as a page')
 })
 
@@ -67,7 +67,10 @@ test('A2: Markdown is rendered at prepare time and sanitised there', () => {
     prepare.includes('totalPages: pagesFromChars(text.length, CHARS_PER_PAGE)'),
     'pages are still counted on the source, so no page count moves',
   )
-  assert.match(source('renderers/webview/diskCache.ts'), /const FORMAT_VERSION = 3/, 'old raw-Markdown entries are dropped')
+  // 3 dropped the raw-Markdown entries; any later version still does
+  // (4 re-parses fixed-layout EPUBs, AUDIT5 X3).
+  const version = Number(/const FORMAT_VERSION = (\d+)/.exec(source('renderers/webview/diskCache.ts'))?.[1])
+  assert.ok(version >= 3, 'old raw-Markdown entries are dropped')
 })
 
 /* ---------------------------------------------------------- A4 encoding */
@@ -83,7 +86,7 @@ test('A4: UTF-8 keeps its native fast path; other encodings are detected', () =>
   assert.ok(read.includes('detectEncoding(bytes)'))
   assert.ok(read.includes('chars: charCount(bytes, encoding)'), 'a viewer-decoded file is still counted in characters')
 
-  const viewer = source('renderers/webview/viewerHtml.ts')
+  const viewer = source('renderers/webview/viewerHtml.ts') + source('renderers/webview/viewer/viewer.js')
   assert.ok(viewer.includes('decodeText(payload.content, payload.encoding)'))
 })
 
@@ -145,8 +148,11 @@ test('A7: the busy overlays take every touch, and back waits', () => {
   const view = codeOnly(overlay.slice(0, overlay.indexOf('</View>')))
   assert.doesNotMatch(view, /pointerEvents="none"/, 'the board under it must not be usable')
   assert.ok(view.includes('onStartShouldSetResponder={() => true}'))
+  // The busy state and its back-button guard moved to useBoardTransfers.ts (AUDIT5 E5).
   assert.ok(
-    /if \(!importing && busy === null\) return\s*\n\s*const sub = BackHandler\.addEventListener\('hardwareBackPress', \(\) => true\)/.test(board),
+    /if \(!importing && busy === null\) return\s*\n\s*const sub = BackHandler\.addEventListener\('hardwareBackPress', \(\) => true\)/.test(
+      source('screens/useBoardTransfers.ts'),
+    ),
     'back is swallowed while the board is busy',
   )
 
@@ -182,8 +188,9 @@ test('A9: exports clean up after themselves and check for room first', () => {
 })
 
 test('A9, A10: a restore’s picked copy is deleted however the restore ends; any zip label is accepted', () => {
-  const board = source('screens/LibraryScreen.tsx')
-  const restore = board.slice(board.indexOf('const handleRestore'), board.indexOf('const settingsActions'))
+  // The restore handler moved to useBoardTransfers.ts (AUDIT5 E5).
+  const board = source('screens/useBoardTransfers.ts')
+  const restore = board.slice(board.indexOf('const handleRestore'), board.indexOf('  return {'))
   assert.ok(restore.includes("type: ['application/zip', 'application/x-zip-compressed', 'application/octet-stream']"))
   assert.ok(/text: 'Cancel', style: 'cancel', onPress: \(\) => discardPickedBackup\(asset\.uri\)/.test(restore), 'cancelled')
   assert.ok(/finally \{\s*discardPickedBackup\(asset\.uri\)/.test(restore), 'finished or failed')

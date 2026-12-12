@@ -99,7 +99,10 @@ test('clutter is skipped silently; only renderable formats are imported', () => 
   assert.ok(isJunkPath('scans/Thumbs.db') && isJunkPath('desktop.ini'))
   assert.equal(verdictFor('Comics/01.png'), 'import')
   assert.equal(verdictFor('notes/setup.exe'), 'unsupported')
-  assert.equal(verdictFor('scan.tiff'), 'unsupported', 'known but not renderable')
+  // TIFF used to be the example here; it opens now (AUDIT5 X3). A binary
+  // Word file is known but still not opened.
+  assert.equal(verdictFor('memo.doc'), 'unsupported', 'known but not renderable')
+  assert.equal(verdictFor('scan.tiff'), 'import')
   assert.equal(verdictFor('inner.zip'), 'import', 'a nested ZIP is one file, not unpacked again')
   assert.equal(verdictFor('vol1.cbz'), 'import')
 })
@@ -228,7 +231,8 @@ test('the library changes only at the end, and the board offers both imports', (
   assert.ok(bulk.includes('await file.copy(slot.target)'))
   assert.doesNotMatch(bulk, /[^t] file\.copy\(/, 'no un-awaited copy')
 
-  const screen = source('src/screens/LibraryScreen.tsx')
+  // The import, backup and restore handlers live in useBoardTransfers.ts since AUDIT5 E5.
+  const screen = source('src/screens/LibraryScreen.tsx') + source('src/screens/useBoardTransfers.ts')
   assert.ok(screen.includes("label: 'Import folder as group…'") && screen.includes("label: 'Import ZIP as group…'"))
   assert.ok(screen.includes("await import('../storage/bulkImport')"), 'loaded on first use, not at startup')
   assert.ok(/bulkControl\.current\.cancelled = true/.test(screen), 'Cancel reaches the import')

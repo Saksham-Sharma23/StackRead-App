@@ -1,4 +1,5 @@
 import { Paths } from 'expo-file-system'
+import { noteError } from '../ui/crashLog'
 
 import * as Incoming from '../../modules/incoming-files/src'
 import { useLibrary } from '../store/library'
@@ -113,6 +114,7 @@ export async function receiveFiles(items: Incoming.IncomingItem[]): Promise<Rece
     } catch (err) {
       // The extension, never the name (AUDIT4 D6): titles are personal.
       console.warn(`[stackread] could not receive a .${extensionOf(name) || '?'} file`, __DEV__ ? err : undefined)
+      noteError(err, `receive:.${extensionOf(name) || '?'}`)
       result.failed.push(name)
     }
   }

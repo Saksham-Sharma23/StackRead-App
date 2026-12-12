@@ -29,3 +29,18 @@ export function moveToTarget(order: readonly string[], fileId: string, targetId:
   next.splice(from < to ? at + 1 : at, 0, fileId)
   return next
 }
+
+/**
+ * A group's files as the board shows them: without those in their undo window
+ * (AUDIT5 E2).
+ *
+ * The one definition. The row, the reader's file list, "Move left/right",
+ * switching group and the delete-group count each used to filter the stored
+ * order themselves, with slightly different expressions; an index taken from
+ * one list and used on another was A5. Returns the same array when nothing is
+ * hidden, so memos keep their identity.
+ */
+export function visibleIds(ids: readonly string[], hidden: ReadonlySet<string>): readonly string[] {
+  for (const id of ids) if (hidden.has(id)) return ids.filter((x) => !hidden.has(x))
+  return ids
+}

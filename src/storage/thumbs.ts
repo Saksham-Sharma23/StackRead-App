@@ -4,7 +4,7 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator'
 import type { FileEntry } from '../types'
 import { LIBRARY_DIR, fileUri, thumbFile } from './paths'
 import { storage, thumbBusyKey, thumbFailKey } from './mmkv'
-import { extractCover } from './covers'
+import { extractCover, type CoverFormat } from './covers'
 import { thumbHashFor } from './thumbhash'
 
 /**
@@ -143,7 +143,9 @@ function release(): void {
  *
  *  - `image`  — the file itself, downscaled.
  *  - `epub`   — the publisher's declared cover image (see `storage/covers.ts`).
- *  - `comic`  — page one.
+ *  - `comic`  — page one (a CBZ or a CBT).
+ *  - `fb2`    — the book's declared cover image.
+ *  - `tiff`   — page one, decoded, when small enough to decode on the spot.
  *
  * **PDF is absent here on purpose, and is still covered.** A PDF page is
  * *rendered*, not stored, so there is no image to extract — it has to be
@@ -157,7 +159,14 @@ function release(): void {
  * exists to avoid.
  */
 export function canThumbnail(entry: FileEntry): boolean {
-  return entry.format === 'image' || entry.format === 'epub' || entry.format === 'comic'
+  return (
+    entry.format === 'image' ||
+    entry.format === 'epub' ||
+    entry.format === 'comic' ||
+    // AUDIT5 X3: an FB2's declared cover, a TIFF's first page.
+    entry.format === 'fb2' ||
+    entry.format === 'tiff'
+  )
 }
 
 /**
@@ -236,7 +245,7 @@ export async function ensureThumbnail(entry: FileEntry): Promise<ThumbResult | n
     if (entry.format === 'image') {
       sourceUri = fileUri(entry.storedName)
     } else {
-      const cover = await extractCover(entry.storedName, entry.format as 'epub' | 'comic')
+      const cover = await extractCover(entry.storedName, entry.format as CoverFormat)
       /*
        * No declared cover is a normal outcome, not a failure — the card falls
        * back to its format badge.

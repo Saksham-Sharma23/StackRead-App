@@ -1,7 +1,7 @@
 import { useColorScheme } from 'react-native'
 import { useMemo } from 'react'
 
-import { paletteTheme, type Look } from '../looks/appearance'
+import { folioTheme, paletteTheme, type ActiveLook } from '../looks/appearance'
 import { useResolvedAppearance } from '../store/appearance'
 
 /**
@@ -150,15 +150,24 @@ export const CLASSIC_THEMES: { light: Theme; dark: Theme } = { light, dark }
 export function useTheme(): Theme {
   const scheme = useColorScheme()
   const resolved = useResolvedAppearance(scheme === 'dark')
-  const themeName = resolved.look === 'classic' ? null : resolved.theme
+  // A primitive key, so the memo below compares by value (CLAUDE.md §5.1).
+  const key =
+    resolved.look === 'classic' ? null : resolved.look === 'folio' ? (resolved.dark ? 'folio:dark' : 'folio:light') : resolved.theme
   return useMemo(
-    () => (themeName ? paletteTheme(themeName) : scheme === 'dark' ? dark : light),
-    [scheme, themeName],
+    () =>
+      key === null
+        ? scheme === 'dark'
+          ? dark
+          : light
+        : key === 'folio:dark' || key === 'folio:light'
+          ? folioTheme(key === 'folio:dark')
+          : paletteTheme(key),
+    [scheme, key],
   )
 }
 
-/** The look in effect: Classic unless the user has Pro and chose another. */
-export function useLook(): Look {
+/** The look in effect: Folio when its switch is on; else Classic unless the user has Pro and chose another. */
+export function useLook(): ActiveLook {
   const scheme = useColorScheme()
   return useResolvedAppearance(scheme === 'dark').look
 }

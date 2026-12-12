@@ -1,6 +1,7 @@
 import { strFromU8 } from 'fflate'
 
 import type { ZipEntryInfo } from '../renderers/webview/zipWorklet'
+import { base64ToBytes } from '../renderers/webview/docXml.ts'
 
 /**
  * Finds a container's cover and reads **only that entry** (plus the few small
@@ -233,4 +234,27 @@ export async function findComicCover(
     return readCoverImage(read, sizes, path)
   }
   return null
+}
+
+/**
+ * An FB2 book's cover (AUDIT5 X3): the `<binary>` its `<coverpage>` names,
+ * base64-decoded. Matched on the raw text, which is safe whatever the book's
+ * encoding: the tags, ids and base64 are all ASCII.
+ */
+export function findFb2Cover(text: string): CoverBytes | null {
+  const page = /<(?:\w+:)?coverpage\b[^>]*>([\s\S]*?)<\/(?:\w+:)?coverpage>/i.exec(text)?.[1]
+  const id = page ? /href\s*=\s*["']#([^"']+)["']/i.exec(page)?.[1] : undefined
+  if (!id) return null
+  const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const binary = new RegExp(
+    `<(?:\\w+:)?binary\\b[^>]*\\bid\\s*=\\s*["']${escaped}["'][^>]*>([\\s\\S]*?)<\\/(?:\\w+:)?binary>`,
+    'i',
+  ).exec(text)
+  if (!binary) return null
+  // Checked on the encoded length first, so an absurd cover is never decoded.
+  if (binary[1].length * 0.75 > MAX_COVER_BYTES) return null
+  const bytes = base64ToBytes(binary[1])
+  if (!bytes.length) return null
+  const type = /content-type\s*=\s*["']image\/([\w+.-]+)["']/i.exec(binary[0])?.[1]?.toLowerCase()
+  return { bytes, ext: type === 'png' || type === 'gif' || type === 'webp' ? type : 'jpg' }
 }

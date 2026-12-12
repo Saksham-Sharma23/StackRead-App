@@ -1,4 +1,5 @@
 import { EMPTY_LIBRARY, type Library } from '../types'
+import { noteError } from '../ui/crashLog'
 import { INDEX_BACKUP, INDEX_FILE, ensureLibraryDir } from './paths'
 import {
   applyDiff,
@@ -116,6 +117,9 @@ export async function loadLibrary(): Promise<Library> {
     return library
   } catch (err) {
     console.error('[stackread] could not open the library index', err)
+    // Kept for a problem report (AUDIT5, TASKS2 R7-1): on a stranger's phone the
+    // console is read by nobody, and a silent index failure is DETAIL.md §6.3.
+    noteError(err, 'library:open')
     // Left as an empty shadow deliberately: the next save then computes inserts
     // rather than deletes, so a recovered database is repopulated instead of
     // being emptied to match a library that failed to load.
@@ -196,6 +200,7 @@ export function saveLibraryNow(library: Library): boolean {
      * of the shadow and are retried each save.
      */
     console.error('[stackread] library save failed as a batch; retrying row by row', err)
+    noteError(err, 'library:save')
     const failed = applyRowByRow(diff)
     noteSaveOutcome(failed === 0)
     return failed === 0
@@ -225,6 +230,7 @@ function applyRowByRow(diff: LibraryDiff): number {
       failed += 1
       // The id, never the name: AUDIT3 §2.4.
       console.error(`[stackread] library row ${id} could not be saved; isolated and retried next save`, err)
+      noteError(err, 'library:save-row')
     }
   }
 

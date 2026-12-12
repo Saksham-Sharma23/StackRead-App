@@ -32,6 +32,13 @@ export function FileRenderer(props: RendererProps) {
     case 'csv':
     case 'comic':
     case 'archive':
+    case 'fb2':
+    case 'odt':
+    case 'slides':
+    case 'rtf':
+    case 'notebook':
+    case 'mime':
+    case 'tiff':
       return <WebViewRenderer {...props} />
     default:
       return <ComingSoon label={badgeOf(file.storedName).label} name={file.name} />

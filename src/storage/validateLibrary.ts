@@ -40,6 +40,7 @@ export class InvalidBackupError extends Error {
 /** Every format the app knows. A `satisfies` check keeps it in step with the type. */
 const FORMATS = [
   'pdf', 'epub', 'image', 'text', 'markdown', 'docx', 'xlsx', 'csv', 'html', 'comic', 'archive',
+  'fb2', 'odt', 'slides', 'rtf', 'notebook', 'mime', 'tiff',
 ] as const satisfies readonly FileFormat[]
 const FORMAT_SET: ReadonlySet<string> = new Set(FORMATS)
 
@@ -150,6 +151,11 @@ export function validateLibrary(raw: unknown): Library {
     if (f.thumbhash !== undefined && f.thumbhash !== null) {
       if (!boundedString(f.thumbhash, MAX_THUMBHASH_CHARS)) throw new InvalidBackupError('bad thumbnail hash')
       entry.thumbhash = f.thumbhash
+    }
+    // When it was last read (AUDIT5 shelf): optional, a time, never negative.
+    if (f.lastOpened !== undefined && f.lastOpened !== null) {
+      if (!finite(f.lastOpened) || f.lastOpened < 0) throw new InvalidBackupError('bad open time')
+      entry.lastOpened = f.lastOpened
     }
     if (f.size !== undefined && f.size !== null) {
       if (!finite(f.size) || f.size < 0) throw new InvalidBackupError('bad file size')

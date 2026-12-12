@@ -77,8 +77,11 @@ const MAX_ENTRY_BYTES = 12_000_000
  * 3: Markdown is rendered to HTML at prepare time ([AUDIT5 A2](../../../AUDIT5.md)).
  * A version-2 entry holds the raw source with `format: 'markdown'`, which the
  * viewer no longer renders.
+ *
+ * 4: fixed-layout EPUBs are shown page by page at their designed size
+ * (AUDIT5 X3). A version-3 entry holds such a book reflowed, in `paper` mode.
  */
-const FORMAT_VERSION = 3
+const FORMAT_VERSION = 4
 
 interface Envelope {
   v: number
@@ -227,6 +230,9 @@ export function writePrepared(fileId: string, source: File, prepared: Prepared):
 
   // A comic's page stream is a closure over the archive too ([AUDIT5 A1](../../../AUDIT5.md)).
   if (prepared.streamImages) return
+
+  // Unlocked with a password: its HTML must not be readable at rest (AUDIT5).
+  if (prepared.sensitive) return
 
   const stamp = stampOf(source)
   if (!stamp) return

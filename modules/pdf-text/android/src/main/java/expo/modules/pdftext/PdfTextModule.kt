@@ -128,6 +128,10 @@ class PdfTextModule : Module() {
           if (truncated) break
 
           doc.openPage(index).use { page ->
+            // The page's size, so a hit's rects can be drawn as fractions of it
+            // (AUDIT5: highlighted matches in PDFs).
+            val pageWidth = page.getPageWidthPoint()
+            val pageHeight = page.getPageHeightPoint()
             page.openTextPage().use { textPage ->
               val charCount = textPage.textPageCountChars()
               // The page's own text, used only for building context snippets —
@@ -162,6 +166,8 @@ class PdfTextModule : Module() {
                         length = length,
                         pageText = text,
                         rects = rectsFor(textPage, start, length),
+                        pageWidth = pageWidth,
+                        pageHeight = pageHeight,
                       ),
                     )
                   }
@@ -266,6 +272,8 @@ class PdfTextModule : Module() {
     length: Int,
     pageText: String,
     rects: List<Map<String, Double>>,
+    pageWidth: Int,
+    pageHeight: Int,
   ): Map<String, Any?> {
     val from = maxOf(0, start - CONTEXT_RADIUS)
     val to = minOf(pageText.length, start + length + CONTEXT_RADIUS)
@@ -291,6 +299,8 @@ class PdfTextModule : Module() {
       "context" to context,
       "contextOffset" to minOf(prefix.length, context.length),
       "rects" to rects,
+      "pageWidth" to pageWidth,
+      "pageHeight" to pageHeight,
     )
   }
 

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { noteError } from '../ui/crashLog'
 import {
   InteractionManager,
   StyleSheet,
@@ -26,6 +27,7 @@ import { useLibrary } from '../store/library'
 import { usePageNav } from '../store/pageNav'
 import { useSearch } from '../store/search'
 import { usePdfSearch } from './usePdfSearch'
+import { pdfHighlights } from './pdfHighlights'
 import { acquirePdfium, type PdfiumLease } from '../storage/pdfiumLease'
 import { useTheme } from '../ui/theme'
 import type { RendererProps } from './types'
@@ -255,7 +257,13 @@ export function PdfRenderer({ file, active, onScaleChange }: RendererProps) {
    * — see `usePdfSearch`. It reports into the same store the WebView viewer
    * does, so the search bar sees one feature.
    */
-  usePdfSearch(file, active)
+  const matches = usePdfSearch(file, active)
+  /*
+   * And drawn on the page (AUDIT5): every match faintly, the current one
+   * strongly, by the patched view's own draw layer, so they move and zoom
+   * with the page. A string that changes only with the search.
+   */
+  const highlights = useMemo(() => pdfHighlights(matches.hits, matches.current), [matches])
 
   // Per-file search state must not outlive its renderer, for the same reason
   // pageNav's does not: a stale count would describe the previous document.
@@ -507,6 +515,7 @@ export function PdfRenderer({ file, active, onScaleChange }: RendererProps) {
         setLocked(tried ? 'wrong' : 'ask')
         return
       }
+      noteError(e, 'open:pdf')
       setError(String(e))
     },
     [file.id],
@@ -587,6 +596,7 @@ export function PdfRenderer({ file, active, onScaleChange }: RendererProps) {
           ref={pdfRef}
           source={source}
           password={password ?? ''}
+          highlights={highlights}
           // The initial page only. Later jumps use `setPage` — see the header.
           page={initialPage}
           // And the exact spot on it, when known. -1 is "none" to the patched view.

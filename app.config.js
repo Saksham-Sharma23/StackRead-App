@@ -27,16 +27,26 @@ const { resolveVersion } = require('./scripts/versioning.cjs')
 const INCOMING_MIME_TYPES = [
   'application/epub+zip',
   'application/pdf',
+  'application/rtf',
+  'application/vnd.apple.numbers',
   'application/vnd.comicbook+zip',
   'application/vnd.ms-excel',
   'application/vnd.ms-excel.sheet.binary.macroEnabled.12',
   'application/vnd.ms-excel.sheet.macroEnabled.12',
+  'application/vnd.oasis.opendocument.presentation',
   'application/vnd.oasis.opendocument.spreadsheet',
+  'application/vnd.oasis.opendocument.text',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/x-cbt',
   'application/x-cbz',
+  'application/x-fictionbook+xml',
+  'application/x-ipynb+json',
+  'application/x-mimearchive',
   'application/x-pdf',
   'application/x-zip-compressed',
+  'application/x-zip-compressed-fb2',
   'application/zip',
   'image/avif',
   'image/bmp',
@@ -46,11 +56,16 @@ const INCOMING_MIME_TYPES = [
   'image/jpeg',
   'image/jpg',
   'image/png',
+  'image/svg+xml',
+  'image/tiff',
   'image/webp',
+  'message/rfc822',
+  'multipart/related',
   'text/csv',
   'text/html',
   'text/markdown',
   'text/plain',
+  'text/rtf',
   'text/tab-separated-values',
   'text/x-markdown',
 ]
@@ -64,12 +79,16 @@ const INCOMING_MIME_TYPES = [
 const VIEW_TYPES = [...INCOMING_MIME_TYPES, 'application/octet-stream']
 
 /*
+ * Nor for `message/rfc822`: apps share with that type to pick an e-mail app
+ * ("Send feedback", "Email this"), so StackRead would sit in every compose
+ * sheet. An .eml file still opens through "Open with".
+ *
  * The share sheet does not offer itself for plain text. Apps share messages
  * and links as `text/plain` with no file attached, constantly; StackRead would
  * sit in every one of those sheets and do nothing when chosen. A .txt file
  * still opens through "Open with".
  */
-const SHARE_TYPES = INCOMING_MIME_TYPES.filter((type) => type !== 'text/plain')
+const SHARE_TYPES = INCOMING_MIME_TYPES.filter((type) => type !== 'text/plain' && type !== 'message/rfc822')
 
 /*
  * VIEW matches on a content:// URI plus a type. SEND carries the file in an

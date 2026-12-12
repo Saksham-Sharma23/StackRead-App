@@ -1,9 +1,11 @@
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
+import { visibleIds } from './reorder'
 import { useShallow } from 'zustand/react/shallow'
 
 import type { FileEntry } from '../types'
 import { useLibrary } from './library'
 import { usePendingRemoval } from './pendingRemoval'
+import { getProgress } from './scroll'
 
 /**
  * Derived views of the library.
@@ -62,19 +64,18 @@ export function useGroupFileIds(groupId: string): string[] {
   const ids = useLibrary((s) => s.groupOrder[groupId]) ?? EMPTY_IDS
   const hiddenIds = usePendingRemoval((s) => s.hiddenIds)
 
-  return useMemo(() => {
-    // The common case by far: nothing in this row is mid-removal, so the
-    // membership array can be reused as-is rather than copied per render.
-    let hidden = false
-    for (const id of ids) {
-      if (hiddenIds.has(id)) {
-        hidden = true
-        break
-      }
-    }
-    if (!hidden) return ids as string[]
-    return ids.filter((id) => !hiddenIds.has(id))
-  }, [ids, hiddenIds])
+  // The common case by far: nothing in this row is mid-removal, so the
+  // membership array is reused as-is rather than copied per render.
+  return useMemo(() => visibleIds(ids, hiddenIds) as string[], [ids, hiddenIds])
+}
+
+/**
+ * A group's visible order, read once outside React, for event handlers
+ * (AUDIT5 E2). The same definition as `useGroupFileIds`, so an index or a
+ * neighbour taken here means what the row shows.
+ */
+export function visibleGroupIds(groupId: string): readonly string[] {
+  return visibleIds(useLibrary.getState().groupOrder[groupId] ?? EMPTY_IDS, usePendingRemoval.getState().hiddenIds)
 }
 
 /**
@@ -244,4 +245,42 @@ export function useGroupCounts(): Record<string, number> {
       return counts
     }),
   )
+}
+
+/** How many files the Continue reading shelf shows at most. */
+export const SHELF_SIZE = 12
+
+const EMPTY_SHELF: readonly string[] = []
+
+/**
+ * The files being read, most recently read first (AUDIT5: the shelf).
+ *
+ * "Being read" is opened, started and not finished: some progress, short of
+ * 100%. Progress lives in MMKV and does not re-render anything, so the list is
+ * recomputed when the library changes, which `markOpened` makes it do as the
+ * reader opens and leaves each file. Files in their undo window are left out,
+ * as the rows leave them out.
+ *
+ * Ids, compared by contents, so a write that changes nothing on the shelf does
+ * not hand the board a new array (CLAUDE.md §5.1).
+ */
+export function useContinueReading(): readonly string[] {
+  const filesById = useLibrary((s) => s.filesById)
+  const hiddenIds = usePendingRemoval((s) => s.hiddenIds)
+  const ref = useRef<readonly string[]>(EMPTY_SHELF)
+  return useMemo(() => {
+    const next = Object.values(filesById)
+      .filter((f) => f.lastOpened !== undefined && !hiddenIds.has(f.id))
+      .filter((f) => {
+        const p = getProgress(f.id)
+        return p > 0 && p < 100
+      })
+      .sort((a, b) => (b.lastOpened ?? 0) - (a.lastOpened ?? 0))
+      .slice(0, SHELF_SIZE)
+      .map((f) => f.id)
+    const prev = ref.current
+    if (next.length === prev.length && next.every((id, i) => id === prev[i])) return prev
+    ref.current = next.length ? next : EMPTY_SHELF
+    return ref.current
+  }, [filesById, hiddenIds])
 }

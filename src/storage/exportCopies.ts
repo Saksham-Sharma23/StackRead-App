@@ -87,3 +87,20 @@ export function shareFileName(displayName: string, storedName: string): string {
   const hasExt = ext && base.toLowerCase().endsWith(`.${ext}`)
   return hasExt || !ext ? base : `${base}.${ext}`
 }
+
+/**
+ * Whether a file modified at `modified` is past `maxAgeMs`, for files that
+ * carry no date in their name: the picker's own copies in
+ * `cache/DocumentPicker/` (AUDIT5 A9).
+ *
+ * Every importer deletes its copy now, but copies left by restores made before
+ * that fix stay until Android clears the cache, which it does only under
+ * pressure. `modificationTime` is seconds on some platforms and milliseconds
+ * on others (see `diskCache.ts`); a value below 1e12 is read as seconds. An
+ * unknown time is never stale: a file is kept rather than guessed at.
+ */
+export function isStaleByTime(modified: number | null | undefined, now: number, maxAgeMs = EXPORT_COPY_MAX_AGE_MS): boolean {
+  if (typeof modified !== 'number' || !Number.isFinite(modified) || modified <= 0) return false
+  const ms = modified < 1e12 ? modified * 1000 : modified
+  return now - ms > maxAgeMs
+}

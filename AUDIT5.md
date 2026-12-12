@@ -40,7 +40,7 @@ Line links are to the tree at commit `4a73486`.
 | A1 | **High** | comics | Pages over 2 MB, and every page past 24 MB, are dropped without notice | **Fixed** — see "What was done" |
 | A2 | **High** | markdown | Every source line becomes its own paragraph; tables, nesting and more are missing | **Fixed** |
 | A3 | Medium | text | Font size, line height and font don't apply to `.txt` / `.log` | **Fixed** |
-| A4 | Medium | text | Text is decoded as UTF-8 only; UTF-16 and legacy encodings are garbled | **Fixed** for `.txt`/`.log`; Markdown/HTML partly |
+| A4 | Medium | text | Text is decoded as UTF-8 only; UTF-16 and legacy encodings are garbled | **Fixed**, including Markdown/HTML and Greek, Hebrew, Arabic, Thai |
 | A5 | Medium | board | Dragging a card during another card's undo window moves the wrong card | **Fixed** |
 | A6 | Medium | navigation | A card tapped while the reader is closing opens and is then torn down | **Fixed** |
 | A7 | Medium | storage | The busy overlay doesn't block touches during restore, export or import | **Fixed** |
@@ -52,7 +52,7 @@ Line links are to the tree at commit `4a73486`.
 | A13 | Low | perf | The reader's file list reads file sizes from disk, synchronously (groups of 200+ older files: every swipe) | **Fixed** |
 | A14 | Low | formats | TIFF imports but can never be opened | **Fixed** |
 | A15 | **High** | reader | The viewer payload sent comic page bytes through `JSON.stringify`, one key per byte | **Fixed** (found while fixing A1) |
-| A16 | **High** | PDF | Password-protected PDFs cannot be opened at all (reported by the user) | **Fixed**; search and text view need a native rebuild |
+| A16 | **High** | PDF | Password-protected PDFs cannot be opened at all (reported by the user) | **Fixed**; Word, Excel and PowerPoint (Office 2010+) unlock too; ZIP/CBZ and DRM EPUBs explained |
 | B1 | **High (if confirmed)** | gestures | An image's pan gesture probably blocks the swipe to the next file | **Fixed** with D9; verify |
 | B2 | — | process | AUDIT4's device checklist has not been run | Open |
 | C1 | Low | security | `data:` navigations are allowed in the viewer | Open |
@@ -71,11 +71,13 @@ Line links are to the tree at commit `4a73486`.
 | D10 | Low | library | Delete is greyed out on the last group with no reason given | **Fixed** |
 | D11 | Medium | a11y | Unlabelled cards, no font-scale handling, gesture-only reorder | **Fixed** |
 | E1 | Medium | structure | File type is derived from the display name in one place, from `format` elsewhere | **Fixed** (before D1's rename) |
-| E2 | Medium | structure | Visible order and stored order live in two stores and are joined by index | Open |
+| E2 | Medium | structure | Visible order and stored order live in two stores and are joined by index | **Fixed** |
 | E3 | Medium | structure | Every look duplicates Classic's components | **Fixed** |
-| E4 | Low | structure | The 2,100-line viewer is a template literal | Open |
-| E5 | Low | structure | Large files whose comments are mostly incident history | Open |
-| E6 | Low | docs | Drift: test count, an orphaned docstring, ZIP-preview types | Test count and ZIP-preview types fixed; docstring open |
+| E4 | Low | structure | The 2,100-line viewer is a template literal | **Fixed** (script is viewer/viewer.js) |
+| E5 | Low | structure | Large files whose comments are mostly incident history | **Partly**: LibraryScreen split; comments not trimmed |
+| E6 | Low | docs | Drift: test count, an orphaned docstring, ZIP-preview types | **Fixed** |
+| F5 | — | feature | Last-opened time per file, for a continue-reading shelf | **Done**, with the shelf |
+| X3–X11 | — | formats | FB2, CBT, ODT, PPTX/ODP, RTF, SVG, notebooks, MHTML/EML, multi-page TIFF | **Done**; fixed-layout EPUB too; needs a native rebuild |
 
 ### What was done (A1–A6, A15)
 
@@ -354,6 +356,59 @@ a device.
     unchanged. A test pins that no `{skin ? (` branch comes back.
   - `skin` itself is kept only where a difference is genuinely look-only
     (a sheet subtitle, the status-bar style).
+
+### What was done (follow-ups: encoding, protected files, reporting, E2, E4–E6)
+
+`npm run check`: typecheck clean, **761 tests pass**. Not yet run on a device.
+
+- **Encoding (A4, finished).**
+  - Markdown and HTML in a legacy encoding are decoded natively by
+    `iconv-lite`, lazy-imported. Plain text still goes to the viewer.
+  - Greek (1253), Hebrew (1255), Arabic (1256) and Thai (874) are now
+    detected. These alphabets share byte values with Cyrillic, so they are
+    told apart by a letter-frequency likelihood, not a count. All 17 real
+    encoded samples are detected and decode exactly, Russian in both
+    encodings included.
+- **Protected files.**
+  - A password-protected ZIP or comic is recognised from its central
+    directory and refused with a sentence; before, a comic opened with every
+    page blank.
+  - A DRM-protected EPUB (Adobe `rights.xml`, Readium LCP `license.lcpl`, or
+    a real cipher in `encryption.xml`) is refused by name. Obfuscated fonts
+    are not mistaken for DRM. See [zipProbe.ts](src/renderers/webview/zipProbe.ts).
+  - **Not done: unlocking protected Word/Excel files.** It needs
+    MS-OFFCRYPTO agile decryption: 100,000 rounds of SHA-512 key derivation
+    and AES-256, two crypto dependencies, encrypted fixtures to test against,
+    and keeping the decrypted document out of the disk cache. A task of its
+    own. They still say they are protected and what to do.
+- **Error reporting (TASKS2 R7-1, partly).** Handled failures are kept in
+  `ui/crashLog.ts`: the last 20, path-scrubbed, never file names. They go out
+  with the opt-in crash email or from Settings > Send a problem report.
+  Routed: library open/save, failed opens (PDF and WebView), search index and
+  queries, imports, deletes, received files. **No vendor**: Sentry needs a DSN
+  and would send data off the device, so it is the owner's decision.
+- **Minor.**
+  - A PDF link containing `|` is passed whole. The react-native-pdf patch was
+    rebuilt by hand; regenerating it with patch-package swept in Gradle build
+    output.
+  - `.numbers` opens through SheetJS, tested on a real file.
+  - The launch sweep also clears document-picker copies over a day old.
+- **E2.** One definition of a group's visible order (`visibleIds` in
+  `store/reorder.ts`, `visibleGroupIds` in `selectors.ts`), used by the row,
+  Move left/right, group switching and the delete count.
+- **E4.** The viewer's script is a real file,
+  [viewer/viewer.js](src/renderers/webview/viewer/viewer.js), taken verbatim
+  from what the template emitted.
+  - The four values it used to interpolate arrive in a `SR_CONFIG` line.
+  - `npm run viewer` (first step of `npm run check`) writes the inlined
+    constant, and a test fails if it is stale.
+  - `viewerHtml.ts` went from about 2,140 lines to 459.
+- **E5 (partly).** LibraryScreen's import, backup and restore handlers and
+  their busy state moved, unchanged, to
+  [useBoardTransfers.ts](src/screens/useBoardTransfers.ts): 1,478 lines down
+  to 1,235. Comments that are incident history were **not** trimmed. That is
+  a careful editorial pass, deciding which history is still the "why".
+- **E6.** The orphaned `extensionOf` docstring is back above its function.
 
 ---
 
@@ -1062,6 +1117,119 @@ LibraryScreen's import, backup and restore handlers into a hook.
   be imported on their own. Adding them as text formats (§4) removes the
   inconsistency. Keep `escapeHtml` on that path (CLAUDE.md §5.4).
 
+### What was done (Office unlock, continue reading, PDF highlights, formats)
+
+`npm run check`: typecheck clean, **808 tests pass**. Not yet run on a device.
+A **native rebuild** is needed: the `pdf-text` module and the
+react-native-pdf patch changed, and new MIME types were added to the intent
+filters.
+
+- **Protected Word, Excel and PowerPoint files unlock.**
+  - The reader asks for the password in place of the page, as for a PDF.
+  - [officeCrypto.ts](src/renderers/webview/officeCrypto.ts) implements
+    MS-OFFCRYPTO agile encryption (Office 2010 and later), using
+    `@noble/hashes` and `@noble/ciphers`. Pure JS, because Hermes has no
+    WebCrypto.
+  - The password is kept in memory for the session only. The unlocked
+    document is marked `sensitive` and never written to the disk cache.
+  - Office 2007's standard encryption and old `.xls` protection still get a
+    sentence saying what to do.
+  - Tested on real encrypted files made with msoffcrypto-tool.
+- **Continue reading.**
+  - Each file has a `lastOpened` time (F5): a database column with a
+    migration, accepted in backups and part of the diff hash.
+  - It is written in one batch when the reader closes. Writing it while the
+    reader is open would replace the current entry and reload the document.
+  - A shelf at the top of the board shows up to 12 files in progress, most
+    recent first. It is hidden while searching.
+  - It is drawn with the active look's own card, title and row styles, so it
+    needed no new slot.
+- **PDF search matches are highlighted.**
+  - The `pdf-text` module now returns each page's size with its match
+    rectangles.
+  - [pdfHighlights.ts](src/renderers/pdfHighlights.ts) turns them into
+    fractions of the page.
+  - The react-native-pdf patch gains a `highlights` prop, drawn by an
+    `onDrawAll` layer. The current match is a stronger colour.
+  - Changing the highlights redraws the page; it does not reload the
+    document.
+- **Formats (X3–X11).** Each is a pure converter returning escaped HTML plus
+  its images as tokens, lazy-imported by prepare.ts. The output goes through
+  both sanitisers.
+  - **FB2/FBZ** ([fb2.ts](src/renderers/webview/fb2.ts)):
+    - The XML prolog's encoding is honoured; Windows-1251 is decoded through
+      iconv-lite.
+    - Sections give a chapter list. Footnotes link both ways. `<binary>`
+      pictures become images, and the declared cover becomes the card.
+    - A `.fb2.zip` holding one book opens as the book, not as a listing.
+  - **CBT** ([tar.ts](src/renderers/webview/tar.ts)):
+    - Told apart from a zip by content.
+    - Fed to the unchanged comic path through an archive-handle adapter.
+    - Page one becomes the cover.
+  - **ODT** ([odf.ts](src/renderers/webview/odf.ts)):
+    - Formatting is read from styles, following parent styles.
+    - Headings, numbered and bulleted lists, tables, links, footnotes and
+      images are kept, and the headings give a chapter list.
+    - A protected ODT says so.
+  - **PPTX and ODP** ([pptx.ts](src/renderers/webview/pptx.ts), odf.ts):
+    - One reading page per slide, counted exactly.
+    - Shapes are read in reading order, with bullets by level, pictures,
+      tables and speaker notes.
+    - Deliberately not a picture of the slide, so the text follows the
+      reader's font and size.
+    - A protected PPTX unlocks like Word.
+  - **RTF** ([rtf.ts](src/renderers/webview/rtf.ts)):
+    - Code pages come from `\ansicpg` and per-font `\fcharset`, for old
+      Cyrillic and CJK files.
+    - Handles `\uN` with its fallback, both `\'hh` escapes and raw 8-bit
+      bytes, and bold, italic, underline, strike and super/subscript.
+    - Font tables, pictures and field instructions are skipped.
+  - **SVG**:
+    - Drawn by the native image view (expo-image lists SVG as supported on
+      Android), which runs no script and loads nothing.
+    - Not in the WebView.
+  - **Jupyter notebooks** ([notebook.ts](src/renderers/webview/notebook.ts)):
+    - Markdown cells go through the Markdown renderer. Code cells show their
+      prompt.
+    - Outputs: text, results, errors without ANSI codes, and PNG/JPEG/GIF
+      figures.
+    - HTML and JavaScript outputs are never rendered.
+  - **MHTML and EML** ([mime.ts](src/renderers/webview/mime.ts)):
+    - A full MIME parser: base64, quoted-printable, RFC 2047 headers,
+      RFC 2231 filenames and any charset.
+    - A web archive shows its page, with images from the archive's own parts.
+      Every other `src` and `srcset` is removed.
+    - An e-mail shows its headers, HTML (or text) body, `cid:` images,
+      forwarded messages and an attachment list.
+    - `message/rfc822` is not in the share sheet, where apps use it to pick a
+      mail app.
+  - **Multi-page TIFF** ([tiff.ts](src/renderers/webview/tiff.ts)):
+    - Decoded with `utif2`, which handles LZW, Deflate, PackBits, CCITT
+      G3/G4 and JPEG.
+    - Re-encoded by a small PNG encoder ([png.ts](src/renderers/webview/png.ts)):
+      greyscale for fax pages.
+    - Shown like a comic, one page decoded per delivery.
+    - TIFFs imported earlier as `image` open as `tiff`, decided when the
+      library is read.
+  - **Fixed-layout EPUB**:
+    - `rendition:layout` `pre-paginated` is honoured, for the whole book or
+      per page.
+    - Each page keeps its declared size, from its viewport `<meta>`, the
+      book's viewport or an SVG `viewBox`, and the viewer zooms it to the
+      screen width.
+    - The book's CSS keeps positions, sizes and colours, scoped to the page
+      box. `position: fixed` becomes `absolute`.
+    - Shown page by page and counted exactly. The disk cache version was
+      bumped so cached copies re-parse.
+  - `.doc` and `.ppt` are now known but declined with a reason. They took
+    over TIFF's old role as the "known but not openable" example.
+- **Limits worth knowing.**
+  - Inline `style` attributes are still filtered to typography by both
+    sanitisers. A fixed-layout page that positions things with inline styles,
+    rather than its stylesheet, has those elements flow instead.
+  - TIFF pages and Office decryption run on the JS thread. A large scan is a
+    noticeable pause per page.
+
 ---
 
 ## 3. Features to add
@@ -1101,7 +1269,9 @@ around those items.
 - **Text and web:** TXT/LOG, MD/Markdown, HTML/HTM.
 - **Spreadsheets:** XLSX, XLS, CSV, TSV.
 - **Archives:** CBZ, ZIP (a browsable listing).
-- **Listed but not openable:** TIFF/TIF (A14).
+- **Added since (X3–X11):** FB2/FBZ, CBT, ODT, PPTX/ODP, RTF, SVG, IPYNB,
+  MHTML/MHT/EML, TIFF/TIF (multi-page), and fixed-layout EPUB.
+- **Listed but not openable:** DOC, PPT (binary Office).
 
 **To add, in order of value for effort.** Each new format is one function in
 [prepare.ts](src/renderers/webview/prepare.ts) plus a row in

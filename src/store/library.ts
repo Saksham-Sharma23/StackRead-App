@@ -114,6 +114,14 @@ interface LibraryState {
   setThumb: (fileId: string, thumb: string, thumbhash?: string) => void
   /** Fills in `size` on entries that have none; see `scheduleSizeBackfill`. */
   recordSizes: (sizes: Record<string, number>) => void
+  /**
+   * Records when files were last read, for the Continue reading shelf (AUDIT5).
+   *
+   * Called once, when the reader closes, with every file it showed. Never
+   * while it is open: replacing the entry of the file on screen hands its
+   * renderer a new `file` object, and the WebView renderer reloads on that.
+   */
+  markOpened: (times: Record<string, number>) => void
 }
 
 let loadPromise: Promise<void> | null = null
@@ -519,6 +527,21 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       const groupOrder = { ...s.groupOrder, [groupId]: reordered }
       persist({ groups: s.groups, filesById: s.filesById, groupOrder })
       return { groupOrder }
+    }),
+
+  markOpened: (times) =>
+    set((s) => {
+      let filesById: Record<string, FileEntry> | null = null
+      for (const [id, at] of Object.entries(times)) {
+        const entry = s.filesById[id]
+        if (!entry) continue
+        filesById ??= { ...s.filesById }
+        filesById[id] = { ...entry, lastOpened: at }
+      }
+      if (!filesById) return {}
+      // Debounced and diffed like every write: only these rows are written.
+      persist({ groups: s.groups, filesById, groupOrder: s.groupOrder })
+      return { filesById }
     }),
 
   recordSizes: (sizes) =>

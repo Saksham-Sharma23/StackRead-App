@@ -73,6 +73,19 @@ for (const bookType of ['ods', 'xlsb', 'xlsm'] as const) {
   })
 }
 
+test('X2: a real .numbers file reads through the spreadsheet path', () => {
+  assert.equal(formatOf('book.numbers'), 'xlsx')
+  // SheetJS writes Numbers only with its template; reading needs nothing extra.
+  const ZAHL = require('xlsx/dist/xlsx.zahl')
+  const wb = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Name', 'Qty'], ['pear', 3]]), 'Stock')
+  const bytes = new Uint8Array(XLSX.write(wb, { bookType: 'numbers', type: 'array', numbers: ZAHL }) as ArrayBuffer)
+  const sheets = sheetsOf(bytes)
+  assert.equal(sheets[0].name, 'Stock')
+  assert.ok(JSON.stringify(sheets[0]).includes('pear'))
+  assert.ok(INCOMING_MIME_TYPES.includes('application/vnd.apple.numbers'))
+})
+
 test('X2: their MIME types are offered to "Open with", mirrored in app.config.js', () => {
   for (const mime of [
     'application/vnd.oasis.opendocument.spreadsheet',

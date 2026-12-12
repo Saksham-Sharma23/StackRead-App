@@ -43,6 +43,15 @@ export function clearPdfPasswords(): void {
   passwords.clear()
 }
 
+/*
+ * The same store serves protected Word and Excel files (AUDIT5): a password is
+ * a password, kept the same way for the same reasons. These names say so at
+ * the places that are not about PDFs.
+ */
+export const getFilePassword = getPdfPassword
+export const setFilePassword = setPdfPassword
+export const forgetFilePassword = forgetPdfPassword
+
 /** Whether pdfium's error means "a password is needed, or the one given was wrong". */
 export function isPasswordError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)

@@ -5,6 +5,8 @@ import { storage } from '../storage/mmkv'
 import {
   CLASSIC,
   DEFAULT_APPEARANCE,
+  FOLIO_DARK,
+  FOLIO_LIGHT,
   resolveAppearance,
   sanitizeAppearance,
   type ResolvedAppearance,
@@ -44,6 +46,7 @@ const persisted = (s: StoredAppearance): StoredAppearance => ({
   lightTheme: s.lightTheme,
   darkTheme: s.darkTheme,
   readingFont: s.readingFont,
+  folio: s.folio,
 })
 
 export const useAppearance = create<AppearanceState>((setState, get) => ({
@@ -76,12 +79,15 @@ export function useResolvedAppearance(systemDark: boolean): ResolvedAppearance {
   const followSystem = useAppearance((s) => s.followSystem)
   const lightTheme = useAppearance((s) => s.lightTheme)
   const darkTheme = useAppearance((s) => s.darkTheme)
+  const folio = useAppearance((s) => s.folio)
   return useMemo(() => {
+    // Folio first and regardless of Pro — see resolveAppearance.
+    if (folio) return systemDark ? FOLIO_DARK : FOLIO_LIGHT
     if (!isPro || look === 'classic') return CLASSIC
     return resolveAppearance(
-      { look, theme, followSystem, lightTheme, darkTheme, readingFont: 'default' },
+      { look, theme, followSystem, lightTheme, darkTheme, readingFont: 'default', folio: false },
       isPro,
       systemDark,
     )
-  }, [isPro, look, theme, followSystem, lightTheme, darkTheme, systemDark])
+  }, [isPro, look, theme, followSystem, lightTheme, darkTheme, systemDark, folio])
 }

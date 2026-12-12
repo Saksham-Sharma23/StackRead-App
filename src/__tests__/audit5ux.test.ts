@@ -152,7 +152,7 @@ test('D6: errors read as plain words', () => {
 /* ---------------------------------------------------------- D7 tables */
 
 test('D7: wide tables fade at the edge, hint once, and a sheet can fit its columns', () => {
-  const viewer = source('renderers/webview/viewerHtml.ts')
+  const viewer = source('renderers/webview/viewerHtml.ts') + source('renderers/webview/viewer/viewer.js')
   assert.ok(viewer.includes("box.classList.toggle('sr-overflow', wide)"))
   assert.ok(viewer.includes("hint.textContent = 'Drag with two fingers to scroll wide tables sideways'"))
   assert.ok(viewer.includes("fitButton.textContent = 'Fit columns'"))

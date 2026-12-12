@@ -1,0 +1,28 @@
+Content-Type: multipart/related; type="text/html";
+ boundary="===============1361647971335766509=="
+MIME-Version: 1.0
+From: <Saved by Blink>
+Snapshot-Content-Location: https://example.com/page
+Subject: =?utf-8?Q?Saved_page?=
+
+--===============1361647971335766509==
+Content-Type: text/html; charset="utf-8"
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+Content-Location: https://example.com/page
+
+PGh0bWw+PGhlYWQ+PHRpdGxlPlNhdmVkIHBhZ2U8L3RpdGxlPjwvaGVhZD48Ym9keT48aDE+U2F2
+ZWQ8L2gxPjxwPkNhZsOpIHRleHQ8L3A+PGltZyBzcmM9Imh0dHBzOi8vZXhhbXBsZS5jb20vaW1n
+L2EucG5nIj48L2JvZHk+PC9odG1sPg==
+
+--===============1361647971335766509==
+Content-Type: image/png
+MIME-Version: 1.0
+Content-Transfer-Encoding: base64
+Content-Location: https://example.com/img/a.png
+
+iVBORw0KGgoAAAANSUhEUgAAACgAAAA8CAIAAACb22+3AAAAYklEQVR4nO3NMQHDMADEQEeL+TPu
+miegDNURuOfee77AJ+spFmFmb8UavGoVa/CqVazBq1axBq9axRq8ahVr8KpVrMGrVrEGr1rFGrxq
+FWvwqlWswatWsQavWsUavOr8efwDFdUAjTFgZ84AAAAASUVORK5CYII=
+
+--===============1361647971335766509==--

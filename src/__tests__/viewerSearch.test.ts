@@ -37,8 +37,15 @@ function viewerScript(): string {
   return match[1]
 }
 
+/**
+ * The viewer's source: its page and styles (viewerHtml.ts) and, since AUDIT5
+ * E4, its script, which is a real file (viewer/viewer.js) instead of text
+ * inside viewerHtml.ts. The patterns below are unchanged by the move: the file
+ * holds exactly the script the template used to emit.
+ */
 function source(): string {
-  return readFileSync(new URL('../renderers/webview/viewerHtml.ts', import.meta.url), 'utf8')
+  const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8')
+  return read('../renderers/webview/viewerHtml.ts') + read('../renderers/webview/viewer/viewer.js')
 }
 
 /**

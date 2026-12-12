@@ -4,6 +4,8 @@
   "license": "UNLICENSED",
   "main": "index.ts",
   "dependencies": {
+    "@noble/ciphers": "^1.3.0",
+    "@noble/hashes": "^1.8.2",
     "buffer": "^6.0.3",
     "expo": "~57.0.18",
     "expo-dev-client": "~57.0.16",
@@ -22,6 +24,7 @@
     "expo-status-bar": "~57.0.1",
     "fast-xml-parser": "^5.11.1",
     "fflate": "^0.8.3",
+    "iconv-lite": "^0.6.3",
     "mammoth": "^1.12.2",
     "nanoid": "^6.0.1",
     "react": "19.2.3",
@@ -37,6 +40,7 @@
     "react-native-webview": "13.16.1",
     "react-native-worklets": "0.10.1",
     "thumbhash": "^0.1.1",
+    "utif2": "^4.1.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "zustand": "^5.0.15"
   },
@@ -58,7 +62,8 @@
     "aab": "node scripts/release-check.mjs && node scripts/tune-gradle.mjs --release && node scripts/setup-signing.mjs && cd android && gradlew.bat bundleRelease",
     "apk:dev": "node scripts/tune-gradle.mjs && node scripts/setup-signing.mjs && cd android && gradlew.bat assembleRelease",
     "test": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types \"src/**/*.test.ts\"",
-    "check": "npm run typecheck && npm run test",
+    "viewer": "node scripts/build-viewer.mjs",
+    "check": "npm run viewer && npm run typecheck && npm run test",
     "postinstall": "patch-package"
   },
   "private": true,

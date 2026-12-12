@@ -19,6 +19,13 @@ const WEBVIEW_FORMATS: ReadonlySet<FileFormat> = new Set<FileFormat>([
   'csv',
   'comic',
   'archive',
+  'fb2',
+  'odt',
+  'slides',
+  'rtf',
+  'notebook',
+  'mime',
+  'tiff',
 ])
 
 /**

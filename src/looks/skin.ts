@@ -45,6 +45,13 @@ export interface BoardHeaderProps {
   onMenu: () => void
 }
 
+/** A floating primary button over the board (Folio's Add). */
+export interface FabProps {
+  theme: Theme
+  bottomInset: number
+  onPress: () => void
+}
+
 export interface EmptyBoardProps {
   theme: Theme
   onAddFiles: () => void
@@ -111,7 +118,18 @@ export interface Skin {
   Card: ComponentType<LookCardProps>
   AddTile: ComponentType<{ theme: Theme; onPress: () => void }>
   NewGroup: ComponentType<{ theme: Theme; onPress: () => void }>
+  /**
+   * Optional floating Add button. When a look has one, the board shows it and
+   * it opens the Add sheet (add files, new group, folder or ZIP import) — the
+   * same actions the add tiles and New group already reach.
+   */
+  Fab?: ComponentType<FabProps>
   ReaderTop: ComponentType<ReaderTopProps>
+  /**
+   * Height of the reader's top bar below the status bar, when a look's differs
+   * from the default 52 — so the find bar and the ⋯ menu open just under it.
+   */
+  readerTopHeight?: number
   ReaderBottom: ComponentType<ReaderBottomProps>
 
   // Shared sheets (looks/sheets.tsx), reached through the skin so that they —

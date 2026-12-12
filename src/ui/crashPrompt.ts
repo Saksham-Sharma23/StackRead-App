@@ -1,6 +1,13 @@
 import { Alert, Linking, Platform, Share } from 'react-native'
 
-import { crashReportMailto, crashReportText, type CrashReportRecord } from './crashReport'
+import {
+  crashReportMailto,
+  crashReportText,
+  problemReportMailto,
+  problemReportText,
+  type CrashReportRecord,
+} from './crashReport'
+import { clearRecentProblems, recentProblems } from './crashLog'
 
 /**
  * Asks, once, whether to email the report of the crash that ended the last
@@ -20,9 +27,41 @@ export function offerCrashReport(record: CrashReportRecord): void {
       {
         text: 'Send report',
         onPress: () => {
-          Linking.openURL(crashReportMailto(record, platform)).catch(() => {
-            void Share.share({ message: crashReportText(record, platform) }).catch(() => {})
-          })
+          const problems = recentProblems()
+          Linking.openURL(crashReportMailto(record, platform, problems))
+            .then(clearRecentProblems)
+            .catch(() => {
+              void Share.share({ message: crashReportText(record, platform, problems) }).catch(() => {})
+            })
+        },
+      },
+    ],
+  )
+}
+
+/**
+ * Settings > Send a problem report (AUDIT5, TASKS2 R7-1): the recent handled
+ * failures, by email, after saying what is in it. For a problem that never
+ * crashed the app: a book that will not open, a library that will not save.
+ */
+export function offerProblemReport(): void {
+  const platform = `${Platform.OS} ${String(Platform.Version)}`
+  const problems = recentProblems()
+  Alert.alert(
+    'Send a problem report',
+    problems.length
+      ? `${problems.length} recent problem(s) were recorded. The report lists what failed and where; it contains no file names or contents, and you’ll see it before it’s sent.`
+      : 'No problems have been recorded. You can still send a report describing what went wrong.',
+    [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Write email',
+        onPress: () => {
+          Linking.openURL(problemReportMailto(problems, platform))
+            .then(clearRecentProblems)
+            .catch(() => {
+              void Share.share({ message: problemReportText(problems, platform) }).catch(() => {})
+            })
         },
       },
     ],

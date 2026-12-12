@@ -62,6 +62,24 @@ export const PALETTES: Record<ThemeName, Palette> = Object.fromEntries(
 ) as Record<ThemeName, Palette>
 
 /**
+ * FOLIO's two palettes — the Apple-style look trialled behind its own switch
+ * (Library ⋯ → Folio look).
+ *
+ * Kept out of `THEME_NAMES` on purpose: Folio follows the phone between exactly
+ * these two, so they must not appear on the Appearance screen's colour rows,
+ * where picking one would mean nothing while Folio is on. Same role order as
+ * `RAW`, so `parse` reads them and the shared theme builder needs no special case.
+ *
+ * Light: Apple's grouped background (#F5F5F7), white surfaces, ink #1D1D1F and
+ * one cobalt accent. Dark: true black with #1C1C1E surfaces and a lifted cobalt
+ * that keeps 4.5:1 on black.
+ */
+export const FOLIO_PALETTES: { light: Palette; dark: Palette } = {
+  light: parse('F5F5F7 FFFFFF ECECF0 E3E3E8 1D1D1F 6E6E73 86868B 2D5BFF FFFFFF D70015 E5E5EA F1D9D6 2D5BFF C2410C 1F8A5B B83280 6B4FD6'),
+  dark: parse('000000 1C1C1E 2C2C2E 38383A F5F5F7 98989F 6E6E73 7B96FF 000000 FF453A 1C1C1E 3B2222 7B96FF FF9F0A 30D158 FF6FA8 BF5AF2'),
+}
+
+/**
  * Text colour for anything drawn *on* a group colour (tape labels, cloth
  * covers). Some themes' group colours are pastel and need dark text; others
  * are deep and need light text.

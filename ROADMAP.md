@@ -16,9 +16,9 @@ S (a day or less), M (a few days), L (a week or more).
 | ☐ | Feature | Tier | Effort | Notes |
 |---|---|---|---|---|
 | ☑ | **"Open with" / "Share to StackRead"** | Free | M | Done 2026-10-11, not yet tested on a device: intent filters in `app.config.js`, `modules/incoming-files`, `storage/incoming.ts`. Files land in an "Opened files" group and open; duplicates open the existing copy. |
-| ☑ | **Password-protected PDFs** | Free | S | Done 2026-12-12, not yet tested on a device (AUDIT5 A16). `PdfRenderer` asks in place of the page and retries with a fresh lease. The password is held in memory for the session only (`store/pdfPasswords.ts`). Search and the text view use it; the `pdf-text` part needs a native rebuild. No cover or preview is captured for a protected file. Protected Word/Excel files now say so; unlocking them is not supported. |
-| ☐ | **Visible search matches in PDFs** | Free | M | WebView formats highlight matches (`mark.sr-hit`). PDF search only counts matches and jumps to the page. Get match rectangles from `modules/pdf-text` and draw them over the page. PLAN.md §2.2. |
-| ☐ | **"Continue reading" shelf** | Free | S | A row at the top of the board with files in progress. Progress (`progressKey`) and positions are already stored; this needs a last-opened timestamp. |
+| ☑ | **Password-protected PDFs** | Free | S | Done 2026-12-12, not yet tested on a device (AUDIT5 A16). `PdfRenderer` asks in place of the page and retries with a fresh lease. The password is held in memory for the session only (`store/pdfPasswords.ts`). Search and the text view use it; the `pdf-text` part needs a native rebuild. No cover or preview is captured for a protected file. Protected Word, Excel and PowerPoint files (Office 2010 and later) unlock too, the same way (AUDIT5). |
+| ☑ | **Visible search matches in PDFs** | Free | M | Done 2026-12-12, not yet tested on a device; needs a native rebuild. `modules/pdf-text` returns page sizes with match rectangles; the react-native-pdf patch draws them (`highlights` prop), the current match stronger. |
+| ☑ | **"Continue reading" shelf** | Free | S | Done 2026-12-12, not yet tested on a device. `FileEntry.lastOpened`, written when the reader closes; up to 12 files in progress, most recent first (`components/ContinueShelf.tsx`). |
 | ☐ | **Files deleted outside the app** | Free | S | A missing file's card only fails when opened (AUDIT3). Check existence on launch, alongside the prune, and offer to remove the card. |
 
 ## 2. Reading features expected in a paid reader
@@ -40,8 +40,8 @@ S (a day or less), M (a few days), L (a week or more).
 | ☐ | **Sort and filter** | Free | S | By recent, name, progress or format; hide finished files. |
 | ☑ | **Import a folder or ZIP as a group** | Free | M | Done 2026-10-11, not yet tested on a device. "+ New group" → folder or ZIP; subfolders flattened, natural order, "Name (2)" on a clash, 1,000 files per import, Cancel removes everything copied. `storage/bulkImport.ts`, `storage/zipUnpack.ts`. |
 | ☐ | **Automatic backups** | Pro | M | Backup is manual today. Add a scheduled export to a chosen folder or Google Drive. Reuse `storage/backup.ts`. |
-| ☐ | **FB2 format** | Free | S | XML, so it's one function in `prepare.ts` plus an entry in `formats.ts`. |
-| ☐ | **ODT format** | Free | M | Zip + XML, similar to the DOCX path. |
+| ☑ | **FB2 format** | Free | S | Done 2026-12-12 with FBZ and `.fb2.zip` (AUDIT5 X3). |
+| ☑ | **ODT format** | Free | M | Done 2026-12-12, with PPTX/ODP, RTF, CBT, SVG, notebooks, MHTML/EML, multi-page TIFF and fixed-layout EPUB (AUDIT5 X3–X11). |
 | ☐ | **CBR comics** | Free | L | RAR needs a native decoder; check the licence (unrar) before choosing one. |
 | ☐ | **MOBI / AZW3 (DRM-free only)** | Free | L | Harder format; only after the rest. |
 

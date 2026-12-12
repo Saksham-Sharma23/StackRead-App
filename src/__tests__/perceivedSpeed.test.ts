@@ -539,7 +539,8 @@ test('the board passes no freshly-allocated props to its rows', () => {
 })
 
 test('the import handler does not depend on values that change on every mutation', () => {
-  const screen = source('screens/LibraryScreen.tsx')
+  // The import, backup and restore handlers live in useBoardTransfers.ts since AUDIT5 E5.
+  const screen = source('screens/useBoardTransfers.ts')
 
   /*
    * `handleAddFiles` is passed to every row, so its identity decides whether the

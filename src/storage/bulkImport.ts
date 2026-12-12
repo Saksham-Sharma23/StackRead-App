@@ -1,4 +1,5 @@
 import { Directory, File, FileMode, Paths, type FileHandle } from 'expo-file-system'
+import { noteError } from '../ui/crashLog'
 
 import * as Incoming from '../../modules/incoming-files/src'
 import { useLibrary } from '../store/library'
@@ -99,6 +100,7 @@ function commit(sourceName: string, written: Written[], counts: Omit<BulkImportS
 function logFailure(name: string, err: unknown): void {
   // The extension, never the name (AUDIT4 D6).
   console.warn(`[stackread] could not import a .${extensionOf(name) || '?'} file`, __DEV__ ? err : undefined)
+  noteError(err, `import:.${extensionOf(name) || '?'}`)
 }
 
 /* ------------------------------------------------------------------ folder */

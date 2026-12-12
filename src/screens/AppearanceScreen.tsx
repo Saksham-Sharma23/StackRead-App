@@ -87,7 +87,9 @@ export function AppearanceScreen({ visible, onClose }: { visible: boolean; onClo
       )
       return
     }
-    if (look === stored.look) return
+    // With Folio on, the stored look is not what is drawn, so picking it again
+    // is a real change: it turns Folio off (chooseLook clears the flag).
+    if (look === stored.look && !stored.folio) return
     void Haptics.selectionAsync()
     chooseLook(look)
   }
@@ -125,6 +127,11 @@ export function AppearanceScreen({ visible, onClose }: { visible: boolean; onClo
         <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}>
           {/* ---------------------------------------------------------- looks */}
           <SectionTitle theme={theme} fonts={fonts} title="Look" detail="Restyles the board and the reader" />
+          {stored.folio ? (
+            <Note theme={theme} fonts={fonts}>
+              The Folio look is on. Choosing a look here turns it off; so does Library ⋯ → Folio look.
+            </Note>
+          ) : null}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tiles}>
             {LOOK_CHOICES.map((choice) => (
               <LookTile

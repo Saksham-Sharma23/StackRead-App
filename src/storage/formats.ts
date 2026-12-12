@@ -40,6 +40,9 @@ const FORMATS: Record<string, FormatSpec> = {
   avif: { format: 'image', mime: 'image/avif', badge: 'AVIF', color: '#30d158', supported: true },
   heic: { format: 'image', mime: 'image/heic', badge: 'HEIC', color: '#30d158', supported: true },
   heif: { format: 'image', mime: 'image/heif', badge: 'HEIF', color: '#30d158', supported: true },
+  // Drawn by the native image view (expo-image), which renders SVG as a
+  // picture: no script, no links, nothing fetched (AUDIT5 X3).
+  svg: { format: 'image', mime: 'image/svg+xml', badge: 'SVG', color: '#30d158', supported: true },
 
   txt: { format: 'text', mime: 'text/plain', badge: 'TXT', color: '#8e8e93', supported: true },
   log: { format: 'text', mime: 'text/plain', badge: 'LOG', color: '#8e8e93', supported: true, mono: true },
@@ -128,6 +131,14 @@ const FORMATS: Record<string, FormatSpec> = {
     color: '#30d158',
     supported: true,
   },
+  // Apple Numbers: SheetJS reads it by content, like the rest of this family.
+  numbers: {
+    format: 'xlsx',
+    mime: 'application/vnd.apple.numbers',
+    badge: 'NUM',
+    color: '#30d158',
+    supported: true,
+  },
   ods: {
     format: 'xlsx',
     mime: 'application/vnd.oasis.opendocument.spreadsheet',
@@ -135,11 +146,39 @@ const FORMATS: Record<string, FormatSpec> = {
     color: '#30d158',
     supported: true,
   },
+  // Old binary Office formats: known, so a picked one is named and declined
+  // with a reason rather than treated as an unknown file, but not opened.
+  // Their converters would be binary-format parsers, not XML (AUDIT5 X3).
+  doc: { format: 'docx', mime: 'application/msword', badge: 'DOC', color: '#0a84ff', supported: false },
+  ppt: { format: 'slides', mime: 'application/vnd.ms-powerpoint', badge: 'PPT', color: '#ff6b35', supported: false },
   csv: { format: 'csv', mime: 'text/csv', badge: 'CSV', color: '#30d158', supported: true },
   tsv: { format: 'csv', mime: 'text/tab-separated-values', badge: 'TSV', color: '#30d158', supported: true },
-  tiff: { format: 'image', mime: 'image/tiff', badge: 'TIFF', color: '#30d158', supported: false },
-  tif: { format: 'image', mime: 'image/tiff', badge: 'TIFF', color: '#30d158', supported: false },
+  // Neither Android nor the WebView draws TIFF: pages are decoded in JS and
+  // shown like a comic's (AUDIT5 X3, `webview/tiff.ts`).
+  tiff: { format: 'tiff', mime: 'image/tiff', badge: 'TIFF', color: '#30d158', supported: true },
+  tif: { format: 'tiff', mime: 'image/tiff', badge: 'TIFF', color: '#30d158', supported: true },
   cbz: { format: 'comic', mime: 'application/vnd.comicbook+zip', badge: 'CBZ', color: '#ffd60a', supported: true },
+  // A comic in a tar rather than a zip; told apart by content (AUDIT5 X3).
+  cbt: { format: 'comic', mime: 'application/x-cbt', badge: 'CBT', color: '#ffd60a', supported: true },
+
+  // --- converted documents (AUDIT5 X3): a function in prepare.ts each ---
+  fb2: { format: 'fb2', mime: 'application/x-fictionbook+xml', badge: 'FB2', color: '#bf5af2', supported: true },
+  // A zipped FB2. (`.fb2.zip` is a plain .zip, opened as FB2 when it holds one.)
+  fbz: { format: 'fb2', mime: 'application/x-zip-compressed-fb2', badge: 'FBZ', color: '#bf5af2', supported: true },
+  odt: { format: 'odt', mime: 'application/vnd.oasis.opendocument.text', badge: 'ODT', color: '#0a84ff', supported: true },
+  rtf: { format: 'rtf', mime: 'application/rtf', badge: 'RTF', color: '#0a84ff', supported: true },
+  pptx: {
+    format: 'slides',
+    mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    badge: 'PPTX',
+    color: '#ff6b35',
+    supported: true,
+  },
+  odp: { format: 'slides', mime: 'application/vnd.oasis.opendocument.presentation', badge: 'ODP', color: '#ff6b35', supported: true },
+  ipynb: { format: 'notebook', mime: 'application/x-ipynb+json', badge: 'IPYNB', color: '#f37626', supported: true },
+  mhtml: { format: 'mime', mime: 'multipart/related', badge: 'MHTML', color: '#64d2ff', supported: true },
+  mht: { format: 'mime', mime: 'multipart/related', badge: 'MHT', color: '#64d2ff', supported: true },
+  eml: { format: 'mime', mime: 'message/rfc822', badge: 'EML', color: '#64d2ff', supported: true },
   zip: { format: 'archive', mime: 'application/zip', badge: 'ZIP', color: '#ffd60a', supported: true },
 }
 
@@ -151,7 +190,6 @@ const FALLBACK: FormatSpec = {
   supported: false,
 }
 
-/** Lowercased extension without the dot, or '' when there isn't one. */
 /**
  * Largest file each format will attempt to open, in bytes.
  *
@@ -220,8 +258,24 @@ export const MAX_PREPARE_BYTES: Partial<Record<FileFormat, number>> = {
    * large book shows headroom, not before.
    */
   epub: 100_000_000,
+  /*
+   * AUDIT5 X3. Each is read whole into JS and converted there, so each is
+   * bounded like the format it most resembles: FB2 carries its pictures as
+   * base64 text; ODT and presentations are zips of XML plus media, like DOCX;
+   * RTF and notebooks are text, but RTF can embed pictures and a notebook its
+   * output images; a MIME file is base64 parts; a TIFF is kept in memory while
+   * its pages are decoded one at a time.
+   */
+  fb2: 40_000_000,
+  odt: 80_000_000,
+  slides: 80_000_000,
+  rtf: 20_000_000,
+  notebook: 20_000_000,
+  mime: 40_000_000,
+  tiff: 60_000_000,
 }
 
+/** Lowercased extension without the dot, or '' when there isn't one. */
 export function extensionOf(filename: string): string {
   const dot = filename.lastIndexOf('.')
   if (dot < 1 || dot === filename.length - 1) return ''
@@ -287,6 +341,8 @@ const MIME_ALIASES: Record<string, string> = {
   'application/x-cbz': 'cbz',
   'application/x-zip-compressed': 'zip',
   'image/jpg': 'jpg',
+  'text/rtf': 'rtf',
+  'application/x-mimearchive': 'mhtml',
 }
 
 /**

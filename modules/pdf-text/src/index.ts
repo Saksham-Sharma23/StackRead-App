@@ -26,6 +26,9 @@ interface NativeHit {
   context: string
   contextOffset: number
   rects: SearchRect[]
+  /** Points; absent from a binary that predates AUDIT5's highlights. */
+  pageWidth?: number
+  pageHeight?: number
 }
 
 /*
@@ -108,6 +111,7 @@ export async function search(
     contextOffset: hit.contextOffset,
     page: hit.page,
     rects: hit.rects,
+    pageSize: hit.pageWidth && hit.pageHeight ? { width: hit.pageWidth, height: hit.pageHeight } : undefined,
   }))
 
   return { hits, truncated: result.truncated }

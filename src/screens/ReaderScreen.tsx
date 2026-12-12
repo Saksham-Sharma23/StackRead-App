@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated'
 
 import type { FileEntry } from '../types'
-import { useGroupCounts, useGroupFiles, useGroupsSorted } from '../store/selectors'
+import { useGroupCounts, useGroupFiles, useGroupsSorted, visibleGroupIds } from '../store/selectors'
 import { useLibrary } from '../store/library'
 import { flushLibrarySave } from '../storage/library'
 import { prefetchAround, cancelPrefetch } from '../renderers/webview/prefetch'
@@ -27,7 +27,6 @@ import { AppearanceScreen } from './AppearanceScreen'
 import { useLastRead } from '../store/lastRead'
 import { useReadingPrefs } from '../store/readingPrefs'
 import { storage } from '../storage/mmkv'
-import { usePendingRemoval } from '../store/pendingRemoval'
 import { TextPromptSheet } from '../components/TextPromptSheet'
 import { useReaderTap } from '../store/readerTap'
 import { Spring } from '../ui/motion'
@@ -198,6 +197,17 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
 
   const current = files[index]
 
+  /** When each file shown was last read; written to the library on close. */
+  const openedAt = useRef<Record<string, number>>({})
+  useEffect(
+    () => () => {
+      // The file on screen as the reader closes was read until now.
+      if (previousId.current) openedAt.current[previousId.current] = Date.now()
+      useLibrary.getState().markOpened(openedAt.current)
+    },
+    [],
+  )
+
   // Which file is on screen, so a look's board can ring that card when the
   // reader closes (store/lastRead). Not a render input; nothing here re-renders.
   useEffect(() => {
@@ -208,7 +218,18 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
      * group, in MMKV so it survives a restart; a stale id simply is not found.
      */
     if (current) storage.set(lastInGroupKey(current.groupId), current.id)
+    // When it was read, for the board's Continue reading shelf: kept here and
+    // written when the reader closes (see `markOpened` for why not now).
+    if (current) openedAt.current[current.id] = Date.now()
   }, [current?.id, current?.groupId])
+
+  // A file left by swiping was read until now, not until it was opened.
+  const previousId = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    const prev = previousId.current
+    if (prev && prev !== current?.id) openedAt.current[prev] = Date.now()
+    previousId.current = current?.id
+  }, [current?.id])
 
   /*
    * The screen stays on while a document is open (AUDIT5 D5), unless turned
@@ -424,8 +445,7 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
        * (AUDIT5 D8). Its position among the files the reader will show,
        * which leaves out those in their undo window, as `useGroupFiles` does.
        */
-      const hidden = usePendingRemoval.getState().hiddenIds
-      const visible = (useLibrary.getState().groupOrder[nextGroupId] ?? []).filter((id) => !hidden.has(id))
+      const visible = visibleGroupIds(nextGroupId)
       const last = storage.getString(lastInGroupKey(nextGroupId))
       const at = last ? visible.indexOf(last) : -1
       setGroupId(nextGroupId)
@@ -571,7 +591,7 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
         <SearchBar
           fileId={current.id}
           theme={theme}
-          topOffset={insets.top + TOP_BAR_H}
+          topOffset={insets.top + (skin?.readerTopHeight ?? TOP_BAR_H)}
           /*
            * PDF search now runs on the pdfium text engine already in the build,
            * so the only remaining unsupported case is a build whose native
@@ -679,7 +699,7 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
         visible={sheet === 'menu'}
         items={menuItems}
         theme={theme}
-        top={insets.top + TOP_BAR_H}
+        top={insets.top + (skin?.readerTopHeight ?? TOP_BAR_H)}
         right={10}
         onClose={() => setSheet('none')}
       />

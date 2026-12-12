@@ -31,8 +31,14 @@
  *
  * The character tables were generated from the 100-odd most frequent characters
  * of each language, encoded with each codec. They need to be representative,
- * not complete. Greek, Arabic, Hebrew and Thai legacy encodings are not
- * detected yet and fall back to Windows-1252.
+ * not complete.
+ *
+ * The alphabets that live entirely above ASCII (Cyrillic, Greek, Hebrew,
+ * Arabic, Thai) all put their letters on the same byte values, so a "common
+ * letters" count cannot tell them apart: Russian text read as Hebrew still hits
+ * Hebrew's common letters. Those are told apart by likelihood instead, each
+ * byte scored by how often its letter occurs in that language
+ * (`scoreSingleByte`).
  *
  * No imports, so the tests run it directly.
  */
@@ -48,6 +54,10 @@ export type TextEncoding =
   | 'euc-kr'
   | 'windows-1251'
   | 'koi8-r'
+  | 'windows-1253'
+  | 'windows-1255'
+  | 'windows-1256'
+  | 'windows-874'
   | 'windows-1252'
 
 export interface DetectedEncoding {
@@ -105,12 +115,10 @@ export function detectEncoding(bytes: Uint8Array): DetectedEncoding {
       bestScore = score
     }
   }
-  for (const spec of SINGLE_BYTE) {
-    const score = scoreSingleByte(sample, spec.common)
-    if (score > bestScore) {
-      best = spec.encoding
-      bestScore = score
-    }
+  const single = scoreSingleByte(sample)
+  if (single && single.score > bestScore) {
+    best = single.encoding
+    bestScore = single.score
   }
   return { encoding: best, bom: 0 }
 }
@@ -314,27 +322,45 @@ function scoreDoubleByte(s: Uint8Array, spec: DoubleByte): number {
 }
 
 /**
- * Cyrillic and other alphabets that live entirely above ASCII.
+ * The alphabets that live entirely above ASCII: Cyrillic, Greek, Hebrew,
+ * Arabic, Thai.
  *
  * Their words are runs of high bytes. Western European text in Windows-1252
  * has high bytes too, but each is an accented letter between ASCII ones, and
- * enough of those happen to be common Cyrillic letters (à, è and ê are а, и
- * and к in Windows-1251) to fool a frequency count alone. So a candidate is
- * only considered when most of its high bytes have a high-byte neighbour.
+ * enough of those happen to be common letters elsewhere to fool a count. So a
+ * candidate is only considered when most of its high bytes have a high-byte
+ * neighbour.
+ *
+ * Among those, the one whose letter frequencies make the text most likely
+ * wins: the mean log-probability of each high byte's letter in that language.
+ * Its score against the double-byte candidates is the share of its high bytes
+ * that are common letters (1% or more of that language's text).
  */
-function scoreSingleByte(s: Uint8Array, common: ReadonlySet<number>): number {
+function scoreSingleByte(s: Uint8Array): { encoding: TextEncoding; score: number } | null {
   let high = 0
-  let hits = 0
   let inRuns = 0
   for (let i = 0; i < s.length; i++) {
-    const b = s[i]
-    if (b < 0x80) continue
+    if (s[i] < 0x80) continue
     high++
-    if (common.has(b)) hits++
     if ((i > 0 && s[i - 1] >= 0x80) || (i + 1 < s.length && s[i + 1] >= 0x80)) inRuns++
   }
-  if (!high || inRuns < high * 0.5) return 0
-  return hits / high
+  if (!high || inRuns < high * 0.5) return null
+
+  let best: { encoding: TextEncoding; score: number; likelihood: number } | null = null
+  for (const spec of SINGLE_BYTE) {
+    let likelihood = 0
+    let common = 0
+    for (let i = 0; i < s.length; i++) {
+      const b = s[i]
+      if (b < 0x80) continue
+      const p = spec.probs[b - 0x80]
+      likelihood += Math.log(p + 1e-4)
+      if (p >= 0.01) common++
+    }
+    likelihood /= high
+    if (!best || likelihood > best.likelihood) best = { encoding: spec.encoding, score: common / high, likelihood }
+  }
+  return best && { encoding: best.encoding, score: best.score }
 }
 
 const inRange = (b: number, lo: number, hi: number) => b >= lo && b <= hi
@@ -438,14 +464,16 @@ const DOUBLE_BYTE: DoubleByte[] = [
   },
 ]
 
-/** The eighteen most frequent Russian letters, lowercase, in each encoding. */
-const SINGLE_BYTE: { encoding: TextEncoding; common: ReadonlySet<number> }[] = [
-  {
-    encoding: 'windows-1251',
-    common: new Set([0xe0, 0xe2, 0xe4, 0xe5, 0xe8, 0xea, 0xeb, 0xec, 0xed, 0xee, 0xef, 0xf0, 0xf1, 0xf2, 0xf3, 0xfb, 0xfc, 0xff]),
-  },
-  {
-    encoding: 'koi8-r',
-    common: new Set([0xc1, 0xc4, 0xc5, 0xc9, 0xcb, 0xcc, 0xcd, 0xce, 0xcf, 0xd0, 0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd7, 0xd8, 0xd9]),
-  },
+/*
+ * Letter probabilities for bytes 0x80–0xFF in each encoding, from published
+ * letter frequencies (Russian also as KOI8-R; Greek and Russian capitals at a
+ * twentieth of their lowercase share). Generated with Python's codecs.
+ */
+const SINGLE_BYTE: { encoding: TextEncoding; probs: readonly number[] }[] = [
+  { encoding: 'windows-1251', probs: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2e-05, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.00038, 0, 0, 0, 0, 0, 0, 0, 0.00381, 0.00076, 0.00216, 0.00081, 0.00142, 0.00402, 0.00045, 0.00079, 0.0035, 0.00058, 0.00166, 0.0021, 0.00153, 0.00319, 0.00522, 0.00134, 0.00225, 0.0026, 0.00298, 0.00125, 0.00012, 0.00046, 0.00023, 0.00069, 0.00035, 0.00017, 2e-05, 0.0009, 0.00083, 0.00015, 0.0003, 0.00096, 0.07628, 0.01514, 0.04323, 0.01619, 0.02838, 0.08047, 0.00895, 0.01571, 0.06999, 0.01152, 0.03323, 0.0419, 0.03057, 0.0638, 0.10447, 0.02676, 0.04504, 0.05209, 0.05961, 0.02495, 0.00248, 0.00924, 0.00457, 0.01371, 0.00695, 0.00343, 0.00038, 0.01809, 0.01657, 0.00305, 0.00609, 0.01914] },
+  { encoding: 'koi8-r', probs: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.00038, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2e-05, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.00609, 0.07628, 0.01514, 0.00457, 0.02838, 0.08047, 0.00248, 0.01619, 0.00924, 0.06999, 0.01152, 0.03323, 0.0419, 0.03057, 0.0638, 0.10447, 0.02676, 0.01914, 0.04504, 0.05209, 0.05961, 0.02495, 0.00895, 0.04323, 0.01657, 0.01809, 0.01571, 0.00695, 0.00305, 0.00343, 0.01371, 0.00038, 0.0003, 0.00381, 0.00076, 0.00023, 0.00142, 0.00402, 0.00012, 0.00081, 0.00046, 0.0035, 0.00058, 0.00166, 0.0021, 0.00153, 0.00319, 0.00522, 0.00134, 0.00096, 0.00225, 0.0026, 0.00298, 0.00125, 0.00045, 0.00216, 0.00083, 0.0009, 0.00079, 0.00035, 0.00015, 0.00017, 0.00069, 2e-05] },
+  { encoding: 'windows-1253', probs: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.00068, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.00054, 0.00041, 0.00073, 0, 0.00068, 0, 0.00032, 0.00023, 0, 0.00545, 0.00036, 0.00082, 0.00082, 0.00363, 0.00014, 0.00209, 0.0005, 0.00391, 0.00182, 0.00127, 0.0015, 0.003, 0.00014, 0.00445, 0.00182, 0.00195, 0, 0.002, 0.00359, 0.00191, 0.00036, 0.00045, 9e-05, 0.00082, 0, 0, 0.01362, 0.0109, 0.00817, 0.01453, 0, 0.10898, 0.00727, 0.01635, 0.01635, 0.07265, 0.00272, 0.04177, 0.00999, 0.0781, 0.03633, 0.02543, 0.02997, 0.05994, 0.00272, 0.089, 0.03633, 0.03905, 0.02452, 0.03996, 0.07174, 0.03814, 0.00727, 0.00908, 0.00182, 0.01635, 0, 0, 0.01362, 0.00636, 0.00454, 0] },
+  { encoding: 'windows-1255', probs: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.06322, 0.05058, 0.01159, 0.0274, 0.09484, 0.10537, 0.00738, 0.02213, 0.01054, 0.11591, 0.00527, 0.02529, 0.07376, 0.03161, 0.04742, 0.0137, 0.03688, 0.01054, 0.03583, 0.00316, 0.01475, 0.00211, 0.00843, 0.02213, 0.05796, 0.04426, 0.05796, 0, 0, 0, 0, 0] },
+  { encoding: 'windows-1256', probs: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.00418, 0.00209, 0.0261, 0.00104, 0.01044, 0.00313, 0.1357, 0.03967, 0.02714, 0.04697, 0.00522, 0.01253, 0.01879, 0.00626, 0.02505, 0.00731, 0.04175, 0.00418, 0.02296, 0.01044, 0.00939, 0.00418, 0, 0.00626, 0.00209, 0.03132, 0.00418, 0, 0.02714, 0.02088, 0.02401, 0, 0.11482, 0, 0.06263, 0.06263, 0.03132, 0.06263, 0, 0, 0, 0, 0, 0.01253, 0.07307, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+  { encoding: 'windows-874', probs: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.05005, 0.01365, 0, 0.0182, 0, 0, 0.0364, 0.01365, 0.00182, 0.00819, 0.00455, 0, 0.00273, 0, 0, 0, 0, 0, 0.00364, 0.0273, 0.0182, 0.00455, 0.02275, 0.00364, 0.06369, 0.01638, 0.0182, 0.00546, 0, 0.01365, 0.00273, 0.00273, 0.0364, 0.03185, 0.0546, 0, 0.02548, 0, 0.0273, 0.00455, 0.00182, 0.02275, 0.0182, 0, 0.05005, 0, 0, 0.01365, 0.0273, 0.07734, 0.0091, 0.0273, 0.02548, 0, 0.0091, 0.01183, 0.00728, 0, 0, 0, 0, 0, 0, 0.04095, 0.01365, 0.00546, 0.01092, 0.01365, 0, 0, 0.01092, 0.0455, 0.02548, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
 ]

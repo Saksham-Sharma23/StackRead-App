@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import type { FileEntry } from '../types'
 import { fileUri } from '../storage/paths'
@@ -34,7 +34,16 @@ import type { SearchHit } from '../search/types'
  * moves the reader to the right page, which is the part that makes search
  * useful at all.
  */
-export function usePdfSearch(file: FileEntry, active: boolean): void {
+/** The matches on show and which one is current, for drawing them (AUDIT5). */
+export interface PdfMatches {
+  hits: readonly SearchHit[]
+  /** Index into `hits`; -1 when there are none. */
+  current: number
+}
+
+const NO_MATCHES: PdfMatches = { hits: [], current: -1 }
+
+export function usePdfSearch(file: FileEntry, active: boolean): PdfMatches {
   const request = useSearch((s) => s.request[file.id])
   const step = useSearch((s) => s.step[file.id])
 
@@ -60,6 +69,14 @@ export function usePdfSearch(file: FileEntry, active: boolean): void {
    */
   const generation = useRef(0)
 
+  /*
+   * What the page draws (AUDIT5: highlighted matches). State, unlike the refs
+   * above, because the highlights are rendered: they change only when a search
+   * lands, is cleared or steps, so this re-renders the renderer that often and
+   * no more.
+   */
+  const [matches, setMatches] = useState<PdfMatches>(NO_MATCHES)
+
   useEffect(() => {
     if (!active || !request) return
 
@@ -70,6 +87,7 @@ export function usePdfSearch(file: FileEntry, active: boolean): void {
       hits.current = []
       index.current = 0
       activeQuery.current = ''
+      setMatches(NO_MATCHES)
       useSearch.getState().report(file.id, { query: '', total: 0, current: 0 })
       return
     }
@@ -93,6 +111,7 @@ export function usePdfSearch(file: FileEntry, active: boolean): void {
         hits.current = result.hits
         index.current = 0
         activeQuery.current = query
+        setMatches(result.hits.length ? { hits: result.hits, current: 0 } : NO_MATCHES)
 
         useSearch.getState().report(file.id, {
           query,
@@ -129,6 +148,7 @@ export function usePdfSearch(file: FileEntry, active: boolean): void {
 
     const hit = hits.current[next]
     if (hit?.page) usePageNav.getState().requestJump(file.id, hit.page)
+    setMatches({ hits: hits.current, current: next })
 
     useSearch.getState().report(file.id, {
       query: activeQuery.current,
@@ -136,4 +156,12 @@ export function usePdfSearch(file: FileEntry, active: boolean): void {
       current: next + 1,
     })
   }, [active, step, file.id])
+
+  // A closed search bar clears its highlights with its count.
+  const open = useSearch((s) => s.open)
+  useEffect(() => {
+    if (!open) setMatches(NO_MATCHES)
+  }, [open])
+
+  return matches
 }

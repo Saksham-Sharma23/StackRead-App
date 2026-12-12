@@ -13,7 +13,7 @@ import type { Library } from '../types'
 import { LIBRARY_DIR, RESTORE_STAGING_DIR, ensureLibraryDir } from './paths'
 import { readLibrary } from './db'
 import { isSafeStoredName, validateLibrary } from './validateLibrary'
-import { exportStamp, staleExportCopies, staleShareDirs } from './exportCopies'
+import { exportStamp, isStaleByTime, staleExportCopies, staleShareDirs } from './exportCopies'
 import { formatBytes } from './formats'
 import { flushLibrarySave, loadLibrary, replaceLibrary } from './library'
 import { getScroll, getProgress, setScroll, setProgress } from '../store/scroll'
@@ -120,6 +120,23 @@ export function discardOldExports(now = Date.now()): void {
         new Directory(Paths.cache, name).delete()
       } catch {
         // Next time.
+      }
+    }
+    /*
+     * And the document picker's own copies (expo-document-picker writes them to
+     * `cache/DocumentPicker/`). Every import deletes its copy now; these are
+     * the ones left by restores made before that fix. Only a day old or more,
+     * so an import running right now never loses its file.
+     */
+    const picked = new Directory(Paths.cache, 'DocumentPicker')
+    if (picked.exists) {
+      for (const item of picked.list()) {
+        if (!(item instanceof File)) continue
+        try {
+          if (isStaleByTime(item.modificationTime, now)) item.delete()
+        } catch {
+          // Next time.
+        }
       }
     }
   } catch {

@@ -61,6 +61,10 @@ Expo SDK 57.0.18 · RN 0.86.3 (New Architecture, cannot be disabled) · React
 | `mammoth` | DOCX → HTML | lazy-imported |
 | `xlsx` (SheetJS) | spreadsheets | lazy-imported; CDN tarball, not npm |
 | `thumbhash` | blurred placeholders | 18 KB |
+| `iconv-lite` | legacy text encodings for Markdown/HTML, FB2, RTF, e-mail | lazy-imported; plain text is decoded by the viewer instead (AUDIT5 A4) |
+| `@noble/hashes`, `@noble/ciphers` | unlocking protected Word/Excel/PowerPoint | pure JS (Hermes has no WebCrypto); reached only through a lazy import of `officeCrypto.ts` |
+| `utif2` | multi-page TIFF | lazy-imported; pages decoded one at a time and re-encoded as PNG (`png.ts`) |
+| `expo-keep-awake`, `expo-screen-orientation` | screen on, rotation lock in the reader | lazy-imported, so an older binary loses the feature, not the reader |
 | `modules/pdf-text` | local Expo module | pdfium text + search |
 
 **Expo Go cannot run this app** — five native modules are absent from it.
@@ -83,8 +87,13 @@ Testing means a dev client on a physical device.
 Adding a format is **one function in
 [prepare.ts](src/renderers/webview/prepare.ts)**, added to the switch in
 `prepareFile()`, plus an entry in [formats.ts](src/storage/formats.ts). No
-native module, no renderer component, no change to the pager. Six of the eleven
-formats were added this way.
+native module, no renderer component, no change to the pager. Six of the
+original eleven formats were added this way, and the seven of AUDIT5 X3–X11
+(FB2, ODT, slides, RTF, notebooks, MIME, TIFF) too: each a pure converter
+module, lazy-imported, whose HTML goes through `sanitizeHtml`. A new
+`FileFormat` also needs a line in `validateLibrary.ts` (restores reject
+unknown formats), `WEBVIEW_FORMATS`, the `FileRenderer` switch, and Folio's
+cover tints.
 
 ### 3.2 The open path, end to end
 
@@ -376,7 +385,7 @@ src/
                      library · libraryDiff · lifecycle · formats
   store/             Zustand stores; scroll is MMKV, not React
   ui/                theme · motion · perf · openTransition
-  __tests__/         pure logic, Node's own runner — 737 tests
+  __tests__/         pure logic, Node's own runner — 808 tests
 modules/pdf-text/    Expo module bridging pdfium text + search
 modules/incoming-files/  Expo module: files from "Open with" and "Share"
 scripts/             tune-gradle · setup-signing · release-check · dev tools
@@ -392,10 +401,13 @@ until the id is reused.
 
 ## 8. Working practice
 
-- **`npm run check` before any reload** — typecheck plus tests. `npx tsc
-  --noEmit` alone is not sufficient: the viewer is a template literal, so the
-  type checker validates the *string* and cannot see a syntax error in the
-  JavaScript inside it.
+- **`npm run check` before any reload** — regenerates the viewer script, then
+  typecheck plus tests. The viewer's JavaScript is a real file,
+  `src/renderers/webview/viewer/viewer.js`, inlined through the generated
+  `viewerScript.generated.ts` (`npm run viewer`, AUDIT5 E4); a test fails if
+  the generated file is stale. The page and its CSS in `viewerHtml.ts` are
+  still a template literal, so tsc sees only a string there: backticks and
+  single backslashes inside it break things that typecheck.
 - JS changes arrive over **Fast Refresh**. A native rebuild is needed only for a
   new native module, an `app.json` plugin/package change, or an SDK upgrade.
 - **Never pipe a build through `tail`** — the shell reports the last command's
@@ -431,19 +443,34 @@ lines:
 R0–R6 of [TASKS2.md](TASKS2.md) are complete. [AUDIT4.md](AUDIT4.md) — crash
 paths, data integrity, security, release — has every A–E finding fixed and
 recorded in its status table; **none of it is yet verified on a device**, and
-its device checklist is the next step. 737 tests pass.
+its device checklist is the next step. 808 tests pass.
 
-Still open from TASKS2 **R7 (ship readiness)**: crash reporting (the hook is
-`ui/crashLog.ts`, which already scrubs paths). The root error boundary R7
-asked for now exists (AUDIT4 A10), and `versionCode` is automated (R7-3): it
-is the commit count, from `scripts/versioning.cjs` — never edit it by hand,
-and never rewrite `main`'s history without raising the floor in `app.json`.
+TASKS2 **R7 (ship readiness)**: crash and error reporting is local and
+opt-in. A fatal crash offers to email a report on the next launch; handled
+failures (library save and open, a file that will not open, search-index
+problems, failed imports) are kept, path-scrubbed, in `ui/crashLog.ts`
+(`noteError`), and travel with that email or from Settings > Send a problem
+report. Nothing is sent by itself. A vendor (Sentry) is still undecided: it
+needs a DSN and would send data off the device. The root error boundary
+exists (AUDIT4 A10), and `versionCode` is automated (R7-3): it is the commit
+count, from `scripts/versioning.cjs` — never edit it by hand, and never
+rewrite `main`'s history without raising the floor in `app.json`.
 
 **`react-native-pdf` is patched** (`patches/`, applied by `postinstall`): an
 idempotent `drawPdf()`, and an exact-position restore (`initialPositionOffset`
 prop, `onPositionChanged` event) that the instant mid-document reopen depends
 on. Upgrading the library means re-making the patch; the native parts need a
 native rebuild.
+
+**Folio look (trial).** An Apple-style look behind its own switch, Library ⋯
+→ *Folio look*: `StoredAppearance.folio`, resolved first and not behind Pro
+(`resolveAppearance`), drawn by [looks/folio.tsx](src/looks/folio.tsx) on the
+shared layout's sheets. Only the flag changes, so turning it off restores the
+stored look exactly — pinned by `folio.test.ts`. Its palettes
+(`FOLIO_PALETTES`) are deliberately not in `THEME_NAMES`. It adds two
+optional skin slots: `Fab` (the board's Add button → the Add sheet) and
+`readerTopHeight`. **Making it the default** means moving `folio` into `LOOKS`
+and the default, then retiring the switch — a decision the user has not made.
 
 Two rules AUDIT4 added that are easy to undo by accident:
 

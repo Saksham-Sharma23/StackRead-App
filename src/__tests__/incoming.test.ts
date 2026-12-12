@@ -42,14 +42,17 @@ test('a name without an extension takes one from the declared type', () => {
   assert.equal(incomingFileName('README', 'text/x-markdown'), 'README.md')
   assert.equal(incomingFileName('log', 'text/plain; charset=utf-8'), 'log.txt')
   // A type StackRead cannot render adds nothing, so the file is declined.
-  assert.equal(incomingFileName('scan', 'image/tiff'), 'scan')
-  assert.equal(extensionForMime('image/tiff'), undefined)
+  // (TIFF was the example until it gained a reader, AUDIT5 X3.)
+  assert.equal(incomingFileName('memo', 'application/msword'), 'memo')
+  assert.equal(extensionForMime('application/msword'), undefined)
+  assert.equal(incomingFileName('scan', 'image/tiff'), 'scan.tiff')
   assert.equal(extensionForMime('application/octet-stream'), undefined)
 })
 
 test('only renderable formats are received', () => {
   assert.ok(canReceive('a.pdf') && canReceive('b.cbz') && canReceive('c.docx'))
-  assert.ok(!canReceive('scan.tiff'), 'known but not renderable')
+  assert.ok(!canReceive('memo.doc'), 'known but not renderable')
+  assert.ok(canReceive('scan.tiff'), 'TIFF opens now (AUDIT5 X3)')
   assert.ok(!canReceive('setup.exe') && !canReceive(UNNAMED))
 })
 
@@ -69,6 +72,9 @@ test('the intent filters offer exactly the types StackRead can open', () => {
   assert.deepEqual(config.INCOMING_MIME_TYPES, INCOMING_MIME_TYPES, 'app.config.js mirrors formats.ts')
   assert.ok(config.VIEW_TYPES.includes('application/octet-stream'), 'file managers send epub/cbz untyped')
   assert.ok(!config.SHARE_TYPES.includes('text/plain'), 'never in every text-sharing sheet')
+  // Apps share as message/rfc822 to pick an e-mail app; .eml opens via VIEW.
+  assert.ok(!config.SHARE_TYPES.includes('message/rfc822'), 'never in every compose sheet')
+  assert.ok(config.VIEW_TYPES.includes('message/rfc822'))
   assert.ok(!config.SHARE_TYPES.includes('application/octet-stream'))
 
   const out = config({ config: { version: '0.0.0', android: { versionCode: 1, package: 'x' } } })
@@ -133,9 +139,10 @@ test('a received file waits for the library, and for a loading PDF before replac
 })
 
 test('AUDIT5 A14: a known but unopenable type is not received or imported', () => {
-  // TIFF is in the format table as unsupported. Every import path now asks
-  // this, so none of them can add a card that will never open.
-  assert.equal(canReceive('scan.tiff'), false)
-  assert.equal(canReceive('scan.TIF'), false)
+  // Binary Word and PowerPoint are in the format table as unsupported (TIFF
+  // was, until AUDIT5 X3 gave it a reader). Every import path asks this, so
+  // none of them can add a card that will never open.
+  assert.equal(canReceive('memo.doc'), false)
+  assert.equal(canReceive('deck.PPT'), false)
   assert.equal(canReceive('paper.pdf'), true)
 })

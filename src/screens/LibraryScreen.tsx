@@ -15,25 +15,27 @@ import { LayoutAnimationConfig } from 'react-native-reanimated'
 
 import type { FileEntry, Group } from '../types'
 import type { OpenRect } from '../ui/openTransition'
-import { importFiles } from '../storage/files'
-import { summaryMessage, type BulkImportSummary } from '../storage/bulkImportRules'
-import type { ImportControl } from '../storage/bulkImport'
 import { searchFiles, type SearchPage } from '../storage/db'
-import { discardOldExports, discardPickedBackup, exportLibrary, importLibraryArchive } from '../storage/backup'
-import { snapshotLibrary, useLibrary } from '../store/library'
+import { discardOldExports } from '../storage/backup'
+import { useLibrary } from '../store/library'
 import { useSelection } from '../store/selection'
 import { forgetFile, getProgress, setProgress } from '../store/scroll'
 import { shareLibraryFile } from '../storage/shareFile'
 import { badgeOf, formatBytes } from '../storage/formats'
 import { TextPromptSheet } from '../components/TextPromptSheet'
+import { offerProblemReport } from '../ui/crashPrompt'
+import { useBoardTransfers } from './useBoardTransfers'
+import { ContinueShelf } from '../components/ContinueShelf'
 import { usePendingRemoval } from '../store/pendingRemoval'
 import { openTarget, visibleResults } from '../store/searchTarget'
 import {
   useFileCount,
   useGroupCounts,
   useGroupsSorted,
+  visibleGroupIds,
+  useContinueReading,
 } from '../store/selectors'
-import { setVisibleGroups, useBoardActivity } from '../store/boardActivity'
+import { setVisibleGroups } from '../store/boardActivity'
 import { GroupRow } from '../components/GroupRow'
 import type { SheetAction } from '../components/ActionSheet'
 import { UndoToasts } from '../components/UndoToast'
@@ -41,7 +43,7 @@ import { NavBarScrim } from '../components/NavBarScrim'
 import { MoveSheetContainer } from '../components/MoveSheet'
 import { CardPreview } from '../components/CardPreview'
 import { useTheme } from '../ui/theme'
-import { LOOK_CHOICES, useSkin } from '../looks/registry'
+import { LOOK_CHOICES, setFolio, useSkin } from '../looks/registry'
 import { CLASSIC_BOARD } from '../looks/classicBoard'
 
 /** Appearance (look, colours, reading font), loaded on first open — see its header. */
@@ -66,10 +68,6 @@ import { useAppearance } from '../store/appearance'
  * on a cold start before anything is interactive.
  */
 
-/** Up to six names, one per line, then an ellipsis. */
-function listed(names: string[]): string {
-  return names.slice(0, 6).join('\n') + (names.length > 6 ? '\n…' : '')
-}
 
 /**
  * What a file is, where, and how far into it the reader is (AUDIT5 D1).
@@ -144,6 +142,7 @@ type SheetState =
   | { kind: 'group'; group: Group }
   | { kind: 'settings' }
   | { kind: 'newGroup' }
+  | { kind: 'add' }
   | { kind: 'look' }
 
 /** The board's vertical scroll offset, remembered while the board is unmounted for the reader. */
@@ -178,9 +177,15 @@ export function LibraryScreen({
    * structure renders through `slots`, so it exists once.
    */
   const slots = skin ?? CLASSIC_BOARD
+  /** The files being read, most recent first (AUDIT5: Continue reading). */
+  const shelf = useContinueReading()
   const Sheet = slots.Sheet
   const Search = slots.Search
   const storedLook = useAppearance((s) => s.look)
+  /** The Folio look's switch (Library ⋯ → Folio look); see looks/folio.tsx. */
+  const folioOn = useAppearance((s) => s.folio)
+  /** A boolean, not the array, so this selector is stable (CLAUDE.md §5.1). */
+  const toastShowing = usePendingRemoval((s) => s.pending.length > 0)
 
   const load = useLibrary((s) => s.load)
   const reload = useLibrary((s) => s.reload)
@@ -301,34 +306,21 @@ export function LibraryScreen({
   const [sheet, setSheet] = useState<SheetState>({ kind: 'none' })
   /** Whether the Appearance screen has been opened yet (it is lazy; see below). */
   const [appearanceMounted, setAppearanceMounted] = useState(false)
-  const [importing, setImporting] = useState(false)
-  const [busy, setBusy] = useState<string | null>(null)
-  /** Progress text while a folder or ZIP is imported as a group; null otherwise. */
-  const [bulk, setBulk] = useState<string | null>(null)
-  const bulkControl = useRef<ImportControl | null>(null)
-
   /*
-   * Tell the root-level cover factory when the board is mid-import or
-   * mid-backup, so it stands down exactly as it did when it lived here.
-   * Cleared on unmount, so a board torn down mid-import cannot leave it parked.
+   * Imports, backups and restores, and the busy state while one runs
+   * (useBoardTransfers.ts, AUDIT5 E5).
    */
-  const setBoardBusy = useBoardActivity((s) => s.setBusy)
-  useEffect(() => {
-    setBoardBusy(importing || busy !== null || bulk !== null)
-  }, [importing, busy, bulk, setBoardBusy])
-  useEffect(() => () => setBoardBusy(false), [setBoardBusy])
-
-  /*
-   * Back does nothing while an import, backup or restore runs
-   * ([AUDIT5 A7](../../AUDIT5.md)). The overlay below takes every touch, and
-   * back is the one way past it: on the board it sends the app to the
-   * background mid-operation. A bulk import has its own Cancel.
-   */
-  useEffect(() => {
-    if (!importing && busy === null) return
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => true)
-    return () => sub.remove()
-  }, [importing, busy])
+  const {
+    importing,
+    busy,
+    bulk,
+    handleAddFiles,
+    handleImportFolder,
+    handleImportZip,
+    cancelBulkImport,
+    handleExport,
+    handleRestore,
+  } = useBoardTransfers({ groupCounts, reload })
 
   /*
    * The file the move sheet is acting on, held outside `sheet`.
@@ -507,82 +499,6 @@ export function LibraryScreen({
     }
   }, [])
 
-  /*
-   * `groupCounts` and `importing`, readable without being dependencies.
-   *
-   * `handleAddFiles` is passed to every mounted row, so its identity decides
-   * whether `GroupRow`'s `memo()` does anything at all. Depending on
-   * `groupCounts` — which changes on *every* library mutation — and on
-   * `importing` would mint a new function on each, defeating the memo exactly
-   * when the board is busiest.
-   *
-   * Both are only ever read at the moment of a tap, never during render, so a
-   * ref is the correct shape: the handler sees the current value without the
-   * component having to re-declare it. Assigned during render rather than in an
-   * effect so a tap in the same frame as an import cannot read a stale count.
-   */
-  const groupCountsRef = useRef(groupCounts)
-  groupCountsRef.current = groupCounts
-  const importingRef = useRef(importing)
-  importingRef.current = importing
-
-  const handleAddFiles = useCallback(
-    async (groupId: string) => {
-      if (importingRef.current) return
-      /*
-       * Refuse an import with no destination.
-       *
-       * `load()` guarantees a starter group, so this is unreachable in practice
-       * — but the empty state passes `groups[0]?.id ?? ''`, and importing into
-       * a group id that does not exist would write entries the board can never
-       * show: `groupOrder` has no row for them, so the files would be on disk,
-       * in the index, and invisible.
-       */
-      if (!groupId) return
-      setImporting(true)
-      try {
-        const startOrder = groupCountsRef.current[groupId] ?? 0
-        const result = await importFiles(groupId, startOrder, {
-          existing: () => {
-            const hidden = usePendingRemoval.getState().hiddenIds
-            return Object.values(useLibrary.getState().filesById).filter((f) => !hidden.has(f.id))
-          },
-          confirmDuplicates: (names) =>
-            new Promise<boolean>((resolve) => {
-              Alert.alert(
-                names.length === 1 ? 'Already in your library' : `${names.length} files are already in your library`,
-                `${listed(names)}\n\nAdd ${names.length === 1 ? 'it' : 'them'} again?`,
-                [
-                  { text: 'Skip', style: 'cancel', onPress: () => resolve(false) },
-                  { text: 'Add again', onPress: () => resolve(true) },
-                ],
-                { cancelable: true, onDismiss: () => resolve(false) },
-              )
-            }),
-        })
-        if (result.entries.length) addFiles(result.entries)
-        /*
-         * One summary for everything that did not come in (AUDIT5 D3): types
-         * StackRead cannot open, and files too large to open, said now rather
-         * than at the first tap.
-         */
-        const problems = [
-          result.skipped.length ? `Not supported:\n${listed(result.skipped)}` : '',
-          result.tooLarge.length ? `Too large to open:\n${listed(result.tooLarge)}` : '',
-        ].filter(Boolean)
-        if (problems.length) Alert.alert('Some files were not added', problems.join('\n\n'))
-      } catch (err) {
-        Alert.alert('Import failed', String(err))
-      } finally {
-        setImporting(false)
-      }
-    },
-    // Genuinely stable: `addFiles` is a Zustand action and never changes
-    // identity, and the two values that do are read through refs above. This
-    // function is created once for the life of the screen, which is what makes
-    // the rows' `memo()` real rather than decorative.
-    [addFiles],
-  )
 
   /*
    * The row callbacks, hoisted so `GroupRow`'s `memo()` can actually hold.
@@ -650,76 +566,9 @@ export function LibraryScreen({
 
   const addGroupRow = useCallback(() => addGroup(), [addGroup])
   const openNewGroupMenu = useCallback(() => setSheet({ kind: 'newGroup' }), [])
+  /** The floating Add button's sheet (looks with a `Fab`, i.e. Folio). */
+  const openAddMenu = useCallback(() => setSheet({ kind: 'add' }), [])
 
-  /*
-   * Import a folder or a ZIP as a new group (`storage/bulkImport`).
-   *
-   * The module is loaded on first use: it carries the ZIP inflater, and
-   * nothing about it belongs in the startup graph. The overlay is the board's
-   * own import overlay plus a Cancel — a 500-file folder is minutes, not a
-   * moment — and a cancel removes everything copied so far.
-   */
-  const runBulkImport = useCallback(
-    async (label: string, task: (control: ImportControl) => Promise<BulkImportSummary>) => {
-      const control: ImportControl = {
-        cancelled: false,
-        onProgress: (done, total) =>
-          setBulk(total ? `Importing ${done} of ${total}…` : `Unpacking… ${done} file${done === 1 ? '' : 's'}`),
-      }
-      bulkControl.current = control
-      setBulk(label)
-      try {
-        const summary = await task(control)
-        const detail = summaryMessage(summary)
-        if (summary.added === 0) {
-          Alert.alert('Nothing imported', `No files StackRead can open were found.${detail ? `\n\n${detail}` : ''}`)
-        } else {
-          Alert.alert(
-            `Added ${summary.added} file${summary.added === 1 ? '' : 's'}`,
-            `New group: “${summary.groupTitle}”${detail ? `\n\n${detail}` : ''}`,
-          )
-        }
-      } catch (err) {
-        const name = err instanceof Error ? err.name : ''
-        if (name === 'ImportCancelled') return
-        if (name === 'ImportLimitError') Alert.alert('Import stopped', (err as Error).message)
-        else Alert.alert('Import failed', 'This couldn’t be read. Nothing was added.')
-      } finally {
-        bulkControl.current = null
-        setBulk(null)
-      }
-    },
-    [],
-  )
-
-  const handleImportFolder = useCallback(async () => {
-    if (importingRef.current || bulkControl.current) return
-    try {
-      const { pickFolder, importFolder } = await import('../storage/bulkImport')
-      const folder = await pickFolder()
-      if (!folder) return
-      await runBulkImport('Reading folder…', (control) => importFolder(folder, control))
-    } catch (err) {
-      Alert.alert('Import failed', err instanceof Error ? err.message : String(err))
-    }
-  }, [runBulkImport])
-
-  const handleImportZip = useCallback(async () => {
-    if (importingRef.current || bulkControl.current) return
-    try {
-      const { pickZip, importZip } = await import('../storage/bulkImport')
-      const zip = await pickZip()
-      if (!zip) return
-      await runBulkImport('Unpacking…', (control) => importZip(zip.uri, zip.name, control))
-    } catch (err) {
-      Alert.alert('Import failed', err instanceof Error ? err.message : String(err))
-    }
-  }, [runBulkImport])
-
-  const cancelBulkImport = useCallback(() => {
-    if (bulkControl.current) bulkControl.current.cancelled = true
-    setBulk('Cancelling…')
-  }, [])
 
   const newGroupActions = useCallback(
     (): SheetAction[] => [
@@ -735,85 +584,26 @@ export function LibraryScreen({
     [handleAddFiles, firstGroupId],
   )
 
-  const handleExport = useCallback(async () => {
-    setBusy('Building backup…')
-    try {
-      const Sharing = await import('expo-sharing')
-      // From memory, not the database: see `snapshotLibrary`.
-      const result = await exportLibrary(snapshotLibrary())
+  /**
+   * The floating Add button's choices: add files (to the first group, as the
+   * empty board's button does), then the New group sheet's three. Nothing new —
+   * the same handlers the add tiles and New group already call.
+   */
+  const firstGroupTitle = groups[0]?.title
+  const addActions = useCallback(
+    (): SheetAction[] => [
+      {
+        key: 'files',
+        label: 'Add files…',
+        icon: 'filePlus',
+        detail: firstGroupTitle ? `To “${firstGroupTitle}”. Each row’s + tile adds to that row.` : undefined,
+        onPress: addToFirstGroup,
+      },
+      ...newGroupActions(),
+    ],
+    [addToFirstGroup, newGroupActions, firstGroupTitle],
+  )
 
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(result.uri, {
-          mimeType: 'application/zip',
-          dialogTitle: 'Save StackRead backup',
-        })
-      } else {
-        Alert.alert('Backup ready', `Saved to:
-${result.uri}`)
-      }
-    } catch (err) {
-      Alert.alert('Export failed', err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(null)
-    }
-  }, [])
-
-  const handleRestore = useCallback(async () => {
-    try {
-      const DocumentPicker = await import('expo-document-picker')
-      const picked = await DocumentPicker.getDocumentAsync({
-        /*
-         * Every type a .zip is labelled with ([AUDIT5 A10](../../AUDIT5.md)).
-         * File providers label files by their own rules; Drive and some file
-         * managers report a backup as `x-zip-compressed` or `octet-stream`,
-         * and with `application/zip` alone it could not be picked. The restore
-         * validates the archive's contents whatever it is called.
-         */
-        type: ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'],
-        // A local copy, because the restore streams it through a file handle.
-        // Deleted below whatever happens next (AUDIT5 A9).
-        copyToCacheDirectory: true,
-      })
-      if (picked.canceled || !picked.assets[0]) return
-
-      const asset = picked.assets[0]
-
-      // Restoring replaces everything, so make that explicit before doing it.
-      Alert.alert(
-        'Replace your library?',
-        'Restoring will remove the files currently in StackRead and replace them with the contents of this backup.',
-        [
-          { text: 'Cancel', style: 'cancel', onPress: () => discardPickedBackup(asset.uri) },
-          {
-            text: 'Replace',
-            style: 'destructive',
-            onPress: () => {
-              void (async () => {
-                setBusy('Restoring…')
-                try {
-                  const result = await importLibraryArchive(asset.uri)
-                  await reload()
-                  Alert.alert(
-                    'Library restored',
-                    `${result.files} file(s) in ${result.groups} group(s).`,
-                  )
-                } catch (err) {
-                  Alert.alert('Restore failed', err instanceof Error ? err.message : String(err))
-                } finally {
-                  discardPickedBackup(asset.uri)
-                  setBusy(null)
-                }
-              })()
-            },
-          },
-        ],
-        // Dismissed without a choice (back, or a tap outside) is a cancel too.
-        { cancelable: true, onDismiss: () => discardPickedBackup(asset.uri) },
-      )
-    } catch (err) {
-      Alert.alert('Restore failed', err instanceof Error ? err.message : String(err))
-    }
-  }, [reload])
 
   const settingsActions = useCallback(
     (): SheetAction[] => [
@@ -825,16 +615,31 @@ ${result.uri}`)
         key: 'look',
         label: 'Appearance…',
         icon: 'palette',
-        meta: LOOK_CHOICES.find((c) => c.look === storedLook)?.label,
+        meta: folioOn ? 'Folio' : LOOK_CHOICES.find((c) => c.look === storedLook)?.label,
         onPress: () => {
           setAppearanceMounted(true)
           setSheet({ kind: 'look' })
         },
       },
+      /*
+       * The Folio trial. Its own switch rather than a row in the look picker,
+       * so turning it off restores exactly the look that was there: only the
+       * flag changes (looks/registry.ts setFolio).
+       */
+      {
+        key: 'folio',
+        label: 'Folio look',
+        icon: 'board',
+        meta: folioOn ? 'On' : 'Off',
+        detail: folioOn ? 'Turn off to go back to your previous look.' : 'Try the new look. Turn it off any time.',
+        onPress: () => setFolio(!folioOn),
+      },
       { key: 'export', label: 'Back up library…', icon: 'upload', onPress: () => void handleExport() },
       { key: 'restore', label: 'Restore from backup…', icon: 'restore', onPress: () => void handleRestore() },
+      // Recent handled failures, by email, only when the user sends it (AUDIT5, TASKS2 R7-1).
+      { key: 'report', label: 'Send a problem report…', icon: 'info', onPress: offerProblemReport },
     ],
-    [handleExport, handleRestore, storedLook],
+    [handleExport, handleRestore, storedLook, folioOn],
   )
 
 
@@ -846,8 +651,7 @@ ${result.uri}`)
        * is the way to reorder without a drag, for TalkBack and for anyone who
        * finds long-press-and-drag fiddly (AUDIT5 D11).
        */
-      const hidden = usePendingRemoval.getState().hiddenIds
-      const row = (useLibrary.getState().groupOrder[file.groupId] ?? []).filter((id) => !hidden.has(id))
+      const row = visibleGroupIds(file.groupId)
       const at = row.indexOf(file.id)
       const moveTo = (targetId: string | undefined) => {
         if (targetId) useLibrary.getState().reorderWithinGroup(file.groupId, file.id, targetId)
@@ -993,9 +797,7 @@ ${result.uri}`)
        * are already being removed and `handleDeleteGroup` skips them, so
        * counting them would promise to delete more than this action does.
        */
-      const hidden = usePendingRemoval.getState().hiddenIds
-      const ids = useLibrary.getState().groupOrder[group.id] ?? []
-      const count = ids.reduce((n, id) => (hidden.has(id) ? n : n + 1), 0)
+      const count = visibleGroupIds(group.id).length
       const sorted = [...groups].sort((a, b) => a.order - b.order)
       const position = sorted.findIndex((g) => g.id === group.id)
       const { moveGroup, sortGroup } = useLibrary.getState()
@@ -1127,6 +929,7 @@ ${result.uri}`)
    */
   const listHeader = useMemo(
     () => (
+      <>
       <View style={slots.headerStyle}>
         <slots.BoardHeader theme={theme} fileCount={fileCount} groupCount={groups.length} onMenu={openSettings} />
         {/*
@@ -1147,6 +950,14 @@ ${result.uri}`)
           />
         )}
       </View>
+      {/*
+        Outside the padded header, so its cards run edge to edge like a row's.
+        Hidden while searching: the results are the answer then.
+      */}
+      {!searchQuery.trim() && (
+        <ContinueShelf ids={shelf} slots={slots} theme={theme} onOpen={openOrSelect} onMenu={handleFileMenu} />
+      )}
+      </>
     ),
     [
       theme,
@@ -1162,6 +973,9 @@ ${result.uri}`)
       addToFirstGroup,
       slots,
       openNewGroupMenu,
+      shelf,
+      openOrSelect,
+      handleFileMenu,
     ],
   )
 
@@ -1231,6 +1045,15 @@ ${result.uri}`)
         ListFooterComponent={listFooter}
       />
       </LayoutAnimationConfig>
+
+      {/*
+        A look's floating Add button (Folio). Out of the way whenever the
+        bottom of the screen is busy: select mode's bar, an undo toast, or an
+        import/backup in progress.
+      */}
+      {slots.Fab && !selecting && !toastShowing && bulk === null && !importing && !busy && (
+        <slots.Fab theme={theme} bottomInset={insets.bottom} onPress={openAddMenu} />
+      )}
 
       {bulk !== null && (
         <View style={[styles.importing, { backgroundColor: theme.overlay }]}>
@@ -1388,6 +1211,15 @@ ${result.uri}`)
           </Pressable>
         </View>
       )}
+
+      <Sheet
+        visible={sheet.kind === 'add'}
+        title="Add"
+        subtitle="Files are copied in, so the originals can move or go"
+        actions={sheet.kind === 'add' ? addActions() : []}
+        theme={theme}
+        onClose={() => setSheet({ kind: 'none' })}
+      />
 
       <Sheet
         visible={sheet.kind === 'newGroup'}

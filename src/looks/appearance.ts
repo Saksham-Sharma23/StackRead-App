@@ -1,5 +1,5 @@
 import type { Theme } from '../ui/theme.ts'
-import { PALETTES, THEME_NAMES, type Palette, type ThemeName } from './palettes.ts'
+import { FOLIO_PALETTES, PALETTES, THEME_NAMES, type Palette, type ThemeName } from './palettes.ts'
 
 /**
  * Which look and colour theme the app draws with — the pure half.
@@ -18,6 +18,14 @@ import { PALETTES, THEME_NAMES, type Palette, type ThemeName } from './palettes.
 export const LOOKS = ['classic', 'modern', 'notebook', 'shelf', 'terminal'] as const
 export type Look = (typeof LOOKS)[number]
 
+/**
+ * The look actually drawn. Folio is not one of the stored `LOOKS`: it is
+ * switched on by its own setting (`folio`) and, while on, wins over the stored
+ * look without changing it — so turning Folio off puts back exactly the look
+ * that was there before. If Folio becomes the default, it moves into `LOOKS`.
+ */
+export type ActiveLook = Look | 'folio'
+
 export const READING_FONTS = ['default', 'literata', 'sourceSerif', 'atkinson', 'geist', 'mono'] as const
 export type ReadingFont = (typeof READING_FONTS)[number]
 
@@ -32,6 +40,8 @@ export interface StoredAppearance {
   darkTheme: ThemeName
   /** `default` keeps the reader's current typeface. */
   readingFont: ReadingFont
+  /** The Folio look is on. Overrides `look` while true; `look` is kept as it was. */
+  folio: boolean
 }
 
 export const DEFAULT_APPEARANCE: StoredAppearance = {
@@ -41,17 +51,27 @@ export const DEFAULT_APPEARANCE: StoredAppearance = {
   lightTheme: 'Daylight',
   darkTheme: 'Midnight',
   readingFont: 'default',
+  folio: false,
 }
 
 /** What to draw with. Classic carries no theme: it keeps its own colours. */
 export type ResolvedAppearance =
   | { look: 'classic' }
+  | { look: 'folio'; dark: boolean }
   | { look: Exclude<Look, 'classic'>; theme: ThemeName }
 
 /** One shared object, so React sees the same value every time Classic resolves. */
 export const CLASSIC: ResolvedAppearance = Object.freeze({ look: 'classic' as const })
+/** Folio's two resolutions, shared for the same reason. */
+export const FOLIO_LIGHT: ResolvedAppearance = Object.freeze({ look: 'folio' as const, dark: false })
+export const FOLIO_DARK: ResolvedAppearance = Object.freeze({ look: 'folio' as const, dark: true })
 
+/**
+ * Folio is checked first and is not behind Pro: it is a trial of what may
+ * become the default look, so everyone who turns it on must see it.
+ */
 export function resolveAppearance(stored: StoredAppearance, isPro: boolean, systemDark: boolean): ResolvedAppearance {
+  if (stored.folio) return systemDark ? FOLIO_DARK : FOLIO_LIGHT
   if (!isPro || stored.look === 'classic') return CLASSIC
   const theme = stored.followSystem ? (systemDark ? stored.darkTheme : stored.lightTheme) : stored.theme
   return { look: stored.look, theme }
@@ -103,6 +123,7 @@ export function sanitizeAppearance(raw: unknown): StoredAppearance {
     lightTheme: pick(r.lightTheme, THEME_NAMES, DEFAULT_APPEARANCE.lightTheme),
     darkTheme: pick(r.darkTheme, THEME_NAMES, DEFAULT_APPEARANCE.darkTheme),
     readingFont: pick(r.readingFont, READING_FONTS, DEFAULT_APPEARANCE.readingFont),
+    folio: typeof r.folio === 'boolean' ? r.folio : DEFAULT_APPEARANCE.folio,
   }
 }
 
@@ -110,7 +131,7 @@ export function sanitizeAppearance(raw: unknown): StoredAppearance {
 
 /** The extra roles a non-Classic look needs, on top of today's `Theme`. */
 export interface LookExtras {
-  name: ThemeName
+  name: ThemeName | 'Folio' | 'Folio Dark'
   onAccent: string
   rule: string
   margin: string
@@ -141,8 +162,7 @@ const shade = (hex: string, amount: number) =>
  * the nav scrim is a ramp of `bg` at the same alphas, the overlay is black, and
  * the gutter is a darker step that still reads as separate from the page.
  */
-function buildTheme(name: ThemeName): LookTheme {
-  const p = PALETTES[name]
+function buildTheme(name: LookExtras['name'], p: Palette): LookTheme {
   const dark = luminance(p.bg) < 0.2
   const alphas = dark ? [0.2, 0.5, 0.78, 0.94] : [0.25, 0.55, 0.8, 0.94]
   return {
@@ -170,10 +190,17 @@ const built = new Map<ThemeName, LookTheme>()
 export function paletteTheme(name: ThemeName): LookTheme {
   let t = built.get(name)
   if (!t) {
-    t = buildTheme(name)
+    t = buildTheme(name, PALETTES[name])
     built.set(name, t)
   }
   return t
+}
+
+const folioBuilt: { light?: LookTheme; dark?: LookTheme } = {}
+/** Folio's light or dark theme, built once each (same identity rule as above). */
+export function folioTheme(dark: boolean): LookTheme {
+  const k = dark ? 'dark' : 'light'
+  return (folioBuilt[k] ??= buildTheme(dark ? 'Folio Dark' : 'Folio', FOLIO_PALETTES[k]))
 }
 
 // ------------------------------------------------------------- group colour

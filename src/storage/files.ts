@@ -1,4 +1,5 @@
 import { InteractionManager } from 'react-native'
+import { noteError } from '../ui/crashLog'
 import * as DocumentPicker from 'expo-document-picker'
 import { Directory, File, Paths } from 'expo-file-system'
 import { nanoid } from 'nanoid/non-secure'
@@ -149,6 +150,7 @@ export async function importFiles(
         `[stackread] failed to import a .${extensionOf(asset.name) || '?'} file`,
         __DEV__ ? err : undefined,
       )
+      noteError(err, `import:.${extensionOf(asset.name) || '?'}`)
       skipped.push(asset.name)
     } finally {
       discardPickerCopy(asset.uri)
@@ -345,6 +347,7 @@ export function deleteFromLibrary(entry: FileEntry): void {
   } catch (err) {
     // The id, never a name; the error (which carries a path) in development only.
     console.warn(`[stackread] failed to delete file ${entry.id}`, __DEV__ ? err : undefined)
+    noteError(err, 'delete')
   }
 
   try {

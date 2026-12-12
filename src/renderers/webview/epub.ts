@@ -9,6 +9,8 @@ import { mimeForImage } from './bytes'
 import { openArchive, toBase64OffThread, type ArchiveHandle, type OffloadLane } from './offload'
 // `resolvePath` lives with the font code so both resolve hrefs one way.
 import { ENCRYPTION_PATH, chooseFonts, encryptedPaths, fontMime, inlineFontUrls, resolvePath } from './bookFonts'
+import { drmProtection } from './zipProbe'
+import { bodyClassOf, parseViewport, svgSizeOf, viewportOf } from './fixedLayout'
 import { now, type PrepareTrace } from '../../ui/perf'
 import { parseXml, asArray, attr, child, textOfNode } from './xml'
 import { sanitizeHtml } from './sanitize'
@@ -100,6 +102,11 @@ export interface EpubResult {
   totalPages: number
   /** True when `totalPages` came from the publisher rather than an estimate. */
   hasRealPages: boolean
+  /**
+   * Every page is fixed-layout (AUDIT5 X3): shown as discrete pages, each
+   * scaled to the screen, and counted as pages (`mode: 'items'`).
+   */
+  fixedLayout: boolean
   /**
    * Chapters held back from the first paint, in reading order.
    *
@@ -263,7 +270,12 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
   const bootstrap = await archive.unzip(['META-INF/container.xml', ENCRYPTION_PATH], trace)
   const container = textOf(bootstrap, 'META-INF/container.xml')
   if (!container) throw new Error('Not a valid EPUB (no container.xml)')
-  const obfuscated = encryptedPaths(textOf(bootstrap, ENCRYPTION_PATH))
+  const encryptionXml = textOf(bootstrap, ENCRYPTION_PATH)
+  // A DRM-protected book's chapters are ciphertext: say so, instead of
+  // showing garbage or a parse error (AUDIT5: protected files).
+  const drm = drmProtection(archive.entries.map((e) => e.name), encryptionXml)
+  if (drm) throw new Error(drm)
+  const obfuscated = encryptedPaths(encryptionXml)
 
   /*
    * Parsed as XML rather than scraped with regexes.
@@ -316,6 +328,30 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
     if (item) spine.push(item.href)
   }
   if (!spine.length) throw new Error('EPUB has no readable chapters')
+
+  /*
+   * Fixed layout (AUDIT5 X3): picture books, comics and magazines whose pages
+   * are designed at a fixed size (`rendition:layout` = `pre-paginated`, for
+   * the whole book or per spine item). Reflowing them scatters their
+   * positioned text and pictures, so each such page keeps its declared size,
+   * from its viewport `<meta>` (or the book's `rendition:viewport`, or its SVG
+   * `viewBox`), and the viewer scales it to the screen width. A book that is
+   * fixed throughout is shown page by page (`fixedLayout`), counted exactly.
+   */
+  const metas = asArray(child(child(pkg, 'metadata'), 'meta'))
+  const metaText = (property: string) => textOfNode(metas.find((m) => attr(m, 'property') === property)).trim()
+  const bookFixed = metaText('rendition:layout') === 'pre-paginated'
+  const bookViewport = parseViewport(metaText('rendition:viewport'))
+  const fixedHrefs = new Set<string>()
+  for (const ref of asArray(child(spineNode, 'itemref'))) {
+    const item = manifest.get(attr(ref, 'idref') ?? '')
+    if (!item) continue
+    const props = (attr(ref, 'properties') ?? '').split(/\s+/)
+    if (props.includes('rendition:layout-pre-paginated') || (bookFixed && !props.includes('rendition:layout-reflowable'))) {
+      fixedHrefs.add(item.href)
+    }
+  }
+  const fixedLayout = fixedHrefs.size > 0 && spine.every((href) => fixedHrefs.has(href))
 
   /*
    * ---- phase 1: decompress only what the first paint needs -----------------
@@ -582,6 +618,19 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
 
     body = injectPageAnchors(body, marksByChapter.get(chapterPath))
 
+    // A fixed-layout page keeps its designed size; see `fixedHrefs`.
+    const size = fixedHrefs.has(href) ? (viewportOf(raw) ?? bookViewport ?? svgSizeOf(body)) : null
+    if (size) {
+      // The page's own <body> class carries its styling in the book's CSS.
+      const bodyClass = bodyClassOf(raw)
+      return {
+        html:
+          `<div class="sr-chapter sr-page sr-fxl" data-src="${escapeAttr(chapterPath)}" data-fxl-w="${size.w}" data-fxl-h="${size.h}">` +
+          `<div class="sr-fxl-inner${bodyClass ? ` ${bodyClass}` : ''}">${body}</div></div>`,
+        chars: visibleTextLength(body),
+      }
+    }
+
     // The chapter's own path becomes its id, so TOC links can find it.
     return {
       html: `<div class="sr-chapter" data-src="${escapeAttr(chapterPath)}">${body}</div>`,
@@ -605,7 +654,17 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
    * viewer's sanitiser removes every style element — so no book's stylesheet
    * ever applied. The viewer now installs `css` as a stylesheet of its own.
    */
-  const css = cssParts.length ? normalizeBookCss(cssParts.join('\n')) : ''
+  /*
+   * A fixed-layout book's stylesheet positions things on its pages, so it is
+   * kept as designed (sizes, positions, colours), scoped to the page boxes.
+   * See `NormalizeOptions.fixedLayout`.
+   */
+  const css = cssParts.length
+    ? normalizeBookCss(
+        cssParts.join('\n'),
+        fixedLayout ? { fixedLayout: true, overrideColours: false, scope: '#paper .sr-fxl-inner' } : {},
+      )
+    : ''
 
   /*
    * ---- phase 2, deferred ----------------------------------------------------
@@ -716,7 +775,7 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
       rest: batches,
       // Exact now that every chapter has been counted. The publisher's own
       // page list still wins where the book declares one.
-      totalPages: pageMarks.length || pagesFromChars(charCount + restChars, CHARS_PER_PAGE),
+      totalPages: fixedLayout ? spine.length : pageMarks.length || pagesFromChars(charCount + restChars, CHARS_PER_PAGE),
     }
   }
 
@@ -838,8 +897,10 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
    * the exact figure a moment later.
    */
   const spinePaths = spine.map((href) => resolvePath(opfPath, href))
-  const totalPages =
-    pageMarks.length || provisionalPageCount(spinePaths, sizeOf)
+  // A fixed-layout book's pages are its spine items, exactly.
+  const totalPages = fixedLayout
+    ? spine.length
+    : pageMarks.length || provisionalPageCount(spinePaths, sizeOf)
 
   return {
     // Phase 1's chapters only. Phase 2 builds its own and never touches these.
@@ -848,7 +909,8 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
     title,
     toc,
     totalPages,
-    hasRealPages: pageMarks.length > 0,
+    hasRealPages: pageMarks.length > 0 || fixedLayout,
+    fixedLayout,
     // Phase 1 delivers everything it assembled; the remainder arrives through
     // `loadRest`.
     rest: [],

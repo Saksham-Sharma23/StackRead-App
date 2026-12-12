@@ -163,6 +163,7 @@ export function hashFile(f: FileEntry): string {
     f.thumbhash,
     f.size,
     f.addedAt,
+    f.lastOpened,
   ].join(SEP)
 }
 

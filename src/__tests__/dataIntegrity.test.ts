@@ -155,6 +155,7 @@ test('C4: export backs up the library as it is in memory', () => {
   assert.ok(/export async function exportLibrary\(current\?: Library\)/.test(backup))
   assert.ok(/flushLibrarySave\(\)\s*\n\s*const library = await withPositions\(current \?\? \(await loadLibrary\(\)\)\)/.test(backup))
 
-  const screen = source('screens/LibraryScreen.tsx')
+  // The import, backup and restore handlers live in useBoardTransfers.ts since AUDIT5 E5.
+  const screen = source('screens/LibraryScreen.tsx') + source('screens/useBoardTransfers.ts')
   assert.ok(screen.includes('exportLibrary(snapshotLibrary())'), 'the board must pass its in-memory library')
 })

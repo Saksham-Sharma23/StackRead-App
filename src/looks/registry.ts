@@ -1,6 +1,6 @@
 import { useAppearance } from '../store/appearance'
 import { useLook } from '../ui/theme'
-import type { Look } from './appearance'
+import type { ActiveLook, Look } from './appearance'
 import type { ThemeName } from './palettes'
 import type { LookFonts, Skin } from './skin'
 import type { SheetAction } from '../components/ActionSheet'
@@ -19,17 +19,18 @@ import type { SheetAction } from '../components/ActionSheet'
  * look is drawn and never otherwise. `startupBundle.test.ts` pins this.
  *
  */
-const LOADERS: Partial<Record<Look, () => Skin>> = {
+const LOADERS: Partial<Record<ActiveLook, () => Skin>> = {
+  folio: () => require('./folio').folioSkin,
   modern: () => require('./modern').modernSkin,
   notebook: () => require('./notebook').notebookSkin,
   shelf: () => require('./shelf').shelfSkin,
   terminal: () => require('./terminal').terminalSkin,
 }
 
-const loaded = new Map<Look, Skin>()
+const loaded = new Map<ActiveLook, Skin>()
 
 /** The skin for a look, loading its module the first time. Same object every call. */
-export function skinFor(look: Look): Skin | undefined {
+export function skinFor(look: ActiveLook): Skin | undefined {
   const hit = loaded.get(look)
   if (hit) return hit
   const load = LOADERS[look]
@@ -58,6 +59,8 @@ export const LOOK_CHOICES: { look: Look; label: string; home?: ThemeName; follow
 export function chooseLook(look: Look) {
   const s = useAppearance.getState()
   const choice = LOOK_CHOICES.find((c) => c.look === look)
+  // Picking a look is a decision to see it: Folio would otherwise keep winning.
+  if (s.folio) s.set('folio', false)
   s.set('look', look)
   if (choice?.follow) {
     s.set('lightTheme', choice.follow[0])
@@ -82,6 +85,15 @@ export function lookSheetActions(current: Look): SheetAction[] {
     disabled: c.look === current,
     onPress: () => chooseLook(c.look),
   }))
+}
+
+/**
+ * The Folio look's switch (Library ⋯ → Folio look). Only the flag changes:
+ * the stored look and its colours are left exactly as they were, so turning
+ * Folio off restores them.
+ */
+export function setFolio(on: boolean) {
+  useAppearance.getState().set('folio', on)
 }
 
 export function useSkin(): Skin | undefined {

@@ -70,6 +70,8 @@ export const thumbBusyKey = (fileId: string) => `thumbbusy:${fileId}`
  * dies and reported on the next launch. Message and a few stack lines only.
  */
 export const LAST_CRASH_KEY = 'lastCrash'
+/** Handled failures, newest last, for a problem report (ui/crashLog.ts, AUDIT5). */
+export const RECENT_PROBLEMS_KEY = 'recentProblems'
 
 /**
  * The group files from "Open with" and "Share" go into (`storage/incoming`).

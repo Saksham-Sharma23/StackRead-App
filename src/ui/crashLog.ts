@@ -1,4 +1,4 @@
-import { storage, LAST_CRASH_KEY } from '../storage/mmkv'
+import { storage, LAST_CRASH_KEY, RECENT_PROBLEMS_KEY } from '../storage/mmkv'
 import { scrubPaths } from './scrub'
 import { parseCrashRecord, type CrashReportRecord } from './crashReport'
 
@@ -63,6 +63,7 @@ export function noteError(error: unknown, where: string, fatal = false): void {
     const record = describe(error, where, fatal)
     console.error(`[stackread] ${fatal ? 'FATAL' : 'caught'} in ${where}: ${record.name}: ${record.message}`)
     if (fatal) storage.set(LAST_CRASH_KEY, JSON.stringify(record).slice(0, MAX_RECORD_CHARS))
+    else rememberProblem(record)
   } catch {
     // Nothing left to do.
   }
@@ -122,4 +123,46 @@ export function takePendingCrashReport(): CrashReportRecord | null {
   const report = pendingReport
   pendingReport = null
   return report
+}
+
+/**
+ * How many handled failures are kept for a problem report.
+ *
+ * Enough to show a pattern (the same save failing every time) without the
+ * log becoming a record of the user's session. Each entry is scrubbed of paths
+ * like a crash record, and its message is cut to a line.
+ */
+const MAX_RECENT_PROBLEMS = 20
+
+/**
+ * Handled failures, kept so they can be reported (TASKS2 R7-1, AUDIT5).
+ *
+ * The defining incident of this project was a silent write failure (DETAIL.md
+ * §6.3). Every fix since made such failures loud in a console nobody on a
+ * stranger's phone reads. These are now kept, on the device, and travel with a
+ * report only when the user sends one: with the crash email, or from
+ * Settings > Send a problem report. Nothing is sent anywhere by itself.
+ */
+function rememberProblem(record: CrashRecord): void {
+  const entry = { at: record.at, where: record.where, name: record.name, message: record.message.slice(0, 200), stack: '' }
+  const next = [...recentProblems(), entry].slice(-MAX_RECENT_PROBLEMS)
+  storage.set(RECENT_PROBLEMS_KEY, JSON.stringify(next))
+}
+
+/** The kept failures, oldest first. */
+export function recentProblems(): CrashReportRecord[] {
+  try {
+    const raw = storage.getString(RECENT_PROBLEMS_KEY)
+    if (!raw) return []
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.map((p) => parseCrashRecord(JSON.stringify(p))).filter((p): p is CrashReportRecord => p !== null)
+  } catch {
+    return []
+  }
+}
+
+/** Forgets them, once a report has gone. */
+export function clearRecentProblems(): void {
+  storage.remove(RECENT_PROBLEMS_KEY)
 }
