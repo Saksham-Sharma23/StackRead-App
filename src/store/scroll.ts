@@ -1,4 +1,4 @@
-import { storage, scrollKey, zoomKey, progressKey, locationKey, pdfPositionKey } from '../storage/mmkv'
+import { storage, scrollKey, zoomKey, panKey, progressKey, locationKey, pdfPositionKey } from '../storage/mmkv'
 import { formatPdfPosition, parsePdfPosition, type PdfPosition } from '../renderers/pdfPosition'
 
 /**
@@ -134,10 +134,30 @@ export function setPdfPosition(fileId: string, position: PdfPosition): void {
   storage.set(key, raw)
 }
 
+/**
+ * Where a zoomed image was panned to, as fractions of the window so it means
+ * the same after a rotation (AUDIT5 D9). Zoom alone was remembered, so an
+ * image reopened zoomed into its middle rather than where it was left.
+ */
+export function getPan(fileId: string): { x: number; y: number } {
+  const raw = storage.getString(panKey(fileId))
+  const [x, y] = (raw ?? '').split(',').map(Number)
+  return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : { x: 0, y: 0 }
+}
+
+export function setPan(fileId: string, x: number, y: number): void {
+  const key = panKey(fileId)
+  const value = `${x.toFixed(4)},${y.toFixed(4)}`
+  if (mirror[key] === value) return
+  mirror[key] = value
+  storage.set(key, value)
+}
+
 export function forgetFile(fileId: string): void {
   for (const key of [
     scrollKey(fileId),
     zoomKey(fileId),
+    panKey(fileId),
     progressKey(fileId),
     locationKey(fileId),
     pdfPositionKey(fileId),

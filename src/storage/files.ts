@@ -5,9 +5,10 @@ import { nanoid } from 'nanoid/non-secure'
 
 import * as Incoming from '../../modules/incoming-files/src'
 import type { FileEntry } from '../types'
-import { extensionOf, formatOf, isKnownExtension } from './formats'
+import { MAX_PREPARE_BYTES, extensionOf, formatBytes, formatOf, isKnownExtension } from './formats'
 import { storage, LAST_FULL_SAVE_KEY, LAST_PRUNE_KEY } from './mmkv'
 import { isOldEnoughToPrune } from './pruneGuard'
+import { canReceive, findExisting } from './incomingName'
 import { LIBRARY_DIR, ensureLibraryDir, storedFile, thumbFile } from './paths'
 
 /**
@@ -26,7 +27,22 @@ export interface ImportResult {
   entries: FileEntry[]
   /** Files the user picked whose extension we have no format for. */
   skipped: string[]
+  /** Files over the size the reader can open, as "name (size, limit)" (AUDIT5 D3). */
+  tooLarge: string[]
+  /** Duplicates the user chose not to add again. */
+  duplicates: string[]
   cancelled: boolean
+}
+
+/**
+ * What `importFiles` needs to know about the library, passed in rather than
+ * imported, because the library store imports this module.
+ */
+export interface ImportChecks {
+  /** Files already in the library, for the duplicate check. */
+  existing: () => Iterable<FileEntry>
+  /** Asked once, with every duplicate's name; true adds them anyway. */
+  confirmDuplicates: (names: string[]) => Promise<boolean>
 }
 
 /**
@@ -50,7 +66,11 @@ export interface ImportResult {
  * A dev client built before that module existed falls back to the cache copy,
  * copied asynchronously and deleted once it is in the library.
  */
-export async function importFiles(groupId: string, startOrder: number): Promise<ImportResult> {
+export async function importFiles(
+  groupId: string,
+  startOrder: number,
+  checks?: ImportChecks,
+): Promise<ImportResult> {
   // Decided before picking: the picker's own option chooses which URI comes back.
   const nativeCopy = Incoming.isAvailable()
   const result = await DocumentPicker.getDocumentAsync({
@@ -59,16 +79,56 @@ export async function importFiles(groupId: string, startOrder: number): Promise<
     copyToCacheDirectory: !nativeCopy,
   })
 
-  if (result.canceled) return { entries: [], skipped: [], cancelled: true }
+  if (result.canceled) return { entries: [], skipped: [], tooLarge: [], duplicates: [], cancelled: true }
 
   ensureLibraryDir()
 
   const entries: FileEntry[] = []
   const skipped: string[] = []
+  const tooLarge: string[] = []
+  const duplicates: string[] = []
   let order = startOrder
 
-  for (const asset of result.assets) {
-    if (!isKnownExtension(asset.name)) {
+  /*
+   * Problems found now rather than at open time (AUDIT5 D3).
+   *
+   * A file over its format's `MAX_PREPARE_BYTES` used to be copied in, get a
+   * card, and only fail with "too large to display" when tapped. And the picker
+   * never checked for duplicates, so adding a PDF twice made two cards and two
+   * copies on disk, while "Open with" already caught it. A duplicate is asked
+   * about rather than refused: the same paper in two reading lists is a real
+   * use, since a file belongs to one group.
+   */
+  const assets = result.assets.filter((asset) => {
+    const limit = MAX_PREPARE_BYTES[formatOf(asset.name)]
+    if (limit !== undefined && asset.size !== undefined && asset.size !== null && asset.size > limit) {
+      tooLarge.push(`${asset.name} (${formatBytes(asset.size)}, limit ${formatBytes(limit)})`)
+      discardPickerCopy(asset.uri)
+      return false
+    }
+    return true
+  })
+  if (checks) {
+    const existing = [...checks.existing()]
+    const repeated = assets.filter((a) => canReceive(a.name) && findExisting(existing, a.name, a.size ?? null))
+    if (repeated.length && !(await checks.confirmDuplicates(repeated.map((a) => a.name)))) {
+      for (const asset of repeated) {
+        duplicates.push(asset.name)
+        discardPickerCopy(asset.uri)
+      }
+    }
+  }
+  const accepted = assets.filter((a) => !duplicates.includes(a.name))
+
+  for (const asset of accepted) {
+    /*
+     * Openable, not merely known ([AUDIT5 A14](../../AUDIT5.md)). TIFF is
+     * listed in the format table, unsupported, so it passed a known-extension
+     * check: it was copied in, got a card marked "soon", and could never be
+     * opened. "Open with" and folder or ZIP imports already refused it; this is
+     * now the same rule as theirs.
+     */
+    if (!canReceive(asset.name)) {
       skipped.push(asset.name)
       discardPickerCopy(asset.uri)
       continue
@@ -95,7 +155,7 @@ export async function importFiles(groupId: string, startOrder: number): Promise<
     }
   }
 
-  return { entries, skipped, cancelled: false }
+  return { entries, skipped, tooLarge, duplicates, cancelled: false }
 }
 
 /**
@@ -499,4 +559,52 @@ async function pruneOrphansChunked(liveEntries: () => FileEntry[]): Promise<numb
     }
   }
   return removed
+}
+
+/**
+ * Records `size` on entries imported before it existed
+ * ([AUDIT5 A13](../../AUDIT5.md)).
+ *
+ * Every list that shows a file's size falls back to `fileSize`, a synchronous
+ * stat, when the entry has none. Its cache holds 200 entries, evicted oldest
+ * first, so in a group of more than 200 older files every render missed and
+ * stat-ed them all, on the JS thread, on every swipe. Writing the size once
+ * means the fallback is never reached again.
+ *
+ * After the first frames, in `PRUNE_SLICE_MS` bursts like the orphan prune,
+ * and only once per launch whatever it finds. `record` gets every size found
+ * in one call, so the index is written once.
+ */
+export function scheduleSizeBackfill(
+  entries: () => FileEntry[],
+  record: (sizes: Record<string, number>) => void,
+): void {
+  if (!entries().some((e) => e.size === undefined)) return
+
+  void InteractionManager.runAfterInteractions(async () => {
+    try {
+      const sizes: Record<string, number> = {}
+      let found = 0
+      let sliceStart = Date.now()
+      for (const entry of entries()) {
+        if (entry.size !== undefined) continue
+        try {
+          const size = new File(LIBRARY_DIR, entry.storedName).size
+          if (typeof size === 'number' && size > 0) {
+            sizes[entry.id] = size
+            found += 1
+          }
+        } catch {
+          // A missing file keeps no size; the row shows none, as before.
+        }
+        if (Date.now() - sliceStart >= PRUNE_SLICE_MS) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 0))
+          sliceStart = Date.now()
+        }
+      }
+      if (found) record(sizes)
+    } catch {
+      // Housekeeping must never break startup.
+    }
+  })
 }

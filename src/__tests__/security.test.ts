@@ -244,7 +244,10 @@ test('D6: file paths and URIs are scrubbed from error text', () => {
 test('D6: import and delete failures log ids and extensions, never names', () => {
   const files = source('storage/files.ts')
   // `extensionOf(asset.name)` is fine — only the extension reaches the log.
-  assert.doesNotMatch(files, /\$\{asset\.name\}/, 'the original filename must not be logged')
+  // In a log, that is. AUDIT5 D3 puts the name in the "too large to open"
+  // list shown to the user who picked the file, which is where it belongs; the
+  // rule was always about logcat, so it is matched inside console calls.
+  assert.doesNotMatch(files, /console\.\w+\(`[^`]*\$\{asset\.name\}/, 'the original filename must not be logged')
   assert.doesNotMatch(files, /console\.\w+\([^)]*,\s*asset\.name\s*[,)]/, 'nor passed as a log argument')
   assert.doesNotMatch(files, /console\.\w+\(`[^`]*\$\{entry\.storedName\}/, 'nor a stored name')
   assert.ok(files.includes('__DEV__ ? err : undefined'), 'error objects (which carry paths) are development-only')

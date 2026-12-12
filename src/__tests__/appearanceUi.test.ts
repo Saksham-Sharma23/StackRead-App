@@ -87,17 +87,18 @@ test('every Classic icon keeps its text glyph as the stand-in', () => {
   assert.match(glyph, /width: size, height: size/, 'one box for both, so the swap moves nothing')
 
   const sites: [string, RegExp][] = [
-    ['screens/ReaderScreen.tsx', /glyph="‹"\s*\n\s*icon="back"/],
-    ['screens/ReaderScreen.tsx', /glyph="⋯"\s*\n\s*icon="more"/],
+    // Classic's bars and board chrome live in its skin since AUDIT5 E3.
+    ['looks/classicReader.tsx', /glyph="‹"\s*\n\s*icon="back"/],
+    ['looks/classicReader.tsx', /glyph="⋯" icon="more"/],
     ['screens/ReaderScreen.tsx', /glyph: 'Aa', icon: 'type'/],
     ['screens/ReaderScreen.tsx', /glyph: '☰', icon: 'toc'/],
     ['components/SearchBar.tsx', /glyph="✕"\s*\n\s*icon="x"/],
     ['components/Dropdown.tsx', /<GlyphIcon name="down" glyph="⌄"/],
     ['components/FileCard.tsx', /<GlyphIcon name="more" glyph="⋯"/],
-    ['components/GroupRow.tsx', /<GlyphIcon name="more" glyph="⋯"/],
+    ['looks/classicBoard.tsx', /<GlyphIcon name="more" glyph="⋯" color=\{theme\.fgDim\} size=\{20\}/],
     ['components/AddTile.tsx', /<GlyphIcon name="plus" glyph="\+"/],
     ['components/LibrarySearch.tsx', /<GlyphIcon name="search" glyph="⌕"/],
-    ['screens/LibraryScreen.tsx', /<GlyphIcon name="more" glyph="⋯"/],
+    ['looks/classicBoard.tsx', /<GlyphIcon name="more" glyph="⋯" color=\{theme\.fgDim\} size=\{26\}/],
   ]
   for (const [path, pattern] of sites) assert.match(code(path), pattern, `${path}: ${pattern}`)
 

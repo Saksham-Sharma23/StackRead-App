@@ -27,8 +27,14 @@ test('A7: a snippet reads a bounded prefix, never the whole file', () => {
 test('A8: a closing reader waits for a loading PDF before unmounting', () => {
   const app = source('../App.tsx')
   const closed = app.slice(app.indexOf('const handleClosed'), app.indexOf('const handleReaderCrash'))
+  /*
+   * The unmount must come after the wait. It no longer follows it directly:
+   * AUDIT5 A6 put a check between them, so a close does not tear down a
+   * reader opened while it was under way. Matched as "inside the callback,
+   * after the wait" rather than "the first statement", which is what broke.
+   */
   assert.ok(
-    /whenPdfiumSettled\(PDF_CLOSE_GRACE_MS\)\.then\(\(\) => \{\s*setReading\(null\)/.test(closed),
+    /whenPdfiumSettled\(PDF_CLOSE_GRACE_MS\)\.then\(\(\) => \{[^}]*setReading\(null\)/.test(closed),
     'the reader must not be unmounted while pdfium is mid-load',
   )
 
@@ -41,8 +47,15 @@ test('A8: the PDF renderer settles its lease only after loading', () => {
   const reader = source('renderers/PdfRenderer.tsx')
   const load = reader.slice(reader.indexOf('const handleLoadComplete'))
   assert.ok(/setReady\(true\)\s*\n\s*markSettled\(\)/.test(load), 'a loaded document must settle its lease')
+  /*
+   * The settle must come first in the error path. It was pinned as the line
+   * directly before `setError`; AUDIT5 A16 put the password branch between
+   * them, and that branch is a failed load too. Asserted as "before both".
+   */
+  const onError = reader.slice(reader.indexOf('const handleError'), reader.indexOf('const handlePassword'))
+  const settle = onError.indexOf('leaseRef.current?.markSettled()')
   assert.ok(
-    /leaseRef\.current\?\.markSettled\(\)\s*\n\s*setError/.test(reader),
+    settle > 0 && settle < onError.indexOf('isPasswordError(e)') && settle < onError.indexOf('setError('),
     'a document that failed to load is not loading either',
   )
 })
@@ -93,11 +106,18 @@ test('A10: render errors are contained at the root and in the reader', () => {
 test('A11: comics and archives are budgeted before anything is decompressed', () => {
   const prepare = source('renderers/webview/prepare.ts')
 
-  const comic = prepare.slice(prepare.indexOf('async function comicFromArchive'))
-  assert.ok(
-    comic.indexOf('budget + size > MAX_TOTAL_IMAGE_BYTES') < comic.indexOf('archive.unzip(chosen'),
-    'the comic budget must be applied to declared sizes before the unzip',
-  )
+  /*
+   * Comics no longer unzip their pages at open: a stream fetches them while
+   * they are delivered (AUDIT5 A1). The guard is the same: the limits are
+   * applied to declared sizes before anything is decompressed, and only
+   * pages that passed them are ever unzipped.
+   */
+  const comic = prepare.slice(prepare.indexOf('function comicFromArchive'), prepare.indexOf('ZIP -> a browsable listing'))
+  const limits = comic.indexOf('budget + size > MAX_COMIC_TOTAL_BYTES')
+  assert.ok(limits > 0, 'the comic has a total limit on declared sizes')
+  assert.ok(comic.includes('size > MAX_COMIC_PAGE_BYTES'), 'and a per-page one')
+  assert.ok(limits < comic.indexOf('archive.unzip('), 'the comic budget must be applied to declared sizes before the unzip')
+  assert.ok(/archive\.unzip\(batch\.map\(\(b\) => b\.path\)\)/.test(comic), 'only chosen pages are unzipped')
 
   const listing = prepare.slice(prepare.indexOf('async function listingFromArchive'))
   assert.ok(

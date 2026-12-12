@@ -1,4 +1,4 @@
-import { File, FileMode, Paths, type FileHandle } from 'expo-file-system'
+import { Directory, File, FileMode, Paths, type FileHandle } from 'expo-file-system'
 import {
   Unzip,
   UnzipInflate,
@@ -13,6 +13,8 @@ import type { Library } from '../types'
 import { LIBRARY_DIR, RESTORE_STAGING_DIR, ensureLibraryDir } from './paths'
 import { readLibrary } from './db'
 import { isSafeStoredName, validateLibrary } from './validateLibrary'
+import { exportStamp, staleExportCopies, staleShareDirs } from './exportCopies'
+import { formatBytes } from './formats'
 import { flushLibrarySave, loadLibrary, replaceLibrary } from './library'
 import { getScroll, getProgress, setScroll, setProgress } from '../store/scroll'
 
@@ -56,8 +58,8 @@ export interface ExportResult {
 const EXPORT_CHUNK_BYTES = 1024 * 1024
 
 /**
- * Free space a restore always leaves untouched: the system, other apps and this
- * app's own database and caches need room after it finishes.
+ * Free space a restore or an export always leaves untouched: the system, other
+ * apps and this app's own database and caches need room after it finishes.
  */
 const DISK_RESERVE_BYTES = 200 * 1024 * 1024
 
@@ -88,10 +90,83 @@ function availableDiskSpace(): number {
   }
 }
 
-function timestamp(): string {
-  const d = new Date()
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`
+/**
+ * Deletes backup copies the share sheet has long finished with
+ * ([AUDIT5 A9](../../AUDIT5.md)). See `exportCopies.ts` for why not at once.
+ *
+ * Run before each export and when the board loads. Never throws: a copy that
+ * cannot be deleted now is deleted next time, or by the OS.
+ */
+export function discardOldExports(now = Date.now()): void {
+  try {
+    const names = Paths.cache
+      .list()
+      .filter((item): item is File => item instanceof File)
+      .map((file) => file.name)
+    for (const name of staleExportCopies(names, now)) {
+      try {
+        new File(Paths.cache, name).delete()
+      } catch {
+        // Next time.
+      }
+    }
+    // And the copies made for "Share" (storage/shareFile.ts), by the same rule.
+    const dirs = Paths.cache
+      .list()
+      .filter((item): item is Directory => item instanceof Directory)
+      .map((dir) => dir.name)
+    for (const name of staleShareDirs(dirs, now)) {
+      try {
+        new Directory(Paths.cache, name).delete()
+      } catch {
+        // Next time.
+      }
+    }
+  } catch {
+    // An unreadable cache directory has nothing of ours to clean.
+  }
+}
+
+/**
+ * Deletes the picker's copy of a backup once a restore is done with it, or
+ * was cancelled ([AUDIT5 A9](../../AUDIT5.md)).
+ *
+ * The picker copies the whole backup into the cache, and nothing deleted it,
+ * so every restore left a library-sized file behind. Only a file in this
+ * app's cache is touched; a `content://` original never is.
+ */
+export function discardPickedBackup(uri: string): void {
+  if (!uri.startsWith(Paths.cache.uri)) return
+  try {
+    const copy = new File(uri)
+    if (copy.exists) copy.delete()
+  } catch {
+    // The OS reclaims the cache.
+  }
+}
+
+/**
+ * Roughly how many bytes an export will write: the files and their covers.
+ *
+ * Our backups store rather than compress, so the archive is the sum of what
+ * goes into it plus a little framing. `size` is recorded at import; older
+ * entries are stat-ed.
+ */
+function exportBytes(library: Library): number {
+  let total = 0
+  for (const file of library.files) {
+    let size = file.size
+    if (size === undefined) {
+      try {
+        size = new File(LIBRARY_DIR, file.storedName).size ?? 0
+      } catch {
+        size = 0
+      }
+    }
+    // A cover is tens of kilobytes; this bounds it without a stat each.
+    total += size + (file.thumb ? 64 * 1024 : 0)
+  }
+  return total
 }
 
 /**
@@ -157,7 +232,25 @@ export async function exportLibrary(current?: Library): Promise<ExportResult> {
   flushLibrarySave()
   const library = await withPositions(current ?? (await loadLibrary()))
 
-  const out = new File(Paths.cache, `stackread-${timestamp()}.zip`)
+  /*
+   * Room first ([AUDIT5 A9](../../AUDIT5.md)). Without a check, a library
+   * larger than the free space failed partway with a raw write error and left
+   * a partial zip behind. Old copies are cleared before measuring, since
+   * they are what most often fills the cache.
+   */
+  discardOldExports()
+  const needed = exportBytes(library)
+  const free = availableDiskSpace()
+  if (free - DISK_RESERVE_BYTES < needed) {
+    throw new Error(
+      `There isn’t enough free space to build this backup. It needs about ${formatBytes(needed)}` +
+        (Number.isFinite(free) ? `, and ${formatBytes(Math.max(0, free - DISK_RESERVE_BYTES))} is available.` : '.'),
+    )
+  }
+
+  // To the second: two backups in the same minute shared a name, and the
+  // second overwrote the first while its share target might still be reading.
+  const out = new File(Paths.cache, `stackread-${exportStamp(new Date())}.zip`)
   if (out.exists) out.delete()
   out.create({ overwrite: true })
 

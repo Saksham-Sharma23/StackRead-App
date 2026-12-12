@@ -103,7 +103,7 @@ export function LibrarySearch({
             <Text style={[styles.empty, { color: theme.fgFaint }, fonts?.body]}>No files match</Text>
           ) : (
             shown.map((file) => {
-              const badge = badgeOf(file.name)
+              const badge = badgeOf(file.storedName)
               return (
                 <AnimatedPressable
                   key={file.id}

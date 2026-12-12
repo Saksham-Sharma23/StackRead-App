@@ -46,6 +46,8 @@ test('every id-keyed cache is invalidated by the lifecycle owner', () => {
     'forgetSnippet',
     // Not a cache but a run that is about to write into them (inflight.ts).
     'preparing.forget',
+    // A protected PDF's session password (AUDIT5 A16).
+    'forgetPdfPassword',
   ]) {
     assert.ok(
       lifecycle.includes(`${call}(fileId)`),
@@ -62,6 +64,7 @@ test('every id-keyed cache is invalidated by the lifecycle owner', () => {
     'clearSnippets',
     'releaseAllArchives',
     'preparing.clear',
+    'clearPdfPasswords',
   ]) {
     assert.ok(lifecycle.includes(`${call}()`), `resetAllCaches must call ${call}`)
   }
@@ -344,38 +347,35 @@ test('the size ceiling is checked before the file is read', () => {
   )
 
   /*
-   * Compared against the first read that is *code*.
+   * Every read of the file, wherever it is.
    *
-   * A plain `indexOf('await target.bytes()')` finds the phrase inside the
-   * comment above the guard explaining which formats used to reach it
-   * unguarded — so the naive version of this test fails on correct code and
-   * would be "fixed" by deleting the explanation.
+   * This used to count `const … = await target.bytes()` and require exactly
+   * one, which pinned how the reads were written. AUDIT5 added two honest
+   * readers: `readText`, which tries the native UTF-8 decode first and reads
+   * bytes only for another encoding (A4), and the comic's `load`, which
+   * re-reads the file when the worker has evicted its archive (A1). What the
+   * count was guarding is that no read can happen before the ceiling is
+   * checked. So that is what is asserted: every read sits inside
+   * `prepareByFormat` or in a helper defined after it and called only from it.
+   *
+   * Code-shaped lines only: a comment line starts with `*` or `//`, and the
+   * comment above the guard quotes `await target.bytes()`. Matching it is the
+   * trap this test has walked into twice.
    */
-  const reads = [...prepare.matchAll(/^\s+const \w+ = await target\.(?:bytes|text)\(\)/gm)]
+  const reads = [...prepare.matchAll(/^[^*/\n]*\btarget\.(?:bytes|text)\(\)/gm)]
   assert.ok(reads.length >= 2, 'prepareFile must actually read the file somewhere')
-  assert.ok(
-    guard < reads[0].index!,
-    'the check must precede every read — as a per-branch check it missed DOCX, XLSX, CBZ and ZIP entirely',
-  )
+  for (const read of reads) {
+    assert.ok(
+      read.index! > dispatch,
+      `a read before the format switch could skip the ceiling: ${read[0].trim()}`,
+    )
+  }
 
-  /*
-   * No branch may reach around the funnel.
-   *
-   * With every read behind `readBytes()`, a future format added with its own
-   * `await target.bytes()` inline would be both untimed and — if it were ever
-   * added above the guard — unguarded. There should be exactly one bytes read
-   * in the whole file.
-   *
-   * Anchored to a code-shaped line, for the reason given above: an unanchored
-   * match also finds the phrase inside the explanatory comment — the same trap,
-   * walked into twice.
-   */
-  const byteReads = [...prepare.matchAll(/^\s+const \w+ = await target\.bytes\(\)/gm)]
-  assert.equal(
-    byteReads.length,
-    1,
-    'every branch reads through the one helper, so a new format cannot read unguarded',
-  )
+  const helper = prepare.indexOf('async function readText(')
+  assert.ok(helper > dispatch, 'the text reader is defined after the switch')
+  const calls = [...prepare.matchAll(/await readText\(/g)]
+  assert.equal(calls.length, 1, 'and called once')
+  assert.ok(calls[0].index! > dispatch && calls[0].index! < helper, 'from inside the switch')
 })
 
 test('lastScroll and lastProgress are compared, so an exported position persists', () => {
@@ -455,8 +455,9 @@ test('a windowed row mounts a prefix, so card indices still address the full lis
   /*
    * `slice(0, windowSize)` and nothing else. Any window that is not a prefix —
    * a centred window, a paged one — breaks `index={i}`, because the card's
-   * index is what `reorderWithinGroup` uses to move it in the real array. A
-   * drag would then reorder the wrong file, silently.
+   * index is what the row looks its id up by before `reorderWithinGroup`
+   * moves it (by id, since AUDIT5 A5). A drag would then reorder the wrong
+   * file, silently.
    */
   assert.ok(
     /files\.slice\(0, windowSize\)/.test(src),

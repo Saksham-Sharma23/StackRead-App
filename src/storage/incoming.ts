@@ -2,6 +2,7 @@ import { Paths } from 'expo-file-system'
 
 import * as Incoming from '../../modules/incoming-files/src'
 import { useLibrary } from '../store/library'
+import { usePendingRemoval } from '../store/pendingRemoval'
 import type { FileEntry } from '../types'
 import { extensionOf } from './formats'
 import { canReceive, findExisting, incomingFileName } from './incomingName'
@@ -70,9 +71,18 @@ export async function receiveFiles(items: Incoming.IncomingItem[]): Promise<Rece
         continue
       }
 
+      /*
+       * Not a file in its undo window ([AUDIT5 A11](../../AUDIT5.md)). It is
+       * about to be deleted, bytes and all, so opening it would put a reader
+       * on a file that vanishes five seconds later. A fresh copy is made
+       * instead. Undoing the removal looks kinder, but the file may be part of
+       * a deleted group, and restoring one file of a removed group leaves it
+       * in a group that no longer exists.
+       */
       const library = useLibrary.getState()
-      const existing =
-        findExisting(Object.values(library.filesById), name, meta.size) ?? findExisting(added, name, meta.size)
+      const removing = usePendingRemoval.getState().hiddenIds
+      const kept = Object.values(library.filesById).filter((f) => !removing.has(f.id))
+      const existing = findExisting(kept, name, meta.size) ?? findExisting(added, name, meta.size)
       if (existing) {
         result.open ??= existing
         continue

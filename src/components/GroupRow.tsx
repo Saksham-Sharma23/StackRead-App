@@ -1,5 +1,5 @@
-import { memo, useCallback, useEffect, useState } from 'react'
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { Pressable, ScrollView, StyleSheet, Text, TextInput } from 'react-native'
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated'
 
 import type { FileEntry, Group } from '../types'
@@ -8,11 +8,9 @@ import { useGroupFileIds } from '../store/selectors'
 import { useLibrary } from '../store/library'
 import type { Theme } from '../ui/theme'
 import { Duration, Ease, layoutTransition } from '../ui/motion'
-import { AddTile } from './AddTile'
 import { MoreTile } from './MoreTile'
 import { DraggableCard } from './DraggableCard'
-import { GlyphIcon } from './GlyphIcon'
-import type { Skin } from '../looks/skin'
+import type { BoardSlots } from '../looks/classicBoard'
 
 /**
  * One group: a horizontal row of cards.
@@ -57,7 +55,8 @@ interface Props {
    * renders exactly as before; present, it supplies the header, card, add tile
    * while this component keeps the state, rename and drag logic.
    */
-  skin?: Skin
+  /** The row's slots: the look's, or Classic's own (AUDIT5 E3). */
+  skin: BoardSlots
 }
 
 function GroupRowImpl({ group, theme, onOpenFile, onFileMenu, onAddFiles, onGroupMenu, onPreviewFile, skin }: Props) {
@@ -108,8 +107,24 @@ function GroupRowImpl({ group, theme, onOpenFile, onFileMenu, onAddFiles, onGrou
   const visible = files.length > windowSize ? files.slice(0, windowSize) : files
   const hidden = files.length - visible.length
 
+  /*
+   * A drag reports positions in this row, which leaves out files in their undo
+   * window. They are turned into ids here, against the same list the cards were
+   * drawn from, so the store moves the file that was dragged
+   * ([AUDIT5 A5](../../AUDIT5.md)).
+   *
+   * Read through a ref so the callback keeps its identity: every card takes
+   * it as a prop, and a new one each time the row changed would re-render
+   * them all.
+   */
+  const filesRef = useRef(files)
+  filesRef.current = files
   const handleReorder = useCallback(
-    (from: number, to: number) => reorderWithinGroup(group.id, from, to),
+    (from: number, to: number) => {
+      const fileId = filesRef.current[from]
+      const targetId = filesRef.current[to]
+      if (fileId && targetId) reorderWithinGroup(group.id, fileId, targetId)
+    },
     [group.id, reorderWithinGroup],
   )
 
@@ -123,6 +138,17 @@ function GroupRowImpl({ group, theme, onOpenFile, onFileMenu, onAddFiles, onGrou
     setEditing(false)
   }, [draft, group.id, group.title, renameGroup])
 
+  /*
+   * The draft is seeded when editing starts ([AUDIT5 A12](../../AUDIT5.md)).
+   * `useState(group.title)` read the title once, at mount, so a title changed
+   * while the row stayed mounted (a restore that keeps group ids, say) opened
+   * the editor on the old name, and saving it put the old name back.
+   */
+  const startEditing = useCallback(() => {
+    setDraft(group.title)
+    setEditing(true)
+  }, [group.title])
+
   return (
     <Animated.View
       entering={FadeIn.duration(Duration.medium).easing(Ease.enter)}
@@ -130,75 +156,44 @@ function GroupRowImpl({ group, theme, onOpenFile, onFileMenu, onAddFiles, onGrou
       // A row is the tallest thing on the board, so its collapse is the most
       // visible reflow in the app — and the most valuable layout transition.
       layout={layoutTransition()}
-      style={skin ? [styles.row, skin.rowStyle] : styles.row}
+      style={[styles.row, skin.rowStyle]}
     >
-      {skin ? (
-        <skin.GroupHeader
-          group={group}
-          count={files.length}
-          theme={theme}
-          onMenu={() => onGroupMenu(group)}
-          title={
-            editing ? (
-              <TextInput
-                value={draft}
-                onChangeText={setDraft}
-                onBlur={commitTitle}
-                onSubmitEditing={commitTitle}
-                autoFocus
-                selectTextOnFocus
-                returnKeyType="done"
-                style={[styles.title, styles.titleInput, skin.groupTitle(theme), { borderColor: theme.accent }]}
-              />
-            ) : (
-              <Pressable onPress={() => setEditing(true)} hitSlop={6} style={styles.titlePress}>
-                <Text style={[styles.title, { color: theme.fg }, skin.groupTitle(theme)]} numberOfLines={1}>
-                  {group.title}
-                </Text>
-              </Pressable>
-            )
-          }
-        />
-      ) : (
-      <View style={styles.header}>
-        {editing ? (
-          <TextInput
-            value={draft}
-            onChangeText={setDraft}
-            onBlur={commitTitle}
-            onSubmitEditing={commitTitle}
-            autoFocus
-            selectTextOnFocus
-            returnKeyType="done"
-            style={[styles.title, styles.titleInput, { color: theme.fg, borderColor: theme.accent }]}
-          />
-        ) : (
-          <Pressable onPress={() => setEditing(true)} hitSlop={6} style={styles.titlePress}>
-            <Text style={[styles.title, { color: theme.fg }]} numberOfLines={1}>
-              {group.title}
-            </Text>
-          </Pressable>
-        )}
-
-        <Text style={[styles.count, { color: theme.fgFaint }]}>
-          {files.length === 0 ? 'empty' : `${files.length}`}
-        </Text>
-
-        <Pressable
-          onPress={() => onGroupMenu(group)}
-          hitSlop={10}
-          style={styles.groupMenuBtn}
-          accessibilityLabel={`Options for group ${group.title}`}
-        >
-          <GlyphIcon name="more" glyph="⋯" color={theme.fgDim} size={20} glyphStyle={styles.groupMenuGlyph} />
-        </Pressable>
-      </View>
-      )}
+      {/*
+        One header and one rename field, whichever look draws the row: Classic
+        is a skin too (AUDIT5 E3). The field used to exist twice in this file.
+      */}
+      <skin.GroupHeader
+        group={group}
+        count={files.length}
+        theme={theme}
+        onMenu={() => onGroupMenu(group)}
+        title={
+          editing ? (
+            <TextInput
+              value={draft}
+              onChangeText={setDraft}
+              onBlur={commitTitle}
+              onSubmitEditing={commitTitle}
+              autoFocus
+              selectTextOnFocus
+              returnKeyType="done"
+              accessibilityLabel="Group name"
+              style={[styles.title, styles.titleInput, skin.groupTitle(theme), { borderColor: theme.accent }]}
+            />
+          ) : (
+            <Pressable onPress={startEditing} hitSlop={6} style={styles.titlePress} accessibilityHint="Renames the group">
+              <Text style={[styles.title, { color: theme.fg }, skin.groupTitle(theme)]} numberOfLines={1}>
+                {group.title}
+              </Text>
+            </Pressable>
+          )
+        }
+      />
 
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        contentContainerStyle={skin ? [styles.strip, skin.stripStyle] : styles.strip}
+        contentContainerStyle={[styles.strip, skin.stripStyle]}
         // Keeps the row responsive while the vertical board is also scrollable.
         directionalLockEnabled
         // Freeze the strip while a card is lifted, or the scroll view and the
@@ -222,7 +217,7 @@ function GroupRowImpl({ group, theme, onOpenFile, onFileMenu, onAddFiles, onGrou
             onReorder={handleReorder}
             onDragStateChange={setDragging}
             onPreview={onPreviewFile}
-            Card={skin?.Card}
+            Card={skin.Card}
           />
         ))}
         {hidden > 0 && (
@@ -233,11 +228,7 @@ function GroupRowImpl({ group, theme, onOpenFile, onFileMenu, onAddFiles, onGrou
           />
         )}
 
-        {skin ? (
-          <skin.AddTile theme={theme} onPress={() => onAddFiles(group.id)} />
-        ) : (
-          <AddTile theme={theme} onPress={() => onAddFiles(group.id)} />
-        )}
+        <skin.AddTile theme={theme} onPress={() => onAddFiles(group.id)} />
       </ScrollView>
     </Animated.View>
   )
@@ -247,13 +238,6 @@ export const GroupRow = memo(GroupRowImpl)
 
 const styles = StyleSheet.create({
   row: { marginBottom: 22 },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    marginBottom: 10,
-    gap: 8,
-  },
   titlePress: { flexShrink: 1 },
   title: { fontSize: 17, fontWeight: '600', letterSpacing: -0.2 },
   titleInput: {
@@ -261,8 +245,5 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     minWidth: 140,
   },
-  count: { fontSize: 13, fontVariant: ['tabular-nums'] },
-  groupMenuBtn: { marginLeft: 'auto', paddingHorizontal: 4 },
-  groupMenuGlyph: { fontSize: 18, fontWeight: '700' },
   strip: { paddingHorizontal: 16, alignItems: 'flex-start' },
 })

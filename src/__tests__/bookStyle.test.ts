@@ -190,7 +190,11 @@ test('the book stylesheet travels beside the content, and the viewer installs it
 
   const cache = source('renderers/webview/prepareCache.ts')
   assert.match(cache, /if \(prepared\.css\) bytes \+= prepared\.css\.length \* 2/, 'inlined fonts are budgeted')
-  assert.match(source('renderers/webview/diskCache.ts'), /const FORMAT_VERSION = 2/, 'cached books re-parse to gain css')
+  // At least 2, not exactly 2: it was pinned to the literal and broke when
+  // AUDIT5 A2 bumped it again. What matters is that no version-1 entry, which
+  // has no css, can still be read.
+  const version = /const FORMAT_VERSION = (\d+)/.exec(source('renderers/webview/diskCache.ts'))
+  assert.ok(version && Number(version[1]) >= 2, 'cached books re-parse to gain css')
 })
 
 test('a reading font the user chose beats the book’s, except in code', () => {

@@ -34,7 +34,7 @@ export function FileRenderer(props: RendererProps) {
     case 'archive':
       return <WebViewRenderer {...props} />
     default:
-      return <ComingSoon label={badgeOf(file.name).label} name={file.name} />
+      return <ComingSoon label={badgeOf(file.storedName).label} name={file.name} />
   }
 }
 

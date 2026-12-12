@@ -62,8 +62,8 @@ class PdfTextModule : Module() {
      * no way to say which page any position in it belongs to, so a search hit
      * could not be turned into a page to scroll to.
      */
-    AsyncFunction("extractText") { uri: String ->
-      withDocument(uri) { doc ->
+    AsyncFunction("extractText") { uri: String, password: String? ->
+      withDocument(uri, password) { doc ->
         val pageCount = doc.getPageCount()
         val builder = StringBuilder()
         val pageStarts = ArrayList<Int>(pageCount)
@@ -86,8 +86,8 @@ class PdfTextModule : Module() {
     }
 
     /** Text of one page. 1-based, matching every other page number in the app. */
-    AsyncFunction("pageText") { uri: String, page: Int ->
-      withDocument(uri) { doc ->
+    AsyncFunction("pageText") { uri: String, page: Int, password: String? ->
+      withDocument(uri, password) { doc ->
         val index = page - 1
         if (index < 0 || index >= doc.getPageCount()) {
           throw PdfTextException("Page $page is outside this document")
@@ -111,8 +111,11 @@ class PdfTextModule : Module() {
       val matchCase = options?.get("matchCase") as? Boolean ?: false
       val wholeWord = options?.get("wholeWord") as? Boolean ?: false
       val limit = (options?.get("limit") as? Number)?.toInt() ?: DEFAULT_LIMIT
+      // In the options rather than a new argument, so a JS bundle newer than
+      // this binary, or older, still calls it with the same arity.
+      val password = options?.get("password") as? String
 
-      withDocument(uri) { doc ->
+      withDocument(uri, password) { doc ->
         val flags = EnumSet.noneOf(FindFlags::class.java)
         if (matchCase) flags.add(FindFlags.MatchCase)
         if (wholeWord) flags.add(FindFlags.MatchWholeWord)
@@ -189,8 +192,13 @@ class PdfTextModule : Module() {
    * object here owns a native allocation that the JVM's garbage collector knows
    * nothing about, so a missed close is a leak that no amount of memory
    * pressure will reclaim.
+   *
+   * `password` opens a protected document (AUDIT5 A16); null is pdfium's
+   * "no password", exactly what the one-argument `newDocument` passes. A
+   * missing or wrong one throws `PdfPasswordException`, which reaches JS as a
+   * rejected promise whose message names the password.
    */
-  private fun <T> withDocument(uri: String, body: (PdfDocument) -> T): T {
+  private fun <T> withDocument(uri: String, password: String?, body: (PdfDocument) -> T): T {
     val path = resolvePath(uri)
     val file = File(path)
     if (!file.exists()) throw PdfTextException("File not found: $path")
@@ -198,7 +206,7 @@ class PdfTextModule : Module() {
     val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     return descriptor.use { fd ->
       val core = PdfiumCore()
-      core.newDocument(fd).use { doc -> body(doc) }
+      core.newDocument(fd, password).use { doc -> body(doc) }
     }
   }
 

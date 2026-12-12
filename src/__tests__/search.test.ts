@@ -305,7 +305,8 @@ test('the Kotlin closes every native handle it opens', () => {
    * nothing about, so a missed close leaks for the life of the process — and no
    * amount of memory pressure reclaims it.
    */
-  assert.ok(/newDocument\(fd\)\.use/.test(kt), 'the document must be closed')
+  // With or without a password (AUDIT5 A16): either way, closed by `use`.
+  assert.ok(/newDocument\(fd(, password)?\)\.use/.test(kt), 'the document must be closed')
   assert.ok(/openPage\(index\)\.use/.test(kt), 'each page must be closed')
   assert.ok(/openTextPage\(\)\.use/.test(kt), 'each text page must be closed')
   assert.ok(

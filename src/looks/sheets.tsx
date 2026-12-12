@@ -456,7 +456,7 @@ export function LookSearch({ query, results, limit, theme, onQueryChange, onShow
                 return (
                   <Pressable key={f.id} onPress={() => onOpenFile(f)} android_ripple={{ color: theme.border }} style={styles.result}>
                     <View style={[styles.fmtTile, { backgroundColor: theme.surfaceAlt, borderRadius: Math.min(r, 8) }]}>
-                      <Text style={[styles.fmt, { color: theme.fgDim }, fonts?.meta]}>{badgeOf(f.name).label}</Text>
+                      <Text style={[styles.fmt, { color: theme.fgDim }, fonts?.meta]}>{badgeOf(f.storedName).label}</Text>
                     </View>
                     <View style={styles.flex}>
                       <Text numberOfLines={1} style={[styles.label, { color: theme.fg }, fonts?.body]}>

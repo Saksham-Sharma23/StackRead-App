@@ -73,8 +73,12 @@ const MAX_ENTRY_BYTES = 12_000_000
  *
  * 2: books carry their stylesheet as `css`. A version-1 entry has none, and
  * would open every cached book without its own styling and fonts.
+ *
+ * 3: Markdown is rendered to HTML at prepare time ([AUDIT5 A2](../../../AUDIT5.md)).
+ * A version-2 entry holds the raw source with `format: 'markdown'`, which the
+ * viewer no longer renders.
  */
-const FORMAT_VERSION = 2
+const FORMAT_VERSION = 3
 
 interface Envelope {
   v: number
@@ -220,6 +224,9 @@ export function writePrepared(fileId: string, source: File, prepared: Prepared):
    * fetch them, so every illustration would be permanently blank.
    */
   if (prepared.loadImages) return
+
+  // A comic's page stream is a closure over the archive too ([AUDIT5 A1](../../../AUDIT5.md)).
+  if (prepared.streamImages) return
 
   const stamp = stampOf(source)
   if (!stamp) return

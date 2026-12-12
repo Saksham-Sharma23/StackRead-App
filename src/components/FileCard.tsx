@@ -23,6 +23,7 @@ import { useFileEntry } from '../store/selectors'
 import { useThumbnail } from './useThumbnail'
 import { useSnippet } from './useSnippet'
 import { GlyphIcon } from './GlyphIcon'
+import { CARD_FONT_SCALE, cardLabel } from './cardLabel'
 
 /**
  * One file on the board.
@@ -134,8 +135,8 @@ function FileCardImpl({ fileId, theme, onOpen, onMenu, dragging }: Props) {
    */
   const menuPress = usePressAnimation({ scale: 0.88 })
 
-  const badge = badgeOf(file.name)
-  const renderable = isRenderable(file.name)
+  const badge = badgeOf(file.storedName)
+  const renderable = isRenderable(file.storedName)
 
   /*
    * The placeholder left behind while a card is dragged.
@@ -206,6 +207,9 @@ function FileCardImpl({ fileId, theme, onOpen, onMenu, dragging }: Props) {
       <AnimatedPressable
         ref={cardRef}
         onPress={handleOpen}
+        accessibilityRole="button"
+        accessibilityLabel={cardLabel(badge.label, file.name, progress)}
+        accessibilityHint="Opens the file. The options button beside it has more."
         {...press.pressProps}
         android_ripple={{ color: theme.border }}
         style={[
@@ -264,6 +268,7 @@ function FileCardImpl({ fileId, theme, onOpen, onMenu, dragging }: Props) {
               <Text
                 style={[styles.snippetText, { color: theme.fgDim }]}
                 numberOfLines={7}
+                maxFontSizeMultiplier={CARD_FONT_SCALE}
               >
                 {snippet}
               </Text>
@@ -293,7 +298,7 @@ function FileCardImpl({ fileId, theme, onOpen, onMenu, dragging }: Props) {
           </View>
         )}
 
-        <Text numberOfLines={2} style={[styles.name, { color: theme.fg }]}>
+        <Text numberOfLines={2} maxFontSizeMultiplier={CARD_FONT_SCALE} style={[styles.name, { color: theme.fg }]}>
           {file.name}
         </Text>
       </AnimatedPressable>

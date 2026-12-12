@@ -109,12 +109,33 @@ test('receiving checks for a duplicate and for space before copying, off the JS 
 
 test('a received file waits for the library, and for a loading PDF before replacing it', () => {
   const app = source('App.tsx')
-  assert.ok(app.includes('useIncomingFiles(loaded, openReceived)'), 'gated on the library having loaded')
+  // Gated on the library having loaded, and since AUDIT5 A7 also on the board
+  // not importing, backing up or restoring: a file received mid-restore was
+  // deleted by it. Pinned as both conditions rather than the old exact call.
+  assert.ok(app.includes('useIncomingFiles(loaded && !boardBusy, openReceived)'), 'gated on load and on an idle board')
+  /*
+   * The wait for a loading PDF moved into `handleOpenFile` (AUDIT5 A6), so a
+   * card tapped while a reader closes waits for it too. What this guards is
+   * unchanged: a received file never replaces a reader mid-load (AUDIT4 A8).
+   */
   const open = app.slice(app.indexOf('const openReceived'), app.indexOf('const receiving'))
-  assert.ok(/if \(current\) await whenPdfiumSettled\(PDF_CLOSE_GRACE_MS\)/.test(open), 'AUDIT4 A8')
+  assert.ok(/await handleOpenFile\(file, null\)/.test(open), 'opens through the one path')
+  const handler = app.slice(app.indexOf('const handleOpenFile'), app.indexOf('const beginClose'))
+  assert.ok(
+    /if \(!readingRef\.current\) \{[\s\S]*?return whenPdfiumSettled\(PDF_CLOSE_GRACE_MS\)\.then\(show\)/.test(handler),
+    'AUDIT4 A8: a mounted reader is replaced only after its PDF settles',
+  )
 
   const hook = source('src/ui/useIncomingFiles.ts')
   assert.ok(hook.includes('chain = chain.then('), 'drains are serial')
   assert.ok(hook.includes('chain = chain.catch('), 'and one failure does not stop the next')
   assert.ok(hook.includes('Incoming.onIncoming(drain)'), 'warm arrivals are drained too')
+})
+
+test('AUDIT5 A14: a known but unopenable type is not received or imported', () => {
+  // TIFF is in the format table as unsupported. Every import path now asks
+  // this, so none of them can add a card that will never open.
+  assert.equal(canReceive('scan.tiff'), false)
+  assert.equal(canReceive('scan.TIF'), false)
+  assert.equal(canReceive('paper.pdf'), true)
 })

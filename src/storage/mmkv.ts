@@ -15,6 +15,8 @@ export const scrollKey = (fileId: string) => `scroll:${fileId}`
 
 /** Per-file zoom scale, namespaced per renderer family. */
 export const zoomKey = (fileId: string) => `zoom:${fileId}`
+/** A zoomed image's pan, as fractions of the window (AUDIT5 D9). */
+export const panKey = (fileId: string) => `pan:${fileId}`
 
 /** Per-file reading position for formats that locate by something other than px (EPUB CFI). */
 export const locationKey = (fileId: string) => `loc:${fileId}`

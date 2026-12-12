@@ -19,6 +19,11 @@ interface FormatSpec {
   color: string
   /** False until the renderer for this format ships (see the phase plan). */
   supported: boolean
+  /**
+   * Plain text whose columns matter (logs, code, data): set in a monospace
+   * face, still sized by the reader. Prose text takes the reading font.
+   */
+  mono?: boolean
 }
 
 const FORMATS: Record<string, FormatSpec> = {
@@ -37,9 +42,57 @@ const FORMATS: Record<string, FormatSpec> = {
   heif: { format: 'image', mime: 'image/heif', badge: 'HEIF', color: '#30d158', supported: true },
 
   txt: { format: 'text', mime: 'text/plain', badge: 'TXT', color: '#8e8e93', supported: true },
-  log: { format: 'text', mime: 'text/plain', badge: 'LOG', color: '#8e8e93', supported: true },
+  log: { format: 'text', mime: 'text/plain', badge: 'LOG', color: '#8e8e93', supported: true, mono: true },
   md: { format: 'markdown', mime: 'text/markdown', badge: 'MD', color: '#0a84ff', supported: true },
   markdown: { format: 'markdown', mime: 'text/markdown', badge: 'MD', color: '#0a84ff', supported: true },
+
+  // --- plain text and code (AUDIT5 X1): the text viewer, no new renderer ---
+  // `text/plain` throughout, so StackRead does not join every share sheet that
+  // sends JSON or code. Code and data keep a monospace face (`mono`).
+  srt: { format: 'text', mime: 'text/plain', badge: 'SRT', color: '#8e8e93', supported: true },
+  vtt: { format: 'text', mime: 'text/plain', badge: 'VTT', color: '#8e8e93', supported: true },
+  tex: { format: 'text', mime: 'text/plain', badge: 'TEX', color: '#8e8e93', supported: true },
+  rst: { format: 'text', mime: 'text/plain', badge: 'RST', color: '#8e8e93', supported: true },
+  org: { format: 'text', mime: 'text/plain', badge: 'ORG', color: '#8e8e93', supported: true },
+  nfo: { format: 'text', mime: 'text/plain', badge: 'NFO', color: '#8e8e93', supported: true },
+  json: { format: 'text', mime: 'text/plain', badge: 'JSON', color: '#5e5ce6', supported: true, mono: true },
+  xml: { format: 'text', mime: 'text/plain', badge: 'XML', color: '#5e5ce6', supported: true, mono: true },
+  yaml: { format: 'text', mime: 'text/plain', badge: 'YAML', color: '#5e5ce6', supported: true, mono: true },
+  yml: { format: 'text', mime: 'text/plain', badge: 'YAML', color: '#5e5ce6', supported: true, mono: true },
+  toml: { format: 'text', mime: 'text/plain', badge: 'TOML', color: '#5e5ce6', supported: true, mono: true },
+  ini: { format: 'text', mime: 'text/plain', badge: 'INI', color: '#5e5ce6', supported: true, mono: true },
+  conf: { format: 'text', mime: 'text/plain', badge: 'CONF', color: '#5e5ce6', supported: true, mono: true },
+  cfg: { format: 'text', mime: 'text/plain', badge: 'CFG', color: '#5e5ce6', supported: true, mono: true },
+  env: { format: 'text', mime: 'text/plain', badge: 'ENV', color: '#5e5ce6', supported: true, mono: true },
+  py: { format: 'text', mime: 'text/plain', badge: 'PY', color: '#64d2ff', supported: true, mono: true },
+  js: { format: 'text', mime: 'text/plain', badge: 'JS', color: '#64d2ff', supported: true, mono: true },
+  jsx: { format: 'text', mime: 'text/plain', badge: 'JSX', color: '#64d2ff', supported: true, mono: true },
+  // Not `.ts`: as often an MPEG transport-stream video as TypeScript, and a
+  // video opened as text is garbage. `.tsx` is unambiguous.
+  tsx: { format: 'text', mime: 'text/plain', badge: 'TSX', color: '#64d2ff', supported: true, mono: true },
+  java: { format: 'text', mime: 'text/plain', badge: 'JAVA', color: '#64d2ff', supported: true, mono: true },
+  kt: { format: 'text', mime: 'text/plain', badge: 'KT', color: '#64d2ff', supported: true, mono: true },
+  kts: { format: 'text', mime: 'text/plain', badge: 'KTS', color: '#64d2ff', supported: true, mono: true },
+  c: { format: 'text', mime: 'text/plain', badge: 'C', color: '#64d2ff', supported: true, mono: true },
+  h: { format: 'text', mime: 'text/plain', badge: 'H', color: '#64d2ff', supported: true, mono: true },
+  cpp: { format: 'text', mime: 'text/plain', badge: 'C++', color: '#64d2ff', supported: true, mono: true },
+  cc: { format: 'text', mime: 'text/plain', badge: 'C++', color: '#64d2ff', supported: true, mono: true },
+  hpp: { format: 'text', mime: 'text/plain', badge: 'H++', color: '#64d2ff', supported: true, mono: true },
+  cs: { format: 'text', mime: 'text/plain', badge: 'C#', color: '#64d2ff', supported: true, mono: true },
+  go: { format: 'text', mime: 'text/plain', badge: 'GO', color: '#64d2ff', supported: true, mono: true },
+  rs: { format: 'text', mime: 'text/plain', badge: 'RS', color: '#64d2ff', supported: true, mono: true },
+  swift: { format: 'text', mime: 'text/plain', badge: 'SWIFT', color: '#64d2ff', supported: true, mono: true },
+  rb: { format: 'text', mime: 'text/plain', badge: 'RB', color: '#64d2ff', supported: true, mono: true },
+  php: { format: 'text', mime: 'text/plain', badge: 'PHP', color: '#64d2ff', supported: true, mono: true },
+  sh: { format: 'text', mime: 'text/plain', badge: 'SH', color: '#64d2ff', supported: true, mono: true },
+  bash: { format: 'text', mime: 'text/plain', badge: 'SH', color: '#64d2ff', supported: true, mono: true },
+  ps1: { format: 'text', mime: 'text/plain', badge: 'PS1', color: '#64d2ff', supported: true, mono: true },
+  lua: { format: 'text', mime: 'text/plain', badge: 'LUA', color: '#64d2ff', supported: true, mono: true },
+  r: { format: 'text', mime: 'text/plain', badge: 'R', color: '#64d2ff', supported: true, mono: true },
+  dart: { format: 'text', mime: 'text/plain', badge: 'DART', color: '#64d2ff', supported: true, mono: true },
+  scala: { format: 'text', mime: 'text/plain', badge: 'SCALA', color: '#64d2ff', supported: true, mono: true },
+  css: { format: 'text', mime: 'text/plain', badge: 'CSS', color: '#64d2ff', supported: true, mono: true },
+  sql: { format: 'text', mime: 'text/plain', badge: 'SQL', color: '#64d2ff', supported: true, mono: true },
 
   html: { format: 'html', mime: 'text/html', badge: 'HTML', color: '#ff9f0a', supported: true },
   htm: { format: 'html', mime: 'text/html', badge: 'HTML', color: '#ff9f0a', supported: true },
@@ -60,6 +113,28 @@ const FORMATS: Record<string, FormatSpec> = {
     supported: true,
   },
   xls: { format: 'xlsx', mime: 'application/vnd.ms-excel', badge: 'XLS', color: '#30d158', supported: true },
+  // SheetJS reads these too, by content, so they share the spreadsheet path (AUDIT5 X2).
+  xlsm: {
+    format: 'xlsx',
+    mime: 'application/vnd.ms-excel.sheet.macroEnabled.12',
+    badge: 'XLSM',
+    color: '#30d158',
+    supported: true,
+  },
+  xlsb: {
+    format: 'xlsx',
+    mime: 'application/vnd.ms-excel.sheet.binary.macroEnabled.12',
+    badge: 'XLSB',
+    color: '#30d158',
+    supported: true,
+  },
+  ods: {
+    format: 'xlsx',
+    mime: 'application/vnd.oasis.opendocument.spreadsheet',
+    badge: 'ODS',
+    color: '#30d158',
+    supported: true,
+  },
   csv: { format: 'csv', mime: 'text/csv', badge: 'CSV', color: '#30d158', supported: true },
   tsv: { format: 'csv', mime: 'text/tab-separated-values', badge: 'TSV', color: '#30d158', supported: true },
   tiff: { format: 'image', mime: 'image/tiff', badge: 'TIFF', color: '#30d158', supported: false },
@@ -182,6 +257,11 @@ export function isKnownExtension(filename: string): boolean {
 /** Whether a renderer exists for this file yet. */
 export function isRenderable(filename: string): boolean {
   return specOf(filename).supported
+}
+
+/** Whether plain text should keep a monospace face (see `FormatSpec.mono`). */
+export function isMonospace(filename: string): boolean {
+  return specOf(filename).mono === true
 }
 
 export function badgeOf(filename: string): { label: string; color: string } {

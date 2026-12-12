@@ -57,9 +57,14 @@ test('the board shows and opens search results through these checks', () => {
   const board = source('screens/LibraryScreen.tsx')
   assert.match(board, /visibleResults\(results, hiddenIds\)/)
   assert.match(board, /openTarget\(file, useLibrary\.getState\(\)\.filesById, usePendingRemoval\.getState\(\)\.hiddenIds\)/)
-  // Both search components — Classic's and the looks' — get the checked props.
-  assert.equal((board.match(/results=\{shownResults\}/g) ?? []).length, 2)
-  assert.equal((board.match(/onOpenFile=\{openSearchResult\}/g) ?? []).length, 2)
+  /*
+   * Every search component, Classic's and the looks', gets the checked props.
+   * There were two call sites; since AUDIT5 E3 there is one, rendering
+   * whichever look's `Search` slot is active, Classic's included.
+   */
+  assert.ok(board.includes('const Search = slots.Search'))
+  assert.equal((board.match(/results=\{shownResults\}/g) ?? []).length, 1)
+  assert.equal((board.match(/onOpenFile=\{openSearchResult\}/g) ?? []).length, 1)
   assert.doesNotMatch(board, /results=\{results\}/, 'no search component may get the raw SQLite page')
 
   const reader = source('screens/ReaderScreen.tsx')

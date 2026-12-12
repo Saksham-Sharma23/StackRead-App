@@ -5,6 +5,7 @@ import { fileUri } from '../storage/paths'
 import { useSearch } from '../store/search'
 import { usePageNav } from '../store/pageNav'
 import { isAvailable, search } from '../../modules/pdf-text/src'
+import { getPdfPassword } from '../store/pdfPasswords'
 import type { SearchHit } from '../search/types'
 
 /**
@@ -85,7 +86,8 @@ export function usePdfSearch(file: FileEntry, active: boolean): void {
 
     void (async () => {
       try {
-        const result = await search(fileUri(file.storedName), file.id, { text: query })
+        // A protected PDF is searched with the password that opened it (AUDIT5 A16).
+        const result = await search(fileUri(file.storedName), file.id, { text: query }, getPdfPassword(file.id))
         if (cancelled || mine !== generation.current) return
 
         hits.current = result.hits

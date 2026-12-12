@@ -195,46 +195,108 @@ function Root() {
    */
   const [closing, setClosing] = useState(false)
 
-  const handleOpenFile = useCallback((file: FileEntry, rect?: OpenRect | null) => {
-    openRect.current = rect ?? null
-    setClosing(false)
-    setReading(file)
+  /*
+   * Opens are counted, so a close that finishes after the user has already
+   * opened something else does nothing ([AUDIT5 A6](AUDIT5.md)).
+   *
+   * The board takes touches while the reader folds away, and for up to
+   * `PDF_CLOSE_GRACE_MS` after, while a loading PDF settles. A card tapped in
+   * that window used to open, and then the earlier close finished and set
+   * `reading` to null under it. So the reader the user had just asked for was
+   * torn down, or sat invisible, folded, and took the next taps. Pressing back
+   * and at once picking the next book is the most ordinary way to hit it.
+   *
+   * `closeGen` records which open a close belongs to; `handleClosed` acts
+   * only if no open has happened since.
+   */
+  const openGen = useRef(0)
+  const closeGen = useRef(0)
+
+  /*
+   * Remounts the transition when a closing reader is replaced. A folded one
+   * sits at its end state with no reason to animate back open, so a fresh one
+   * grows from the new card instead. An open reader replaced from "Open with"
+   * keeps its transition, as before.
+   */
+  const [transitionKey, setTransitionKey] = useState(0)
+
+  const readingRef = useRef(reading)
+  readingRef.current = reading
+  const closingRef = useRef(closing)
+  closingRef.current = closing
+
+  const handleOpenFile = useCallback((file: FileEntry, rect?: OpenRect | null): Promise<void> => {
+    const gen = ++openGen.current
+    const show = () => {
+      // A later tap has superseded this one.
+      if (gen !== openGen.current) return
+      openRect.current = rect ?? null
+      if (closingRef.current) setTransitionKey((k) => k + 1)
+      setClosing(false)
+      setReading(file)
+    }
+
+    if (!readingRef.current) {
+      show()
+      return Promise.resolve()
+    }
+    /*
+     * A reader is still mounted: folding away, or waiting for its PDF. It is
+     * replaced only once any PDF in it has finished loading
+     * ([AUDIT4 A8](AUDIT4.md)); swapping the reader unmounts the old document
+     * as surely as closing does. Instant for every other format.
+     */
+    return whenPdfiumSettled(PDF_CLOSE_GRACE_MS).then(show)
+  }, [])
+
+  /** Marks the open a close belongs to, then asks the reader to fold away. */
+  const beginClose = useCallback(() => {
+    closeGen.current = openGen.current
+    setClosing(true)
   }, [])
 
   /** Asks the reader to fold away. The unmount happens in `handleClosed`. */
   const handleClose = useCallback(() => {
     // Stamped before the board mounts, so the card for the file being left can ring itself.
     useLastRead.getState().markReturn()
-    setClosing(true)
-  }, [])
+    beginClose()
+  }, [beginClose])
 
   /*
    * Files from "Open with" and "Share" (`storage/incoming`), opened like a tap
    * with no card to grow from.
    *
-   * If a reader is already open, it is replaced — but not until any PDF in it
-   * has finished loading, the same wait a close makes ([AUDIT4 A8](AUDIT4.md)):
-   * swapping the reader unmounts the old document as surely as closing does.
+   * If a reader is already open, it is replaced. `handleOpenFile` waits for any
+   * PDF in it to finish loading first ([AUDIT4 A8](AUDIT4.md)).
    */
-  const readingRef = useRef(reading)
-  readingRef.current = reading
   const openReceived = useCallback(
     async (file: FileEntry) => {
-      const current = readingRef.current
-      if (current?.id === file.id) return
-      if (current) await whenPdfiumSettled(PDF_CLOSE_GRACE_MS)
-      handleOpenFile(file, null)
+      // Already open and staying open: nothing to do. One that is closing is
+      // reopened, which is what receiving it again asks for.
+      if (readingRef.current?.id === file.id && !closingRef.current) return
+      await handleOpenFile(file, null)
     },
     [handleOpenFile],
   )
-  const receiving = useIncomingFiles(loaded, openReceived)
+  /*
+   * Held while the board imports, backs up or restores ([AUDIT5 A7](AUDIT5.md)).
+   * A file received mid-restore was copied into the library and then deleted
+   * by the restore, which keeps only what the backup lists. Received files wait
+   * in the native queue until this is enabled again.
+   */
+  const boardBusy = useBoardActivity((s) => s.busy)
+  const receiving = useIncomingFiles(loaded && !boardBusy, openReceived)
 
   const handleClosed = useCallback(() => {
+    const gen = closeGen.current
     /*
      * Not until any PDF in the reader has finished loading ([AUDIT4 A8](AUDIT4.md)).
      * Resolves at once for every other format, and for a PDF already open.
      */
     void whenPdfiumSettled(PDF_CLOSE_GRACE_MS).then(() => {
+      // A file was opened while this close was under way. The reader on
+      // screen is that one now, and it stays ([AUDIT5 A6](AUDIT5.md)).
+      if (gen !== openGen.current) return
       setReading(null)
       setClosing(false)
     })
@@ -247,12 +309,12 @@ function Root() {
    * displayed should cost its own open, not the session ([AUDIT4 A10](AUDIT4.md)).
    */
   const handleReaderCrash = useCallback(() => {
-    setClosing(true)
+    beginClose()
     Alert.alert(
       'Couldn’t display this file',
       'The reader ran into a problem and was closed. Your library is unaffected.',
     )
-  }, [])
+  }, [beginClose])
 
   return (
     <>
@@ -280,6 +342,7 @@ function Root() {
       {(!reading || closing) && <LibraryScreen onOpenFile={handleOpenFile} />}
       {reading ? (
         <ReaderTransition
+          key={transitionKey}
           from={openRect.current}
           closing={closing}
           onClosed={handleClosed}
@@ -331,7 +394,15 @@ function Root() {
       <ThemeVeil theme={theme} />
 
       {receiving !== null && (
-        <View style={[styles.receiving, { backgroundColor: theme.overlay }]} pointerEvents="none">
+        // Takes every touch while a received file is copied in, like the
+        // board's own busy overlay (AUDIT5 A7).
+        <View
+          style={[styles.receiving, { backgroundColor: theme.overlay }]}
+          onStartShouldSetResponder={() => true}
+          accessible
+          accessibilityLabel={receiving}
+          accessibilityLiveRegion="polite"
+        >
           <ActivityIndicator color="#fff" />
           <Text style={styles.receivingText}>{receiving}</Text>
         </View>

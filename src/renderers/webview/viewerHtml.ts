@@ -10,9 +10,9 @@
  * pushed in over `postMessage`, and results are posted back the same way. That
  * keeps the security surface tiny — the WebView never navigates anywhere.
  *
- * Formats handled here: markdown, plain text, sanitized HTML, spreadsheets,
- * comics and archive listings. EPUB and DOCX are converted to HTML natively and
- * share this path.
+ * Formats handled here: plain text, sanitized HTML, spreadsheets, comics and
+ * archive listings. EPUB, DOCX and Markdown are converted to HTML natively and
+ * share the HTML path.
  */
 
 export interface ViewerTheme {
@@ -253,6 +253,33 @@ ${
     text-align: left;
     white-space: nowrap;
   }
+  /* Wide tables (AUDIT5 D7). An overflowing table fades out at its right edge,
+     so it reads as cut off and scrollable rather than simply ending; the fade
+     goes once it is scrolled to the end. */
+  .sr-scroll-x.sr-overflow {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+  }
+  .sr-scroll-x.sr-overflow.sr-at-end { -webkit-mask-image: none; mask-image: none; }
+  /* Fit columns: the whole sheet at the page's width, cells wrapping. */
+  #paper.sr-fit table { width: 100%; min-width: 0; table-layout: fixed; font-size: 12px; }
+  #paper.sr-fit th, #paper.sr-fit td { white-space: normal; overflow-wrap: anywhere; padding: 5px 6px; }
+  .sr-table-hint, .sr-fit-toggle {
+    position: fixed; z-index: 20; border-radius: 18px;
+    background: rgba(20, 20, 26, 0.88); color: #fff; font-size: 13px;
+  }
+  .sr-table-hint {
+    left: 50%; bottom: 84px; transform: translateX(-50%);
+    padding: 8px 14px; max-width: 86vw; text-align: center;
+    transition: opacity 400ms; pointer-events: none;
+  }
+  .sr-fit-toggle { right: 14px; bottom: 84px; padding: 8px 14px; border: 0; font-weight: 600; }
+  /* A Markdown table is prose, not a grid: its cells wrap and the table fits
+     the page when it can, scrolling only past min-content (markdown.ts). */
+  table.sr-md { width: auto; min-width: 0; font-size: 0.9em; }
+  table.sr-md th, table.sr-md td { white-space: normal; }
+  li.sr-task { list-style: none; margin-left: -1.2em; }
+  .sr-md-img { font-style: italic; color: ${theme.fgDim}; }
   thead th {
     position: sticky;
     top: 0;
@@ -339,14 +366,38 @@ ${
     background: rgba(255, 159, 10, 0.85);
   }
 
-  /* Plain text keeps its own whitespace but must still wrap on a phone. */
-  #paper.plain { white-space: pre-wrap; font: 14px/1.6 ui-monospace, Menlo, Consolas, monospace; }
+  /* Plain text keeps its own whitespace but must still wrap on a phone.
+
+     It inherits the reading font, size and line height like every other
+     document. It used to set font: 14px/1.6 monospace, and that shorthand
+     overrode --sr-font-size and --sr-line-height, so a novel saved as .txt
+     ignored the Display sheet entirely (AUDIT5 A3). Logs keep a monospace
+     face, which their column alignment needs, but are still sized by the
+     reader; 0.88 evens out monospace's larger x-height. */
+  #paper.plain { white-space: pre-wrap; overflow-wrap: anywhere; }
+  #paper.plain.mono,
+  .sr-user-font #paper.plain.mono {
+    font-family: ui-monospace, Menlo, Consolas, monospace !important;
+    font-size: calc(var(--sr-font-size) * 0.88);
+  }
 
   /* EPUB chapters are concatenated; give each a visible break. */
   .sr-chapter + .sr-chapter { border-top: 1px solid ${theme.border}; margin-top: 2.4em; padding-top: 2.4em; }
 
   /* Comic pages are real pages: full-bleed, separated by the gutter. */
   .sr-comic img { display: block; width: 100%; margin: 0 auto 10px; background: #fff; }
+  /* Pages arrive a few at a time (AUDIT5 A1). Until one does it holds a
+     page-shaped space, so the pages below it are near their final positions
+     and the counter is right before the images land. */
+  .sr-comic img:not([src]) { aspect-ratio: 2 / 3; }
+  /* A page too large to load. It is still a page: it keeps its place in the
+     count and says why it is empty, instead of the book silently skipping it. */
+  .sr-comic .sr-missing {
+    display: flex; align-items: center; justify-content: center;
+    aspect-ratio: 2 / 3; margin: 0 auto 10px; padding: 24px;
+    background: ${theme.surfaceAlt}; color: ${theme.fgDim};
+    font-size: 14px; text-align: center;
+  }
 
   #err { padding: 24px; color: ${theme.fgDim}; text-align: center; font-size: 14px; }
 </style>
@@ -482,99 +533,82 @@ ${
     });
   }
 
-  /**
-   * A small Markdown renderer.
+  /*
+   * Wide tables (AUDIT5 D7).
    *
-   * Deliberately hand-rolled rather than bundling marked/remark: this page must
-   * stay offline and dependency-free, and the subset below covers ordinary
-   * documents. Everything is escaped first, so no raw HTML from a file is ever
-   * interpreted.
+   * Sideways scrolling inside a table is a two-finger drag, because a
+   * one-finger horizontal drag belongs to the pager (it turns the file). Nobody
+   * would find that on their own, so: an overflowing table fades at its right
+   * edge, the first one in a document brings up a short hint saying how to
+   * scroll it, and a spreadsheet gets a Fit columns button that sets the whole
+   * sheet at the page's width instead.
+   *
+   * The button and hint are made here, by the viewer, never by content, so no
+   * sanitiser is asked to allow them.
    */
-  function renderMarkdown(src) {
-    var lines = src.replace(/\\r\\n?/g, '\\n').split('\\n');
-    var out = [];
-    var inCode = false, codeBuf = [], listType = null;
+  var tableHintShown = false;
+  var fitButton = null;
 
-    function closeList() {
-      if (listType) { out.push('</' + listType + '>'); listType = null; }
+  function setupTables() {
+    var boxes = el.querySelectorAll('.sr-scroll-x');
+    var any = false;
+    for (var i = 0; i < boxes.length; i++) {
+      var box = boxes[i];
+      var wide = box.scrollWidth > box.clientWidth + 2;
+      box.classList.toggle('sr-overflow', wide);
+      markTableEnd(box);
+      if (wide) any = true;
     }
-
-    /*
-     * Markdown link and image targets.
-     *
-     * Escaping the text stops raw HTML being interpreted, but the rewriters
-     * below build real href and src attributes out of what is left -- so a file
-     * writing [x](javascript:...) would otherwise produce a working
-     * javascript: link. Escaping cannot help: the scheme is ordinary text right
-     * up until this function turns it into an attribute.
-     */
-    function safeUrl(u) {
-      // Undo the escaping applied above before reading the scheme, or an
-      // entity-encoded colon hides it.
-      var probe = u
-        .replace(/&amp;/g, '&')
-        .replace(/&#(\\d+);?/g, function (_, d) { return String.fromCharCode(+d); })
-        .replace(/[\\u0000-\\u0020]/g, '')
-        .toLowerCase();
-      return /^(javascript|vbscript|data:text\\/html)/.test(probe) ? '#' : u;
+    if (any && !tableHintShown && !el.classList.contains('sr-fit')) {
+      tableHintShown = true;
+      var hint = document.createElement('div');
+      hint.className = 'sr-table-hint';
+      hint.textContent = 'Drag with two fingers to scroll wide tables sideways';
+      document.body.appendChild(hint);
+      setTimeout(function () { hint.style.opacity = '0'; }, 3500);
+      setTimeout(function () { if (hint.parentNode) hint.parentNode.removeChild(hint); }, 4200);
     }
-
-    function inline(t) {
-      t = escapeHtml(t);
-      t = t.replace(/\`([^\`]+)\`/g, '<code>$1</code>');
-      t = t.replace(/!\\[([^\\]]*)\\]\\(([^)\\s]+)[^)]*\\)/g, function (_, alt, url) {
-        return '<img alt="' + alt + '" src="' + safeUrl(url) + '">';
+    var sheet = el.querySelector('.sr-sheet');
+    if (sheet && (any || el.classList.contains('sr-fit')) && !fitButton) {
+      fitButton = document.createElement('button');
+      fitButton.className = 'sr-fit-toggle';
+      fitButton.textContent = 'Fit columns';
+      fitButton.setAttribute('aria-pressed', 'false');
+      fitButton.addEventListener('click', function (e) {
+        e.stopPropagation();
+        var on = el.classList.toggle('sr-fit');
+        fitButton.textContent = on ? 'Actual width' : 'Fit columns';
+        fitButton.setAttribute('aria-pressed', on ? 'true' : 'false');
+        measure();
+        setupTables();
       });
-      t = t.replace(/\\[([^\\]]+)\\]\\(([^)\\s]+)[^)]*\\)/g, function (_, text, url) {
-        return '<a href="' + safeUrl(url) + '">' + text + '</a>';
-      });
-      t = t.replace(/\\*\\*([^*]+)\\*\\*/g, '<strong>$1</strong>');
-      t = t.replace(/(^|[^*])\\*([^*]+)\\*/g, '$1<em>$2</em>');
-      t = t.replace(/~~([^~]+)~~/g, '<del>$1</del>');
-      return t;
+      document.body.appendChild(fitButton);
+    } else if (!sheet && fitButton) {
+      fitButton.parentNode.removeChild(fitButton);
+      fitButton = null;
     }
+  }
 
-    for (var i = 0; i < lines.length; i++) {
-      var ln = lines[i];
+  function markTableEnd(box) {
+    box.classList.toggle('sr-at-end', box.scrollLeft + box.clientWidth >= box.scrollWidth - 2);
+  }
 
-      if (/^\`\`\`/.test(ln)) {
-        if (inCode) { out.push('<pre><code>' + escapeHtml(codeBuf.join('\\n')) + '</code></pre>'); codeBuf = []; inCode = false; }
-        else { closeList(); inCode = true; }
-        continue;
-      }
-      if (inCode) { codeBuf.push(ln); continue; }
-
-      if (/^\\s*$/.test(ln)) { closeList(); continue; }
-
-      var h = ln.match(/^(#{1,6})\\s+(.*)$/);
-      if (h) { closeList(); out.push('<h' + h[1].length + '>' + inline(h[2]) + '</h' + h[1].length + '>'); continue; }
-
-      if (/^\\s*([-*_])\\1{2,}\\s*$/.test(ln)) { closeList(); out.push('<hr>'); continue; }
-
-      var q = ln.match(/^>\\s?(.*)$/);
-      if (q) { closeList(); out.push('<blockquote>' + inline(q[1]) + '</blockquote>'); continue; }
-
-      var ul = ln.match(/^\\s*[-*+]\\s+(.*)$/);
-      if (ul) {
-        if (listType !== 'ul') { closeList(); out.push('<ul>'); listType = 'ul'; }
-        out.push('<li>' + inline(ul[1]) + '</li>');
-        continue;
-      }
-
-      var ol = ln.match(/^\\s*\\d+[.)]\\s+(.*)$/);
-      if (ol) {
-        if (listType !== 'ol') { closeList(); out.push('<ol>'); listType = 'ol'; }
-        out.push('<li>' + inline(ol[1]) + '</li>');
-        continue;
-      }
-
-      closeList();
-      out.push('<p>' + inline(ln) + '</p>');
-    }
-
-    if (inCode && codeBuf.length) out.push('<pre><code>' + escapeHtml(codeBuf.join('\\n')) + '</code></pre>');
-    closeList();
-    return out.join('\\n');
+  /**
+   * Decodes a text file the host could not.
+   *
+   * Hermes has no decoders for legacy encodings, so for a file that is not
+   * UTF-8 the host sends the raw bytes as base64 with the encoding it detected
+   * (textEncoding.ts), and Chromium's TextDecoder, which knows every WHATWG
+   * encoding, does the decoding here (AUDIT5 A4). A label this WebView does not
+   * know falls back to windows-1252, which never fails and keeps ASCII intact.
+   */
+  function decodeText(b64, label) {
+    var binary = atob(b64);
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    var decoder;
+    try { decoder = new TextDecoder(label); } catch (e) { decoder = new TextDecoder('windows-1252'); }
+    return decoder.decode(bytes);
   }
 
   /**
@@ -784,7 +818,8 @@ ${
       el.style.backgroundSize = '100% ' + pageHeight + 'px';
     } else if (mode === 'items') {
       // Real pages: record where each one starts.
-      var imgs = el.querySelectorAll('.sr-comic img');
+      // Every page, including one too large to load, which still has a number.
+      var imgs = el.querySelectorAll('.sr-comic > img, .sr-comic > .sr-missing');
       if (!incremental) { itemTops = []; measuredItems = 0; }
       for (var i = measuredItems; i < imgs.length; i++) itemTops.push(imgs[i].offsetTop);
       measuredItems = imgs.length;
@@ -1606,6 +1641,7 @@ ${
 
       panning = true;
       target.scrollLeft -= (x - lastX);
+      markTableEnd(target);
       lastX = x;
       e.preventDefault();
     }, { passive: false });
@@ -1722,16 +1758,23 @@ ${
       // The document's own stylesheet, or none -- never the previous one's.
       installBookCss(payload.css || '');
 
-      if (payload.format === 'markdown') {
-        el.innerHTML = renderMarkdown(payload.content);
-      } else if (payload.format === 'text') {
+      if (payload.format === 'text') {
         el.classList.add('plain');
-        el.textContent = payload.content;
+        if (payload.mono) el.classList.add('mono');
+        el.textContent = payload.encoding
+          ? decodeText(payload.content, payload.encoding)
+          : payload.content;
       } else {
         el.innerHTML = sanitize(payload.content);
       }
 
+      // A new document starts unfitted, with the hint not yet shown.
+      el.classList.remove('sr-fit');
+      tableHintShown = false;
+      if (fitButton) { fitButton.parentNode.removeChild(fitButton); fitButton = null; }
+
       measure();
+      setupTables();
 
       // Images change layout when they finish decoding, so re-measure then.
       var imgs = el.querySelectorAll('img');
@@ -1950,6 +1993,7 @@ ${
      * one can prove nothing above it moved, because appending is all it does.
      */
     measure(true);
+    setupTables();
 
     // A parked anchor is tried first: it is the more accurate of the two, and
     // succeeding here means the pixel fallback is not needed at all.

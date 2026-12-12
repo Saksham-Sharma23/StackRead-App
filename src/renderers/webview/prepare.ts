@@ -3,12 +3,21 @@ import { strFromU8 } from 'fflate'
 
 import type { FileEntry } from '../../types'
 import { LIBRARY_DIR } from '../../storage/paths'
-import { formatBytes, MAX_PREPARE_BYTES } from '../../storage/formats'
+import { formatBytes, isMonospace, MAX_PREPARE_BYTES } from '../../storage/formats'
 import { loadEpubAsHtml } from './epub'
 import { mimeForImage } from './bytes'
-// Base64 encoding is no longer done here: images are carried as raw bytes and
-// encoded once, lazily, as they are delivered to the viewer.
-import { openArchive, type ArchiveHandle, type OffloadLane } from './offload'
+import { markdownToHtml } from './markdown'
+// Images are carried as raw bytes and encoded once, lazily, as they are
+// delivered to the viewer. The one base64 step here is for text the viewer
+// has to decode itself (`Prepared.encoding`).
+import { openArchive, toBase64OffThread, type ArchiveHandle, type OffloadLane } from './offload'
+import {
+  charCount,
+  decodeUtf16,
+  decodeWindows1252,
+  detectEncoding,
+  looksMisdecoded,
+} from './textEncoding'
 import { beginPrepare, now, type PrepareTrace } from '../../ui/perf'
 import { sanitizeHtml } from './sanitize'
 import { SHEET_LIMITS, buildWorkbookHtml, readSheet, type SheetInput } from './sheetGrid'
@@ -30,9 +39,27 @@ import {
  */
 
 export interface Prepared {
-  /** How the viewer should treat `content`. */
-  format: 'markdown' | 'html' | 'epub' | 'text'
+  /**
+   * How the viewer should treat `content`.
+   *
+   * Markdown arrives as `html`: it is rendered here, by `markdown.ts`, so its
+   * output is sanitised by both passes ([AUDIT5 A2](../../../AUDIT5.md)).
+   */
+  format: 'html' | 'epub' | 'text'
   content: string
+  /**
+   * Set when `content` is not text but the file's bytes in base64, for the
+   * viewer to decode with this WHATWG encoding label.
+   *
+   * Plain text only. Hermes cannot decode the legacy encodings (GBK,
+   * Shift-JIS, Windows-1251…), and Chromium's `TextDecoder` can decode all of
+   * them, so a `.txt` in one of them is decoded on the page
+   * ([AUDIT5 A4](../../../AUDIT5.md)). `totalPages` is still counted from the
+   * characters here, by `charCount`, never from layout.
+   */
+  encoding?: string
+  /** Plain text that keeps a monospace face: logs, whose columns need it. */
+  mono?: boolean
   /**
    * How the viewer should measure and present it.
    *
@@ -95,6 +122,21 @@ export interface Prepared {
    */
   loadImages?: () => Promise<PreparedImage[]>
   /**
+   * Opens a pass over the document's images that fetches a few at a time.
+   *
+   * Comics only. `loadImages` returns everything at once, which suits an
+   * EPUB's budgeted illustrations, but a comic is nothing but images: fetching
+   * them all would put the whole book in memory at once. That is why comic
+   * pages used to be cut to a 24 MB budget, dropping pages without a word
+   * ([AUDIT5 A1](../../../AUDIT5.md)). A stream holds one batch at a time, so
+   * every page can be shown.
+   *
+   * Each call starts a fresh pass from the first page, so a cached document can
+   * be delivered again. Not serialisable; `diskCache` declines it like
+   * `loadImages`.
+   */
+  streamImages?: () => ImageStream
+  /**
    * Images the markup references by token, delivered separately.
    *
    * Kept out of the HTML on purpose. Embedded as `data:` URIs they cost ~4/3 of
@@ -126,6 +168,12 @@ export interface Prepared {
    * through its content ([AUDIT4 A4](../../../AUDIT4.md)).
    */
   retainedBytes?: number
+}
+
+/** A pass over a document's images; see `Prepared.streamImages`. */
+export interface ImageStream {
+  /** The next few images, or null once every one has been fetched. */
+  next(): Promise<PreparedImage[] | null>
 }
 
 export interface PreparedImage {
@@ -173,6 +221,46 @@ const MAX_INLINE_IMAGE_BYTES = 2_000_000
  * bridge on top.
  */
 const MAX_TOTAL_IMAGE_BYTES = 24_000_000
+
+/*
+ * Comic limits. These are not the two above, which still bound the image
+ * previews in an archive listing.
+ *
+ * A comic used to share them: pages over 2 MB were skipped and everything past
+ * 24 MB dropped, with the page count shortened to match, so a 40 MB CBZ opened
+ * with a third of its pages gone and nothing said ([AUDIT5 A1](../../../AUDIT5.md)).
+ * Those budgets existed because every chosen page was decompressed into
+ * memory at open. Pages are now fetched a few at a time as they are delivered
+ * (`Prepared.streamImages`), so memory holds a batch, not the book, and the
+ * limits below are only a guard against a hostile archive. No real comic
+ * reaches them: `MAX_PREPARE_BYTES` caps the file at 40 MB, and page images
+ * barely compress, so declared sizes add up to about the file size.
+ */
+
+/**
+ * Largest single comic page, by declared size.
+ *
+ * Real pages are 0.5–6 MB. Past this, decoding the page could take the WebView
+ * down: a 10 MB JPEG is already a bitmap of hundreds of megabytes.
+ */
+const MAX_COMIC_PAGE_BYTES = 10_000_000
+
+/**
+ * Declared size of every comic page together.
+ *
+ * A crafted archive can declare gigabytes inside a 40 MB file. `zipRead`
+ * refuses an entry that inflates past its declared size, so this total is the
+ * ceiling on what one comic can put into the viewer.
+ */
+const MAX_COMIC_TOTAL_BYTES = 96_000_000
+
+/**
+ * Pages per fetch from the archive.
+ *
+ * Each fetch is one crossing to the worker. Three amortises that crossing
+ * while holding at most three pages, typically a few megabytes, in JS at once.
+ */
+const COMIC_PAGES_PER_FETCH = 3
 
 /** Largest text entry an archive listing previews inline. */
 const MAX_TEXT_PREVIEW_BYTES = 120_000
@@ -290,7 +378,29 @@ async function prepareSheet(bytes: Uint8Array): Promise<Prepared> {
  * injection point, and only when genuinely absent so a future runtime that
  * provides one wins.
  */
+/**
+ * Whether bytes start with the OLE2 compound-file signature.
+ *
+ * A .docx or .xlsx is a zip. Office encrypts a protected one by wrapping it in
+ * a compound file instead (MS-OFFCRYPTO), so a .docx that starts with this is
+ * protected, or is an old binary .doc that was renamed.
+ */
+function isCompoundFile(bytes: Uint8Array): boolean {
+  const magic = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]
+  return bytes.length >= magic.length && magic.every((b, i) => bytes[i] === b)
+}
+
+/** Shown for protected Office files, which, unlike PDFs, cannot be unlocked yet (AUDIT5 A16). */
+const PROTECTED_OFFICE =
+  'StackRead can open password-protected PDFs, but not protected Word or Excel files yet. ' +
+  'Remove the password in Word or Excel, or save a copy as PDF, and add that instead.'
+
 async function prepareDocx(bytes: Uint8Array): Promise<Prepared> {
+  // Otherwise mammoth reports a zip error ("end of central directory") that
+  // says nothing about why.
+  if (isCompoundFile(bytes)) {
+    throw new Error(`This Word document is password-protected, or is an older .doc file. ${PROTECTED_OFFICE}`)
+  }
   if (typeof (globalThis as { Buffer?: unknown }).Buffer === 'undefined') {
     const { Buffer } = await import('buffer')
     ;(globalThis as { Buffer?: unknown }).Buffer = Buffer
@@ -327,31 +437,38 @@ async function prepareDocx(bytes: Uint8Array): Promise<Prepared> {
 
 /** CBZ -> a vertical stack of page images, naturally sorted. */
 async function prepareComic(
-  bytes: Uint8Array,
+  load: () => Promise<Uint8Array>,
   lane: OffloadLane,
   trace?: PrepareTrace,
 ): Promise<Prepared> {
   /*
-   * Choose the pages from the listing, then decompress only those.
+   * List the pages and budget them from the central directory; decompress
+   * nothing yet.
    *
    * This used to unzip the whole archive and apply the budgets afterwards — so
    * a 40MB archive within `MAX_PREPARE_BYTES` that declared gigabytes of
    * content was fully expanded before anything said no
    * ([AUDIT4 A11](../../../AUDIT4.md)). The central directory gives every
-   * page's size for free, so the budget is applied before a byte is inflated,
-   * and whatever is not a page (credits, `ComicInfo.xml`, a stray PDF) is never
+   * page's size for free, so the limits apply before a byte is inflated, and
+   * whatever is not a page (credits, `ComicInfo.xml`, a stray PDF) is never
    * touched. `zipRead` also refuses an entry that inflates past its declared
    * size, so a lying directory cannot smuggle more through.
+   *
+   * `load` reads the file from disk rather than closing over bytes already
+   * read: the stream keeps the handle, and a handle reloads through `load`
+   * when the worker has evicted the archive. Closing over the bytes would keep
+   * the whole file alive in JS for as long as the document is cached.
    */
-  const archive = await openArchive(async () => bytes, lane, trace)
+  const archive = await openArchive(load, lane, trace)
   try {
-    return await comicFromArchive(archive, trace)
-  } finally {
+    return comicFromArchive(archive)
+  } catch (err) {
     archive.release()
+    throw err
   }
 }
 
-async function comicFromArchive(archive: ArchiveHandle, trace?: PrepareTrace): Promise<Prepared> {
+function comicFromArchive(archive: ArchiveHandle): Prepared {
   const sizes = new Map(archive.entries.map((e) => [e.name, e.originalSize]))
   const pages = archive.entries
     .map((e) => e.name)
@@ -360,54 +477,67 @@ async function comicFromArchive(archive: ArchiveHandle, trace?: PrepareTrace): P
 
   if (!pages.length) throw new Error('No pages found in this comic')
 
-  // Same rules as before, applied to declared sizes: an oversized page is
-  // skipped, and past the total budget the rest are dropped.
-  const chosen: string[] = []
+  const shown: { path: string; token: string; mime: string }[] = []
+  const markup: string[] = []
   let budget = 0
-  for (const p of pages) {
+  pages.forEach((p, n) => {
     const size = sizes.get(p) ?? 0
-    if (size > MAX_INLINE_IMAGE_BYTES) continue
-    if (budget + size > MAX_TOTAL_IMAGE_BYTES) break
+    if (size > MAX_COMIC_PAGE_BYTES || budget + size > MAX_COMIC_TOTAL_BYTES) {
+      // Keeps its place and its number, and says why it is empty.
+      markup.push(`<div class="sr-missing">Page ${n + 1} is too large to show</div>`)
+      return
+    }
     budget += size
-    chosen.push(p)
-  }
+    const token = `sr-img-${shown.length}`
+    shown.push({ path: p, token, mime: mimeForImage(p) })
+    markup.push(`<img data-sr-img="${token}" alt="">`)
+  })
 
-  const zip = await archive.unzip(chosen, trace)
+  if (!shown.length) {
+    archive.release()
+    throw new Error('Comic pages were too large to display')
+  }
 
   /*
-   * Pages are referenced by token and streamed as bytes, not embedded.
-   *
-   * A comic is the most image-heavy format the app opens — it is *only*
-   * images — so it benefits most from keeping them out of the HTML. Embedded as
-   * base64 a 40-page comic became a ~50MB string held in the prepared-document
-   * cache and duplicated across the bridge; now the markup is a few kilobytes
-   * and the pages arrive as binary the browser decodes lazily.
-   *
-   * No encoding happens here at all any more, so this loop is cheap and the
-   * per-page worklet hop moved to delivery time.
+   * The archive is released once a pass has fetched every page, as the EPUB
+   * thunks do. A later pass, after a reopen or a WebView restart, still
+   * works: the handle re-parks the archive from disk.
    */
-  const imgs: string[] = []
-  const images: PreparedImage[] = []
-
-  for (const p of chosen) {
-    const entry = zip[p]
-    if (!entry) continue
-
-    const token = `sr-img-${images.length}`
-    images.push({ token, mime: mimeForImage(p), bytes: entry })
-    imgs.push(`<img data-sr-img="${token}" alt="">`)
+  let released = false
+  const streamImages = (): ImageStream => {
+    let cursor = 0
+    return {
+      async next() {
+        if (cursor >= shown.length) return null
+        const batch = shown.slice(cursor, cursor + COMIC_PAGES_PER_FETCH)
+        cursor += batch.length
+        const files = await archive.unzip(batch.map((b) => b.path))
+        const out: PreparedImage[] = []
+        for (const b of batch) {
+          const bytes = files[b.path]
+          // A page that would not decompress stays empty, as a failed decode does.
+          if (bytes) out.push({ token: b.token, mime: b.mime, bytes })
+        }
+        if (cursor >= shown.length && !released) {
+          released = true
+          archive.release()
+        }
+        return out
+      },
+    }
   }
 
-  if (!imgs.length) throw new Error('Comic pages were too large to display')
-
   // `items`: a comic's pages are genuinely discrete, so they are counted
-  // exactly rather than estimated.
+  // exactly rather than estimated. Every page counts, shown or not.
   return {
     format: 'html',
-    content: `<div class="sr-comic">${imgs.join('\n')}</div>`,
+    content: `<div class="sr-comic">${markup.join('\n')}</div>`,
     mode: 'items',
-    totalPages: imgs.length,
-    images,
+    totalPages: pages.length,
+    streamImages,
+    // Zero while the archive is parked on the worker; the whole file when it
+    // fell back to the JS thread. Charged by `prepareCache`, as for an EPUB.
+    retainedBytes: archive.jsBytes || undefined,
   }
 }
 
@@ -628,10 +758,27 @@ async function prepareByFormat(
       return prepareDocx(await readBytes())
 
     case 'xlsx':
-      return prepareSheet(await readBytes())
+      try {
+        return await prepareSheet(await readBytes())
+      } catch (err) {
+        // SheetJS's own words are "File is password-protected".
+        if (err instanceof Error && /password/i.test(err.message)) {
+          throw new Error(`This spreadsheet is password-protected. ${PROTECTED_OFFICE}`)
+        }
+        throw err
+      }
 
-    case 'comic':
-      return await prepareComic(await readBytes(), lane, trace)
+    case 'comic': {
+      // The first read is the open and is timed; later ones are the handle
+      // reloading an evicted archive, and read straight from disk.
+      let first = true
+      const load = (): Promise<Uint8Array> => {
+        if (!first) return target.bytes()
+        first = false
+        return readBytes()
+      }
+      return await prepareComic(load, lane, trace)
+    }
 
     case 'archive':
       return await prepareArchive(await readBytes(), lane, trace)
@@ -646,24 +793,117 @@ async function prepareByFormat(
       // Size is already enforced above, for every format rather than just this
       // branch — which is the bug that check had while it lived only here.
       const readStart = now()
-      const text = await target.text()
+      const decoded = await readText(target, entry.format === 'text')
       trace.read(now() - readStart)
 
-      // A standalone .html file is as untrusted as an EPUB chapter — more so,
-      // since it was very likely saved straight from a web page. Markdown and
-      // plain text are escaped by the viewer's own renderer rather than parsed
-      // as markup, so they do not go through this.
-      const content = entry.format === 'html' ? sanitizeHtml(text) : text
+      if ('encoding' in decoded) {
+        // Legacy-encoded plain text: the viewer decodes it (see `readText`).
+        return {
+          format: 'text',
+          content: decoded.base64,
+          encoding: decoded.encoding,
+          mode: 'paper',
+          totalPages: pagesFromChars(decoded.chars, CHARS_PER_PAGE),
+        }
+      }
+      const text = decoded.text
 
-      // Markdown and plain text are counted on their source characters; HTML on
-      // its visible text only, so markup does not inflate the count.
-      const chars = entry.format === 'html' ? visibleTextLength(content) : content.length
+      if (entry.format === 'markdown') {
+        // Rendered here, so the output is sanitised by both passes like any
+        // other HTML ([AUDIT5 A2](../../../AUDIT5.md)). Pages are still counted
+        // on the source, exactly as before, so no page count moves.
+        return {
+          format: 'html',
+          content: sanitizeHtml(markdownToHtml(text)),
+          mode: 'paper',
+          totalPages: pagesFromChars(text.length, CHARS_PER_PAGE),
+        }
+      }
+
+      if (entry.format === 'html') {
+        // A standalone .html file is as untrusted as an EPUB chapter — more
+        // so, since it was very likely saved straight from a web page. Counted
+        // on its visible text only, so markup does not inflate the count.
+        const content = sanitizeHtml(text)
+        return {
+          format: 'html',
+          content,
+          mode: 'paper',
+          totalPages: pagesFromChars(visibleTextLength(content), CHARS_PER_PAGE),
+        }
+      }
+
+      // Plain text is set with `textContent` in the viewer, never parsed.
       return {
-        format: entry.format === 'markdown' ? 'markdown' : entry.format === 'html' ? 'html' : 'text',
-        content,
+        format: 'text',
+        content: text,
+        // Logs, code and data keep their columns (formats.ts `mono`).
+        mono: isMonospace(entry.storedName) || undefined,
         mode: 'paper',
-        totalPages: pagesFromChars(chars, CHARS_PER_PAGE),
+        totalPages: pagesFromChars(text.length, CHARS_PER_PAGE),
       }
     }
   }
+}
+
+type ReadText =
+  | { text: string }
+  /** Bytes for the viewer to decode, with the label to decode them by. */
+  | { base64: string; encoding: string; chars: number }
+
+/**
+ * A text file's contents, decoded by what it actually is
+ * ([AUDIT5 A4](../../../AUDIT5.md)).
+ *
+ * The fast path is the old one: `File.text()` decodes UTF-8 natively, and
+ * nearly every file is UTF-8. Only when that result shows a wrong guess, i.e.
+ * replacement characters or NULs, are the bytes read and their encoding
+ * detected. So UTF-8 files cost exactly what they did.
+ *
+ * Then:
+ *  - UTF-8 after all (a few bad bytes in a UTF-8 file): the native decode
+ *    stands, replacement characters and all. Nothing better is possible.
+ *  - UTF-16, with or without a byte-order mark: decoded here.
+ *  - A legacy encoding, for plain text (`viewerDecodes`): sent to the viewer,
+ *    whose `TextDecoder` has every encoding Hermes lacks.
+ *  - A legacy encoding for Markdown or HTML: Windows-1252, the superset of
+ *    Latin-1 that the board's snippet also falls back to. Those two are
+ *    converted here, before the viewer sees them, so the viewer cannot decode
+ *    them. That is the remaining gap.
+ */
+async function readText(target: File, viewerDecodes: boolean): Promise<ReadText> {
+  let text: string | null = null
+  try {
+    text = await target.text()
+  } catch {
+    // Some platforms refuse invalid UTF-8 outright; the bytes path handles it.
+  }
+  if (text !== null && !looksMisdecoded(text)) return { text: stripBom(text) }
+
+  const bytes = await target.bytes()
+  const { encoding, bom } = detectEncoding(bytes)
+
+  if (encoding === 'utf-8') {
+    if (text !== null) return { text: stripBom(text) }
+    try {
+      return { text: strFromU8(bytes.subarray(bom)) }
+    } catch {
+      return { text: decodeWindows1252(bytes, bom) }
+    }
+  }
+  if (encoding === 'utf-16le' || encoding === 'utf-16be') {
+    return { text: decodeUtf16(bytes, encoding === 'utf-16le', bom) }
+  }
+  if (encoding === 'windows-1252' || !viewerDecodes) return { text: decodeWindows1252(bytes) }
+
+  return {
+    base64: await toBase64OffThread(bytes),
+    encoding,
+    chars: charCount(bytes, encoding),
+  }
+}
+
+/** Drops a leading byte-order mark, which UTF-8 decoders keep as U+FEFF. */
+function stripBom(text: string): string {
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
 }

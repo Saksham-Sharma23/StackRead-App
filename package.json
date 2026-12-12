@@ -1,6 +1,6 @@
 {
   "name": "stackread",
-  "version": "2.0.0",
+  "version": "2.5.0",
   "license": "UNLICENSED",
   "main": "index.ts",
   "dependencies": {
@@ -13,7 +13,9 @@
     "expo-haptics": "~57.0.2",
     "expo-image": "~57.0.3",
     "expo-image-manipulator": "~57.0.14",
+    "expo-keep-awake": "~57.0.2",
     "expo-navigation-bar": "~57.0.2",
+    "expo-screen-orientation": "~57.0.3",
     "expo-sharing": "~57.0.16",
     "expo-splash-screen": "~57.0.8",
     "expo-sqlite": "~57.0.2",

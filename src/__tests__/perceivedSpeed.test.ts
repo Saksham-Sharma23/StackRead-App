@@ -1031,7 +1031,8 @@ test('the pending-removal timer type describes what is actually stored', () => {
 
 test('Dropdown does not take a theme it never reads', () => {
   const dropdown = source('components/Dropdown.tsx')
-  const reader = source('screens/ReaderScreen.tsx')
+  // Classic's top bar moved into its skin (AUDIT5 E3); the call sites with it.
+  const reader = source('looks/classicReader.tsx')
 
   /*
    * The control is drawn on the reader's translucent black scrim in every
@@ -1276,8 +1277,14 @@ test('search reports the database total, not the size of the page it holds', () 
   )
 
   const body = db.slice(db.indexOf('export function searchFiles'))
+  /*
+   * Since AUDIT5 D4 the MATCH runs on one of two indexes, named by a variable,
+   * so the count is matched as "a count over the same table and MATCH" rather
+   * than by the literal table name.
+   */
   assert.ok(
-    body.includes('count(*)') && body.includes('files_fts MATCH ?'),
+    body.includes('count(*) AS n FROM ${table} WHERE ${table} MATCH ?') &&
+      body.includes("const table = plan.kind === 'trigram' ? 'files_tri' : 'files_fts'"),
     'the total must come from a count over the same MATCH, or it just re-reports the LIMIT',
   )
 

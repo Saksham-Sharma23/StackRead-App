@@ -128,7 +128,8 @@ test('PDFs offer Select text, through the pdfium text module already in the buil
   assert.match(reader, /s\.byFile\[current\.id\]\?\.current \?\? 1/)
 
   const sheet = source('components/PdfTextSheet.tsx')
-  assert.match(sheet, /pageText\(uri, shown\)/)
+  // A protected PDF's password rides along since AUDIT5 A16.
+  assert.match(sheet, /pageText\(uri, shown(, password)?\)/)
   assert.match(sheet, /<Text selectable/, 'the system copy toolbar does the copying')
 })
 

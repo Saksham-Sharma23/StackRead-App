@@ -110,8 +110,9 @@ test('B6: every link tap is intercepted; external ones go to the host, never to 
   assert.ok(/post\(\{ type: 'link', href: href\.slice\(0, 2048\) \}\)/.test(handler))
   assert.ok(/\}, true\);/.test(handler), 'capture phase, so nothing sees the click first')
 
-  const renderer = source('renderers/WebViewRenderer.tsx')
-  const offer = renderer.slice(renderer.indexOf('function offerExternalLink'), renderer.indexOf('function allowOnlyBundledContent'))
+  // Shared with the PDF renderer since AUDIT5 A8, so it lives in its own module.
+  const offer = source('renderers/externalLink.ts')
+  assert.ok(source('renderers/WebViewRenderer.tsx').includes("import { offerExternalLink } from './externalLink'"))
   assert.ok(/if \(!\/\^https\?:\\\/\\\/\/i\.test\(url\)\)/.test(offer), 'only web links may be offered')
   assert.ok(
     offer.indexOf('Alert.alert(') < offer.indexOf('Linking.openURL'),

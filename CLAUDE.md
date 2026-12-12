@@ -376,7 +376,7 @@ src/
                      library · libraryDiff · lifecycle · formats
   store/             Zustand stores; scroll is MMKV, not React
   ui/                theme · motion · perf · openTransition
-  __tests__/         pure logic, Node's own runner — 528 tests
+  __tests__/         pure logic, Node's own runner — 737 tests
 modules/pdf-text/    Expo module bridging pdfium text + search
 modules/incoming-files/  Expo module: files from "Open with" and "Share"
 scripts/             tune-gradle · setup-signing · release-check · dev tools
@@ -431,7 +431,7 @@ lines:
 R0–R6 of [TASKS2.md](TASKS2.md) are complete. [AUDIT4.md](AUDIT4.md) — crash
 paths, data integrity, security, release — has every A–E finding fixed and
 recorded in its status table; **none of it is yet verified on a device**, and
-its device checklist is the next step. 528 tests pass.
+its device checklist is the next step. 737 tests pass.
 
 Still open from TASKS2 **R7 (ship readiness)**: crash reporting (the hook is
 `ui/crashLog.ts`, which already scrubs paths). The root error boundary R7
@@ -454,3 +454,12 @@ Two rules AUDIT4 added that are easy to undo by accident:
 2. **pdfium is leased.** `storage/pdfiumLease.ts` — one document at a time,
    never torn down mid-load. Any new code that mounts `react-native-pdf` takes
    the lease.
+
+And one from AUDIT5 E3:
+
+3. **Classic is a skin.** Screens render chrome through
+   `slots = skin ?? CLASSIC_BOARD` (board, `looks/classicBoard.tsx`) or
+   `CLASSIC_READER` (reader, `looks/classicReader.tsx`), never
+   `skin ? <A/> : <B/>`. A new piece of chrome is a new slot with a Classic
+   implementation, or it gets built twice and fixed once. Keep the reader half
+   out of anything the board imports (startup bundle).

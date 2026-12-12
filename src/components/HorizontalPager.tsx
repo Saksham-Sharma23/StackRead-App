@@ -48,7 +48,8 @@ interface Props {
   index: number
   onIndexChange: (index: number) => void
   /** Single tap on the content, used to toggle the reader chrome. */
-  onTap?: () => void
+  /** A clean tap, with its x in the pager, for the reader's tap zones (AUDIT5 D8). */
+  onTap?: (x: number) => void
   /** True while the scrollbar is being dragged, so paging must stand down. */
   seeking?: boolean
   /** Passed to renderers, which own their own safe-area insets. */
@@ -205,8 +206,8 @@ export function HorizontalPager({
     const tap = Gesture.Tap()
       .maxDuration(250)
       .maxDistance(10)
-      .onEnd(() => {
-        if (onTap) runOnJS(onTap)()
+      .onEnd((e) => {
+        if (onTap) runOnJS(onTap)(e.x)
       })
 
     /**

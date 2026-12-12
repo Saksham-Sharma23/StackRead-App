@@ -14,10 +14,11 @@ export function AddTile({ theme, onPress }: { theme: Theme; onPress: () => void 
   return (
     <AnimatedPressable
       onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel="Add files to this group"
       {...press.pressProps}
       android_ripple={{ color: theme.border }}
       style={[styles.tile, { borderColor: theme.border }, press.animatedStyle]}
-      accessibilityLabel="Add files to this group"
     >
       <View style={styles.inner}>
         <GlyphIcon name="plus" glyph="+" color={theme.fgFaint} size={30} glyphStyle={styles.plus} />

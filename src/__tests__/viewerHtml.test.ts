@@ -94,38 +94,44 @@ test('the viewer reports pinch scale', () => {
   assert.match(js, /type:\s*'scale'/)
 })
 
-test('markdown link targets cannot carry an executable scheme', () => {
-  // Markdown is escaped before rendering, but the link rewriter then builds a
-  // real href out of the escaped text — so the scheme has to be checked where
-  // the attribute is constructed, not before.
+/*
+ * The two Markdown tests that stood here guarded the viewer's own Markdown
+ * renderer. That renderer is gone: Markdown is rendered at prepare time by
+ * `markdown.ts` (AUDIT5 A2), where both of their properties (an executable
+ * link scheme never survives, ordinary links still work) are now pinned, in
+ * markdown.test.ts. What is left to pin here is that the viewer does not
+ * quietly grow a second renderer the native sanitiser would never see.
+ */
+test('the viewer has no Markdown renderer of its own', () => {
   const js = viewerScript()
-  const fns = js.slice(js.indexOf('function escapeHtml'), js.indexOf('function sanitize('))
-  const { renderMarkdown } = new Function(
-    `${fns}; return { renderMarkdown: renderMarkdown };`,
-  )() as { renderMarkdown: (s: string) => string }
-
-  for (const payload of [
-    '[x](javascript:alert(1))',
-    '[x](JaVaScRiPt:alert(1))',
-    '![x](javascript:alert(1))',
-  ]) {
-    assert.doesNotMatch(
-      renderMarkdown(payload).toLowerCase(),
-      /javascript:/,
-      `executable scheme survived: ${payload}`,
-    )
-  }
+  assert.doesNotMatch(js, /function renderMarkdown/)
+  assert.doesNotMatch(js, /format === 'markdown'/)
 })
 
-test('ordinary markdown links still work', () => {
+test('the viewer decodes text the host could not', () => {
+  // AUDIT5 A4. Sliced out of the emitted script, so this runs the code the
+  // WebView runs. Node's TextDecoder is the same WHATWG decoder.
   const js = viewerScript()
-  const fns = js.slice(js.indexOf('function escapeHtml'), js.indexOf('function sanitize('))
-  const { renderMarkdown } = new Function(
-    `${fns}; return { renderMarkdown: renderMarkdown };`,
-  )() as { renderMarkdown: (s: string) => string }
+  const fn = js.slice(js.indexOf('function decodeText'), js.indexOf('function sanitize('))
+  const { decodeText } = new Function(`${fn}; return { decodeText: decodeText };`)() as {
+    decodeText: (b64: string, label: string) => string
+  }
 
-  assert.match(renderMarkdown('[ok](#ch2)'), /href="#ch2"/)
-  assert.match(renderMarkdown('[ok](https://example.com/a)'), /href="https:\/\/example\.com\/a"/)
+  // "Привет" in Windows-1251.
+  const cp1251 = Buffer.from([0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2]).toString('base64')
+  assert.equal(decodeText(cp1251, 'windows-1251'), 'Привет')
+
+  // An unknown label falls back to Windows-1252 rather than throwing.
+  assert.equal(decodeText(Buffer.from('caf\xe9', 'latin1').toString('base64'), 'no-such-encoding'), 'café')
+})
+
+test('plain text takes the reader’s size and line height', () => {
+  // AUDIT5 A3: a font shorthand here overrode both.
+  const html = buildViewerHtml(THEME, 0)
+  const plain = html.slice(html.indexOf('#paper.plain {'), html.indexOf('}', html.indexOf('#paper.plain {')))
+  assert.doesNotMatch(plain, /font:|font-size|line-height/)
+  assert.match(html, /#paper\.plain\.mono,[\s\S]{0,200}font-size: calc\(var\(--sr-font-size\) \* 0\.88\)/)
+  assert.match(viewerScript(), /if \(payload\.mono\) el\.classList\.add\('mono'\)/)
 })
 
 /**

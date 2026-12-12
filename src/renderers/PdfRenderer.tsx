@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   InteractionManager,
   StyleSheet,
-  Text,
   View,
   useWindowDimensions,
   type LayoutChangeEvent,
@@ -30,6 +29,10 @@ import { usePdfSearch } from './usePdfSearch'
 import { acquirePdfium, type PdfiumLease } from '../storage/pdfiumLease'
 import { useTheme } from '../ui/theme'
 import type { RendererProps } from './types'
+import { offerExternalLink } from './externalLink'
+import { PdfPasswordPrompt } from '../components/PdfPasswordPrompt'
+import { ErrorView } from '../components/ErrorView'
+import { forgetPdfPassword, getPdfPassword, isPasswordError, setPdfPassword } from '../store/pdfPasswords'
 
 /**
  * PDF via `react-native-pdf` (pdfium, through AndroidPdfViewer).
@@ -102,6 +105,26 @@ export function PdfRenderer({ file, active, onScaleChange }: RendererProps) {
   const [error, setError] = useState<string | null>(null)
   const [ready, setReady] = useState(false)
 
+  /*
+   * A password-protected PDF ([AUDIT5 A16](../../AUDIT5.md)).
+   *
+   * pdfium refuses to open one without its password, and that refusal used to
+   * be shown as "Couldn't open this PDF" with pdfium's raw message. Now it is
+   * a question: `locked` asks, and each password tried is a new `attempt`,
+   * which is a fresh lease and a fresh native view (the `key`). Reusing the
+   * failed view by changing its `password` prop would reload it in place,
+   * with a lease already marked settled, which is the mid-load teardown
+   * AUDIT4 A8 exists to prevent.
+   *
+   * Seeded from this session's store, so a document opened once is not asked
+   * for again when the user swipes away and back.
+   */
+  const [password, setPassword] = useState<string | undefined>(() => getPdfPassword(file.id))
+  const passwordRef = useRef(password)
+  passwordRef.current = password
+  const [locked, setLocked] = useState<'open' | 'ask' | 'wrong'>('open')
+  const [attempt, setAttempt] = useState(0)
+
   // Restored once, on mount. Re-reading later would fight the user's scrolling.
   const initialPage = useRef(Math.max(1, Math.round(getScroll(file.id)) || 1)).current
 
@@ -140,6 +163,8 @@ export function PdfRenderer({ file, active, onScaleChange }: RendererProps) {
 
   useEffect(() => {
     let gone = false
+    // A new attempt mounts its view only once it holds its own lease.
+    setLeased(false)
     void acquirePdfium(`reader:${file.id}`).then((lease) => {
       if (gone) {
         lease.release()
@@ -153,7 +178,7 @@ export function PdfRenderer({ file, active, onScaleChange }: RendererProps) {
       leaseRef.current?.release()
       leaseRef.current = null
     }
-  }, [file.id])
+  }, [file.id, attempt])
 
   /*
    * The instant-open preview: a frame this document showed before, at this
@@ -400,6 +425,8 @@ export function PdfRenderer({ file, active, onScaleChange }: RendererProps) {
   const captureResumeFrame = useCallback(
     async (position: PdfPosition, token: number) => {
       if (token !== captureToken.current || !activeRef.current || !previewGoneRef.current) return
+      // Never a picture of a protected document's page: see `handleLoadComplete`.
+      if (passwordRef.current) return
       if (!pdfViewRef.current) return
       if (existingResumePreview(file.id, position.width, position.height, position.offset)) return
       try {
@@ -453,10 +480,42 @@ export function PdfRenderer({ file, active, onScaleChange }: RendererProps) {
 
   const handleScaleChanged = useCallback((s: number) => onScaleChange?.(s), [onScaleChange])
 
-  const handleError = useCallback((e: unknown) => {
-    // A document that failed to load is not loading; nothing to wait for.
-    leaseRef.current?.markSettled()
-    setError(String(e))
+  /*
+   * Only the file on screen may offer a link. The pager keeps neighbours
+   * mounted, and a link prompt must come from what the user is looking at.
+   */
+  const activeLinkRef = useRef(active)
+  activeLinkRef.current = active
+  const handlePressLink = useCallback((url: string) => {
+    if (activeLinkRef.current) offerExternalLink(url)
+  }, [])
+
+  const handleError = useCallback(
+    (e: unknown) => {
+      // A document that failed to load is not loading; nothing to wait for.
+      leaseRef.current?.markSettled()
+      if (isPasswordError(e)) {
+        /*
+         * Asked for, not failed (AUDIT5 A16). Nothing is open now, so the
+         * lease goes back; the next attempt takes a new one. A password that
+         * was tried and refused is forgotten, so it is not offered again.
+         */
+        leaseRef.current?.release()
+        leaseRef.current = null
+        const tried = passwordRef.current
+        if (tried) forgetPdfPassword(file.id)
+        setLocked(tried ? 'wrong' : 'ask')
+        return
+      }
+      setError(String(e))
+    },
+    [file.id],
+  )
+
+  const handlePassword = useCallback((value: string) => {
+    setPassword(value)
+    setLocked('open')
+    setAttempt((n) => n + 1)
   }, [])
 
   // The loading state is ours (the preview, or `LoadingCover`), so the
@@ -473,17 +532,43 @@ export function PdfRenderer({ file, active, onScaleChange }: RendererProps) {
         pdfRef.current?.setPage(pendingJump.current)
         pendingJump.current = null
       }
+      const usedPassword = passwordRef.current
+      if (usedPassword) {
+        // It opened: remembered for the session, so search, the text view
+        // and the next mount of this file use it (store/pdfPasswords.ts).
+        setPdfPassword(file.id, usedPassword)
+        /*
+         * And no cover or preview. Both are pictures of a page, written to
+         * disk unencrypted, and the cover is shown on the board: a protected
+         * bank statement would display its first page to anyone who picks up
+         * the phone.
+         */
+        return
+      }
       if (activeRef.current) captureFirstFrame(size)
     },
     [file.id, initialPage, report, captureFirstFrame, markSettled],
   )
 
-  if (error) {
+  if (locked !== 'open') {
     return (
-      <View style={[styles.center, { backgroundColor: theme.bg }]}>
-        <Text style={[styles.errTitle, { color: theme.fg }]}>Couldn’t open this PDF</Text>
-        <Text style={[styles.errBody, { color: theme.fgDim }]}>{error}</Text>
-      </View>
+      <PdfPasswordPrompt theme={theme} wrong={locked === 'wrong'} focus={active} onSubmit={handlePassword} />
+    )
+  }
+
+  if (error) {
+    // Plain words and a way forward (AUDIT5 D6). Retrying is a new attempt:
+    // a fresh lease and a fresh native view, as for a password.
+    return (
+      <ErrorView
+        theme={theme}
+        file={file}
+        message={error}
+        onRetry={() => {
+          setError(null)
+          setAttempt((n) => n + 1)
+        }}
+      />
     )
   }
 
@@ -497,8 +582,11 @@ export function PdfRenderer({ file, active, onScaleChange }: RendererProps) {
     >
       {leased && (
         <Pdf
+          // One native view per attempt: see `locked` above.
+          key={attempt}
           ref={pdfRef}
           source={source}
+          password={password ?? ''}
           // The initial page only. Later jumps use `setPage` — see the header.
           page={initialPage}
           // And the exact spot on it, when known. -1 is "none" to the patched view.
@@ -508,6 +596,13 @@ export function PdfRenderer({ file, active, onScaleChange }: RendererProps) {
           onPageChanged={handlePageChanged}
           onScaleChanged={handleScaleChanged}
           onError={handleError}
+          /*
+           * Web links in the document ([AUDIT5 A8](../../AUDIT5.md)). The view
+           * jumps to in-document links itself and reports only URIs here; the
+           * library's default for these does nothing, so a paper's references
+           * and DOIs could not be followed. Same prompt as the WebView's.
+           */
+          onPressLink={handlePressLink}
           minScale={1}
           maxScale={5}
           // Continuous vertical scroll through the whole document, the way Drive

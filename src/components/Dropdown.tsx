@@ -60,6 +60,9 @@ export function Dropdown({
       <AnimatedPressable
         onPress={onPress}
         disabled={disabled}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityState={{ disabled: Boolean(disabled) }}
         {...press.pressProps}
         android_ripple={{ color: 'rgba(255,255,255,0.12)' }}
         style={[styles.field, { opacity: disabled ? 0.45 : 1 }, tint]}

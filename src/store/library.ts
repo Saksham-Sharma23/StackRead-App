@@ -3,9 +3,11 @@ import { nanoid } from 'nanoid/non-secure'
 
 import type { FileEntry, Group, Library } from '../types'
 import { loadLibrary, scheduleSave } from '../storage/library'
-import { schedulePruneOrphans } from '../storage/files'
+import { schedulePruneOrphans, scheduleSizeBackfill } from '../storage/files'
 import { resetAllCaches } from '../storage/lifecycle'
 import { dropIds, oneId } from './derived'
+import { moveToTarget } from './reorder'
+import { naturalCompare } from '../storage/bulkImportRules'
 import { noteHydrate, now } from '../ui/perf'
 
 /**
@@ -80,6 +82,15 @@ interface LibraryState {
 
   addGroup: (title?: string) => string
   renameGroup: (groupId: string, title: string) => void
+  /** Moves a group one row up (-1) or down (+1) on the board (AUDIT5 D2). */
+  moveGroup: (groupId: string, delta: -1 | 1) => void
+  /**
+   * Renames a file. The display name only: the file on disk keeps its
+   * generated name, and its type comes from that (AUDIT5 D1, E1).
+   */
+  renameFile: (fileId: string, name: string) => void
+  /** Reorders a group by name (natural order) or by date added, newest first. */
+  sortGroup: (groupId: string, by: 'name' | 'added') => void
   removeGroup: (groupId: string) => void
   /**
    * Puts a removed group back, keeping its id and its place on the board.
@@ -93,8 +104,16 @@ interface LibraryState {
   addFiles: (entries: FileEntry[]) => void
   removeFile: (fileId: string) => void
   moveFileToGroup: (fileId: string, groupId: string) => void
-  reorderWithinGroup: (groupId: string, fromIndex: number, toIndex: number) => void
+  /**
+   * Moves a file to where another file of the same group is.
+   *
+   * By id, not index: the row's indices count only visible files, and the
+   * stored order also holds files in their undo window ([AUDIT5 A5](../../AUDIT5.md)).
+   */
+  reorderWithinGroup: (groupId: string, fileId: string, targetId: string) => void
   setThumb: (fileId: string, thumb: string, thumbhash?: string) => void
+  /** Fills in `size` on entries that have none; see `scheduleSizeBackfill`. */
+  recordSizes: (sizes: Record<string, number>) => void
 }
 
 let loadPromise: Promise<void> | null = null
@@ -232,6 +251,13 @@ export const useLibrary = create<LibraryState>((set, get) => ({
        */
       schedulePruneOrphans(() => Object.values(useLibrary.getState().filesById))
 
+      // Sizes for entries imported before `size` was recorded (AUDIT5 A13).
+      // After `set`, for the same reason as the prune above.
+      scheduleSizeBackfill(
+        () => Object.values(useLibrary.getState().filesById),
+        (sizes) => useLibrary.getState().recordSizes(sizes),
+      )
+
       // Persist only if we invented the starter group, so a plain read is not a write.
       if (!lib.groups.length) persist({ groups, filesById, groupOrder })
     })()
@@ -281,6 +307,45 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       persist({ groups, filesById: s.filesById, groupOrder: s.groupOrder })
       // Only `groups` changes, so rows keyed on `groupOrder` do not re-render.
       return { groups }
+    }),
+
+  moveGroup: (groupId, delta) =>
+    set((s) => {
+      const sorted = [...s.groups].sort((a, b) => a.order - b.order)
+      const from = sorted.findIndex((g) => g.id === groupId)
+      const to = from + delta
+      if (from < 0 || to < 0 || to >= sorted.length) return {}
+      ;[sorted[from], sorted[to]] = [sorted[to], sorted[from]]
+      const groups = sorted.map((g, i) => ({ ...g, order: i }))
+      persist({ groups, filesById: s.filesById, groupOrder: s.groupOrder })
+      return { groups }
+    }),
+
+  renameFile: (fileId, name) =>
+    set((s) => {
+      const entry = s.filesById[fileId]
+      const next = name.trim()
+      if (!entry || !next || next === entry.name) return {}
+      const filesById = { ...s.filesById, [fileId]: { ...entry, name: next } }
+      // The search index follows through its triggers (db.ts).
+      persist({ groups: s.groups, filesById, groupOrder: s.groupOrder })
+      return { filesById }
+    }),
+
+  sortGroup: (groupId, by) =>
+    set((s) => {
+      const current = s.groupOrder[groupId]
+      if (!current || current.length < 2) return {}
+      const sorted = [...current].sort((a, b) => {
+        const fa = s.filesById[a]
+        const fb = s.filesById[b]
+        if (!fa || !fb) return 0
+        return by === 'name' ? naturalCompare(fa.name, fb.name) : (fb.addedAt ?? 0) - (fa.addedAt ?? 0)
+      })
+      if (sorted.every((id, i) => id === current[i])) return {}
+      const groupOrder = { ...s.groupOrder, [groupId]: sorted }
+      persist({ groups: s.groups, filesById: s.filesById, groupOrder })
+      return { groupOrder }
     }),
 
   removeGroup: (groupId) =>
@@ -441,24 +506,35 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       return { filesById, groupOrder }
     }),
 
-  reorderWithinGroup: (groupId, fromIndex, toIndex) =>
+  reorderWithinGroup: (groupId, fileId, targetId) =>
     set((s) => {
-      if (fromIndex === toIndex) return {}
-
       const current = s.groupOrder[groupId]
       if (!current) return {}
-      if (fromIndex < 0 || fromIndex >= current.length) return {}
-      if (toIndex < 0 || toIndex >= current.length) return {}
 
       // One array rewritten. Previously this rebuilt every entry in the
       // library to renumber `orderInGroup`.
-      const reordered = [...current]
-      const [moved] = reordered.splice(fromIndex, 1)
-      reordered.splice(toIndex, 0, moved)
+      const reordered = moveToTarget(current, fileId, targetId)
+      if (!reordered) return {}
 
       const groupOrder = { ...s.groupOrder, [groupId]: reordered }
       persist({ groups: s.groups, filesById: s.filesById, groupOrder })
       return { groupOrder }
+    }),
+
+  recordSizes: (sizes) =>
+    set((s) => {
+      let filesById: Record<string, FileEntry> | null = null
+      for (const [id, size] of Object.entries(sizes)) {
+        const entry = s.filesById[id]
+        // Never over a size already known: the entry may have been replaced
+        // (a restore) while the walk ran.
+        if (!entry || entry.size !== undefined) continue
+        filesById ??= { ...s.filesById }
+        filesById[id] = { ...entry, size }
+      }
+      if (!filesById) return {}
+      persist({ groups: s.groups, filesById, groupOrder: s.groupOrder })
+      return { filesById }
     }),
 
   setThumb: (fileId, thumb, thumbhash) =>

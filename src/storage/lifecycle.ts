@@ -13,6 +13,7 @@ import { resetThumbnailAttempt, resetAllThumbnailAttempts } from './thumbs'
 import { forgetSnippet, clearSnippets } from '../components/useSnippet'
 import { forgetPreviews, clearPreviews } from './pdfPreview'
 import { forgetShownProgress, clearShownProgress } from '../looks/shownProgress'
+import { forgetPdfPassword, clearPdfPasswords } from '../store/pdfPasswords'
 
 /**
  * The one place that knows when a `file.id` stops being valid.
@@ -113,6 +114,8 @@ export function forgetFileEverywhere(fileId: string): void {
   forgetPreviews(fileId)
   // What a look card last showed as progress (looks/shownProgress.ts).
   forgetShownProgress(fileId)
+  // A protected PDF's password, held for the session (store/pdfPasswords.ts).
+  forgetPdfPassword(fileId)
   /*
    * Reading position, chapters and search results for this id.
    *
@@ -161,6 +164,9 @@ export function resetAllCaches(): void {
   clearSnippets()
   clearPreviews()
   clearShownProgress()
+  // A restore keeps ids but may change their files; a remembered password
+  // must not be offered to a different document.
+  clearPdfPasswords()
   forgetAllScroll()
   /*
    * The two id-keyed stores, cleared wholesale.

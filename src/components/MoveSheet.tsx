@@ -47,6 +47,8 @@ interface Props {
   visible: boolean
   /** The file being moved, or null when the sheet is closed. */
   file: FileEntry | null
+  /** Shown instead of the file's name: "3 files" for a multi-select move (AUDIT5 D1). */
+  subtitle?: string
   groups: Group[]
   /** Group id to the first few files in it, for the preview strip. */
   previews: Record<string, FileEntry[]>
@@ -140,7 +142,7 @@ function Destination({
                   transition={120}
                 />
               ) : (
-                <View style={[styles.chipBadge, { backgroundColor: badgeOf(entry.name).color }]} />
+                <View style={[styles.chipBadge, { backgroundColor: badgeOf(entry.storedName).color }]} />
               )}
             </View>
           ))
@@ -233,6 +235,7 @@ function MoveSheetWithPreviews(props: Omit<Props, 'previews'>) {
 export function MoveSheet({
   visible,
   file,
+  subtitle,
   groups,
   previews,
   counts,
@@ -245,7 +248,7 @@ export function MoveSheet({
       <Text style={[styles.sheetTitle, { color: theme.fg }]}>Move to group</Text>
       {file && (
         <Text numberOfLines={1} style={[styles.sheetSub, { color: theme.fgDim }]}>
-          {file.name}
+          {subtitle ?? file.name}
         </Text>
       )}
 

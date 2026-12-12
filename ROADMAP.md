@@ -16,7 +16,7 @@ S (a day or less), M (a few days), L (a week or more).
 | ☐ | Feature | Tier | Effort | Notes |
 |---|---|---|---|---|
 | ☑ | **"Open with" / "Share to StackRead"** | Free | M | Done 2026-10-11, not yet tested on a device: intent filters in `app.config.js`, `modules/incoming-files`, `storage/incoming.ts`. Files land in an "Opened files" group and open; duplicates open the existing copy. |
-| ☐ | **Password-protected PDFs** | Free | S | `react-native-pdf` takes a `password` prop, but nothing asks for one. Detect the "Password required" error in `PdfRenderer`, show a prompt, and remount with the password. Never store it. |
+| ☑ | **Password-protected PDFs** | Free | S | Done 2026-12-12, not yet tested on a device (AUDIT5 A16). `PdfRenderer` asks in place of the page and retries with a fresh lease. The password is held in memory for the session only (`store/pdfPasswords.ts`). Search and the text view use it; the `pdf-text` part needs a native rebuild. No cover or preview is captured for a protected file. Protected Word/Excel files now say so; unlocking them is not supported. |
 | ☐ | **Visible search matches in PDFs** | Free | M | WebView formats highlight matches (`mark.sr-hit`). PDF search only counts matches and jumps to the page. Get match rectangles from `modules/pdf-text` and draw them over the page. PLAN.md §2.2. |
 | ☐ | **"Continue reading" shelf** | Free | S | A row at the top of the board with files in progress. Progress (`progressKey`) and positions are already stored; this needs a last-opened timestamp. |
 | ☐ | **Files deleted outside the app** | Free | S | A missing file's card only fails when opened (AUDIT3). Check existence on launch, alongside the prune, and offer to remove the card. |

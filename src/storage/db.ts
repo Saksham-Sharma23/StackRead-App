@@ -1,3 +1,4 @@
+import { containsPattern, planSearch } from './searchQuery'
 import { openDatabaseSync, type SQLiteDatabase } from 'expo-sqlite'
 
 import type { FileEntry, Library } from '../types'
@@ -77,6 +78,13 @@ const FTS_INDEX_VERSION = '2'
 const MIGRATED_KEY = 'migratedFromJson'
 
 let db: SQLiteDatabase | null = null
+
+/**
+ * Whether the trigram name index exists (AUDIT5 D4). False when this SQLite
+ * build has no trigram tokenizer (it arrived in 3.34); search then keeps the
+ * word-prefix index alone, as before.
+ */
+let trigramReady = false
 
 /** Row shape as stored. `null` rather than `undefined`, which is what SQLite returns. */
 interface FileRow {
@@ -249,6 +257,53 @@ export function getDb(): SQLiteDatabase {
     console.warn('[stackread] could not build the search index', err)
   }
 
+  /*
+   * A second name index, by trigrams (AUDIT5 D4).
+   *
+   * The word index matches whole words by prefix, so "book" missed "Handbook"
+   * and part of a Chinese or Japanese name, which `unicode61` treats as one
+   * token, matched nothing. A trigram index matches any three-character
+   * substring in any script.
+   *
+   * Created apart from the main schema, in its own try, with its triggers in
+   * the same statement batch: if the tokenizer is missing the table is not
+   * created, and neither are the triggers. Triggers pointing at a missing
+   * table would make every write to `files` fail. `remove_diacritics` (3.45)
+   * keeps "resume" finding "résumé" as the word index does; an older SQLite
+   * gets plain trigrams.
+   */
+  for (const tokenize of ['trigram remove_diacritics 1', 'trigram']) {
+    try {
+      opened.execSync(`
+        CREATE VIRTUAL TABLE IF NOT EXISTS files_tri USING fts5(
+          name,
+          content = files,
+          content_rowid = rowid,
+          tokenize = "${tokenize}"
+        );
+        CREATE TRIGGER IF NOT EXISTS files_tri_insert AFTER INSERT ON files BEGIN
+          INSERT INTO files_tri (rowid, name) VALUES (new.rowid, new.name);
+        END;
+        CREATE TRIGGER IF NOT EXISTS files_tri_delete AFTER DELETE ON files BEGIN
+          INSERT INTO files_tri (files_tri, rowid, name) VALUES ('delete', old.rowid, old.name);
+        END;
+        CREATE TRIGGER IF NOT EXISTS files_tri_update AFTER UPDATE ON files BEGIN
+          INSERT INTO files_tri (files_tri, rowid, name) VALUES ('delete', old.rowid, old.name);
+          INSERT INTO files_tri (rowid, name) VALUES (new.rowid, new.name);
+        END;
+      `)
+      if (getMetaFrom(opened, 'triBuilt') !== '1') {
+        // Fills it for a library that predates it; triggers cover writes after.
+        opened.execSync("INSERT INTO files_tri (files_tri) VALUES ('rebuild')")
+        opened.runSync('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', ['triBuilt', '1'])
+      }
+      trigramReady = true
+      break
+    } catch (err) {
+      if (tokenize === 'trigram') console.warn('[stackread] no trigram index; substring search is off', err)
+    }
+  }
+
   opened.runSync('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', [
     'schemaVersion',
     String(SCHEMA_VERSION),
@@ -378,47 +433,74 @@ export interface SearchPage {
 }
 
 export function searchFiles(query: string, limit = 50): SearchPage {
-  const terms = query
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    // A double quote is the one character that can still escape the quoting
-    // below; doubling it is how SQLite escapes a quote inside a quoted string.
-    .map((t) => t.replace(/"/g, '""'))
+  // Opened first: whether the trigram index exists is learned on open. A
+  // database that will not open is no results, never a broken keystroke.
+  let database: SQLiteDatabase
+  try {
+    database = getDb()
+  } catch {
+    return EMPTY_PAGE
+  }
+  const plan = planSearch(query, trigramReady)
+  if (plan.kind === 'none') return EMPTY_PAGE
 
-  if (!terms.length) return EMPTY_PAGE
-
-  const match = terms
-    .map((t, i) => (i === terms.length - 1 ? `"${t}"*` : `"${t}"`))
-    .join(' ')
+  const COLUMNS =
+    'f.id, f.name, f.storedName, f.format, f.groupId, f.orderInGroup,' +
+    ' f.lastScroll, f.lastProgress, f.thumb, f.thumbhash, f.size, f.addedAt'
 
   try {
-    const rows = getDb().getAllSync<FileRow>(
-      'SELECT f.id, f.name, f.storedName, f.format, f.groupId, f.orderInGroup,' +
-        ' f.lastScroll, f.lastProgress, f.thumb, f.thumbhash, f.size, f.addedAt' +
-        ' FROM files_fts JOIN files f ON f.rowid = files_fts.rowid' +
-        ' WHERE files_fts MATCH ? ORDER BY rank LIMIT ?',
-      [match, limit],
-    )
-    /*
-     * The count is a second query, not `rows.length`.
-     *
-     * FTS5 has no windowed total, and `rows` is bounded by the same `LIMIT`
-     * whose effect the count exists to describe — reading it would report
-     * "50 of 50" for every library with more than fifty matches, which is the
-     * exact misreport this replaces.
-     *
-     * It is a `count(*)` over the same MATCH, so it answers from the same
-     * index without materialising or ranking a single row: the cost is
-     * traversing the posting lists, not building result objects. Ranking is
-     * what makes the first query expensive, and this one does not rank.
-     */
-    const counted = getDb().getFirstSync<{ n: number }>(
-      'SELECT count(*) AS n FROM files_fts WHERE files_fts MATCH ?',
-      [match],
-    )
+    let rows: FileRow[]
+    let total: number
+    if (plan.kind === 'like') {
+      rows = database.getAllSync<FileRow>(
+        `SELECT ${COLUMNS} FROM files f WHERE f.name LIKE ? ESCAPE '\\' ORDER BY f.name LIMIT ?`,
+        [plan.pattern, limit],
+      )
+      total =
+        database.getFirstSync<{ n: number }>("SELECT count(*) AS n FROM files WHERE name LIKE ? ESCAPE '\\'", [
+          plan.pattern,
+        ])?.n ?? rows.length
+    } else {
+      const table = plan.kind === 'trigram' ? 'files_tri' : 'files_fts'
+      rows = database.getAllSync<FileRow>(
+        `SELECT ${COLUMNS} FROM ${table} JOIN files f ON f.rowid = ${table}.rowid` +
+          ` WHERE ${table} MATCH ? ORDER BY rank LIMIT ?`,
+        [plan.match, limit],
+      )
+      /*
+       * The count is a second query, not `rows.length`.
+       *
+       * FTS5 has no windowed total, and `rows` is bounded by the same `LIMIT`
+       * whose effect the count exists to describe — reading it would report
+       * "50 of 50" for every library with more than fifty matches. A
+       * `count(*)` over the same MATCH answers from the index without ranking.
+       */
+      total =
+        database.getFirstSync<{ n: number }>(`SELECT count(*) AS n FROM ${table} WHERE ${table} MATCH ?`, [plan.match])
+          ?.n ?? rows.length
+    }
 
-    return { files: rows.map(toEntry), total: counted?.n ?? rows.length }
+    /*
+     * And files whose group's title matches (AUDIT5 D4): searching "thesis"
+     * finds the papers in the "Thesis refs" row even when no file name says
+     * so. After the name matches, in board order, without repeating any.
+     */
+    const seen = new Set(rows.map((r) => r.id))
+    if (rows.length < limit) {
+      const byGroup = database.getAllSync<FileRow>(
+        `SELECT ${COLUMNS} FROM files f JOIN groups g ON g.id = f.groupId` +
+          ` WHERE g.title LIKE ? ESCAPE '\\' ORDER BY g.sortOrder, f.orderInGroup LIMIT ?`,
+        [containsPattern(query), limit],
+      )
+      for (const row of byGroup) {
+        if (seen.has(row.id)) continue
+        seen.add(row.id)
+        total += 1
+        if (rows.length < limit) rows.push(row)
+      }
+    }
+
+    return { files: rows.map(toEntry), total }
   } catch (err) {
     /*
      * A malformed match expression is a user typing, not a bug.

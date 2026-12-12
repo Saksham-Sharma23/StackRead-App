@@ -1,4 +1,5 @@
 import { memo, useEffect } from 'react'
+import { cardLabel } from '../components/cardLabel'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import Animated, { useAnimatedStyle, useSharedValue, withDelay, withSequence, withTiming } from 'react-native-reanimated'
 import { Image } from 'expo-image'
@@ -219,10 +220,12 @@ export function makeLayout(spec: LookSpec): Skin {
         <AnimatedPressable
           ref={c.ref}
           onPress={c.open}
+          accessibilityRole="button"
+          accessibilityLabel={cardLabel(c.format, c.file.name, c.progress)}
+          accessibilityHint="Opens the file. The options button beside it has more."
           {...press.pressProps}
           android_ripple={{ color: theme.border }}
           style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }, press.animatedStyle]}
-          accessibilityLabel={c.title}
         >
           <Text style={[styles.no, { color: theme.fgFaint }]}>{positionLabel(index)}</Text>
           {c.file.thumb ? (
@@ -270,7 +273,7 @@ export function makeLayout(spec: LookSpec): Skin {
 
   function AddTile({ theme, onPress }: { theme: Theme; onPress: () => void }) {
     return (
-      <Pressable onPress={onPress} style={[styles.addTile, { borderColor: theme.border }]} accessibilityLabel="Add files to this group">
+      <Pressable onPress={onPress} style={[styles.addTile, { borderColor: theme.border }]} accessibilityRole="button" accessibilityLabel="Add files to this group">
         <Icon name="plus" size={22} color={theme.fgFaint} />
         <Text style={[styles.addText, { color: theme.fgFaint }]}>Add files</Text>
       </Pressable>

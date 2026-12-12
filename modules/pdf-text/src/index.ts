@@ -28,13 +28,18 @@ interface NativeHit {
   rects: SearchRect[]
 }
 
+/*
+ * `password` opens a protected PDF (AUDIT5 A16). It is a trailing nullable
+ * argument, or an option for `search`, and is passed only when there is one,
+ * so a call for an ordinary PDF is the same call an older binary expects.
+ */
 interface NativeModule {
-  extractText(uri: string): Promise<{ text: string; pageCount: number; pageStarts: number[] }>
-  pageText(uri: string, page: number): Promise<string>
+  extractText(uri: string, password?: string): Promise<{ text: string; pageCount: number; pageStarts: number[] }>
+  pageText(uri: string, page: number, password?: string): Promise<string>
   search(
     uri: string,
     query: string,
-    options?: { matchCase?: boolean; wholeWord?: boolean; limit?: number },
+    options?: { matchCase?: boolean; wholeWord?: boolean; limit?: number; password?: string },
   ): Promise<{ hits: NativeHit[]; truncated: boolean }>
 }
 
@@ -59,15 +64,16 @@ export function isAvailable(): boolean {
  */
 export async function extractText(
   uri: string,
+  password?: string,
 ): Promise<{ text: string; pageCount: number; pageStarts: number[] }> {
   if (!native) throw new Error('PDF text extraction is not available in this build')
-  return native.extractText(uri)
+  return password ? native.extractText(uri, password) : native.extractText(uri)
 }
 
-/** Text of one page, 1-based. */
-export async function pageText(uri: string, page: number): Promise<string> {
+/** Text of one page, 1-based. `password` for a protected PDF. */
+export async function pageText(uri: string, page: number, password?: string): Promise<string> {
   if (!native) throw new Error('PDF text extraction is not available in this build')
-  return native.pageText(uri, page)
+  return password ? native.pageText(uri, page, password) : native.pageText(uri, page)
 }
 
 /**
@@ -82,6 +88,7 @@ export async function search(
   uri: string,
   fileId: string,
   query: SearchQuery,
+  password?: string,
 ): Promise<SearchResult> {
   if (!native) return { hits: [], truncated: false }
   if (!query.text) return { hits: [], truncated: false }
@@ -90,6 +97,7 @@ export async function search(
     matchCase: query.matchCase,
     wholeWord: query.wholeWord,
     limit: query.limit,
+    ...(password ? { password } : {}),
   })
 
   const hits: SearchHit[] = result.hits.map((hit) => ({

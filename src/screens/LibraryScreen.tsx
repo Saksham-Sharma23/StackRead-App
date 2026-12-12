@@ -2,6 +2,8 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
+  InteractionManager,
   Pressable,
   FlatList,
   StyleSheet,
@@ -17,8 +19,13 @@ import { importFiles } from '../storage/files'
 import { summaryMessage, type BulkImportSummary } from '../storage/bulkImportRules'
 import type { ImportControl } from '../storage/bulkImport'
 import { searchFiles, type SearchPage } from '../storage/db'
-import { exportLibrary, importLibraryArchive } from '../storage/backup'
+import { discardOldExports, discardPickedBackup, exportLibrary, importLibraryArchive } from '../storage/backup'
 import { snapshotLibrary, useLibrary } from '../store/library'
+import { useSelection } from '../store/selection'
+import { forgetFile, getProgress, setProgress } from '../store/scroll'
+import { shareLibraryFile } from '../storage/shareFile'
+import { badgeOf, formatBytes } from '../storage/formats'
+import { TextPromptSheet } from '../components/TextPromptSheet'
 import { usePendingRemoval } from '../store/pendingRemoval'
 import { openTarget, visibleResults } from '../store/searchTarget'
 import {
@@ -28,16 +35,14 @@ import {
 } from '../store/selectors'
 import { setVisibleGroups, useBoardActivity } from '../store/boardActivity'
 import { GroupRow } from '../components/GroupRow'
-import { ActionSheet, type SheetAction } from '../components/ActionSheet'
+import type { SheetAction } from '../components/ActionSheet'
 import { UndoToasts } from '../components/UndoToast'
 import { NavBarScrim } from '../components/NavBarScrim'
-import { LibrarySearch } from '../components/LibrarySearch'
 import { MoveSheetContainer } from '../components/MoveSheet'
-import { EmptyBoard } from '../components/EmptyBoard'
-import { GlyphIcon } from '../components/GlyphIcon'
 import { CardPreview } from '../components/CardPreview'
 import { useTheme } from '../ui/theme'
 import { LOOK_CHOICES, useSkin } from '../looks/registry'
+import { CLASSIC_BOARD } from '../looks/classicBoard'
 
 /** Appearance (look, colours, reading font), loaded on first open — see its header. */
 const AppearanceScreen = lazy(() => import('./AppearanceScreen'))
@@ -61,14 +66,36 @@ import { useAppearance } from '../store/appearance'
  * on a cold start before anything is interactive.
  */
 
+/** Up to six names, one per line, then an ellipsis. */
+function listed(names: string[]): string {
+  return names.slice(0, 6).join('\n') + (names.length > 6 ? '\n…' : '')
+}
+
+/**
+ * What a file is, where, and how far into it the reader is (AUDIT5 D1).
+ * An alert, because it is read once and dismissed, and every look has one.
+ */
+function showFileInfo(file: FileEntry): void {
+  const group = useLibrary.getState().groups.find((g) => g.id === file.groupId)
+  const progress = Math.round(getProgress(file.id))
+  const lines = [
+    `Type: ${badgeOf(file.storedName).label}`,
+    `Size: ${formatBytes(file.size)}`,
+    file.addedAt ? `Added: ${new Date(file.addedAt).toLocaleDateString()}` : '',
+    group ? `Group: ${group.title}` : '',
+    `Read: ${progress >= 100 ? 'finished' : progress > 0 ? `${progress}%` : 'not started'}`,
+  ].filter(Boolean)
+  Alert.alert(file.name, lines.join('\n'))
+}
+
 /**
  * Files below which the search field is hidden.
  *
- * The board is a visual index, and at a handful of files it is a better one
- * than a text field. Search earns its place only once scrolling stops being a
- * reliable way to find something.
+ * One: shown as soon as there is anything to find (AUDIT5 D4). It was twelve,
+ * on the reasoning that a small board is its own index, but a search field
+ * that appears only later is one people never learn is there.
  */
-const SEARCH_THRESHOLD = 12
+const SEARCH_THRESHOLD = 1
 
 /**
  * How long the search field waits before querying.
@@ -112,6 +139,8 @@ type SheetState =
   | { kind: 'none' }
   | { kind: 'file'; file: FileEntry }
   | { kind: 'move'; file: FileEntry }
+  /** Several selected files at once (AUDIT5 D1). */
+  | { kind: 'moveMany'; ids: string[] }
   | { kind: 'group'; group: Group }
   | { kind: 'settings' }
   | { kind: 'newGroup' }
@@ -143,8 +172,14 @@ export function LibraryScreen({
    * (looks/sheets.tsx). In Classic these are exactly ActionSheet and
    * LibrarySearch.
    */
-  const Sheet = skin?.Sheet ?? ActionSheet
-  const Search = skin?.Search ?? LibrarySearch
+  /*
+   * Every board slot, from the look or from Classic's own skin (AUDIT5 E3).
+   * `skin` stays for what is genuinely look-only (a sheet's subtitle); the
+   * structure renders through `slots`, so it exists once.
+   */
+  const slots = skin ?? CLASSIC_BOARD
+  const Sheet = slots.Sheet
+  const Search = slots.Search
   const storedLook = useAppearance((s) => s.look)
 
   const load = useLibrary((s) => s.load)
@@ -284,6 +319,18 @@ export function LibraryScreen({
   useEffect(() => () => setBoardBusy(false), [setBoardBusy])
 
   /*
+   * Back does nothing while an import, backup or restore runs
+   * ([AUDIT5 A7](../../AUDIT5.md)). The overlay below takes every touch, and
+   * back is the one way past it: on the board it sends the app to the
+   * background mid-operation. A bulk import has its own Cancel.
+   */
+  useEffect(() => {
+    if (!importing && busy === null) return
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => true)
+    return () => sub.remove()
+  }, [importing, busy])
+
+  /*
    * The file the move sheet is acting on, held outside `sheet`.
    *
    * `MoveSheet` closes *before* it reports the chosen destination — a frame
@@ -298,6 +345,25 @@ export function LibraryScreen({
    */
   const moveTargetRef = useRef<FileEntry | null>(null)
   if (sheet.kind === 'move') moveTargetRef.current = sheet.file
+
+  /*
+   * The files a multi-select move acts on, held in refs for the same reason as
+   * `moveTargetRef`: the sheet closes before it reports the destination. The
+   * subject is what the sheet shows: "N files", with their group disabled when
+   * they all share one.
+   */
+  const moveManyRef = useRef<string[]>([])
+  const moveManySubjectRef = useRef<{ current: FileEntry | null; label?: string }>({ current: null })
+  if (sheet.kind === 'moveMany') {
+    const { filesById } = useLibrary.getState()
+    const picked = sheet.ids.map((id) => filesById[id]).filter((e): e is FileEntry => Boolean(e))
+    const shared = picked.every((f) => f.groupId === picked[0]?.groupId) ? (picked[0]?.groupId ?? '') : ''
+    moveManySubjectRef.current = {
+      current: picked[0] ? { ...picked[0], groupId: shared } : null,
+      label: `${picked.length} file${picked.length === 1 ? '' : 's'}`,
+    }
+  }
+  const moveManySubject = moveManySubjectRef.current
 
   useEffect(() => {
     void load()
@@ -314,6 +380,17 @@ export function LibraryScreen({
   useEffect(() => {
     if (loaded) resumeInterrupted()
   }, [loaded, resumeInterrupted])
+
+  /*
+   * Backup copies the share sheet has long finished with
+   * ([AUDIT5 A9](../../AUDIT5.md)). After the first frames: it lists the cache
+   * directory, which nothing on screen is waiting for.
+   */
+  useEffect(() => {
+    if (!loaded) return
+    const task = InteractionManager.runAfterInteractions(() => discardOldExports())
+    return () => task.cancel()
+  }, [loaded])
 
   /*
    * Backgrounding is handled by `useAppLifecycle` in App.tsx, not here.
@@ -465,16 +542,35 @@ export function LibraryScreen({
       setImporting(true)
       try {
         const startOrder = groupCountsRef.current[groupId] ?? 0
-        const result = await importFiles(groupId, startOrder)
+        const result = await importFiles(groupId, startOrder, {
+          existing: () => {
+            const hidden = usePendingRemoval.getState().hiddenIds
+            return Object.values(useLibrary.getState().filesById).filter((f) => !hidden.has(f.id))
+          },
+          confirmDuplicates: (names) =>
+            new Promise<boolean>((resolve) => {
+              Alert.alert(
+                names.length === 1 ? 'Already in your library' : `${names.length} files are already in your library`,
+                `${listed(names)}\n\nAdd ${names.length === 1 ? 'it' : 'them'} again?`,
+                [
+                  { text: 'Skip', style: 'cancel', onPress: () => resolve(false) },
+                  { text: 'Add again', onPress: () => resolve(true) },
+                ],
+                { cancelable: true, onDismiss: () => resolve(false) },
+              )
+            }),
+        })
         if (result.entries.length) addFiles(result.entries)
-        if (result.skipped.length) {
-          Alert.alert(
-            'Some files were skipped',
-            `${result.skipped.length} file(s) had an unsupported type:\n\n${result.skipped
-              .slice(0, 6)
-              .join('\n')}${result.skipped.length > 6 ? '\n…' : ''}`,
-          )
-        }
+        /*
+         * One summary for everything that did not come in (AUDIT5 D3): types
+         * StackRead cannot open, and files too large to open, said now rather
+         * than at the first tap.
+         */
+        const problems = [
+          result.skipped.length ? `Not supported:\n${listed(result.skipped)}` : '',
+          result.tooLarge.length ? `Too large to open:\n${listed(result.tooLarge)}` : '',
+        ].filter(Boolean)
+        if (problems.length) Alert.alert('Some files were not added', problems.join('\n\n'))
       } catch (err) {
         Alert.alert('Import failed', String(err))
       } finally {
@@ -501,6 +597,39 @@ export function LibraryScreen({
    * of these are created once.
    */
   const handleFileMenu = useCallback((file: FileEntry) => setSheet({ kind: 'file', file }), [])
+
+  /*
+   * A tap on a card opens it, or, while selecting, picks it (AUDIT5 D1).
+   * Read from the store at the moment of the tap, so this keeps one identity
+   * and the rows' memo holds.
+   */
+  const openOrSelect = useCallback(
+    (file: FileEntry, rect?: OpenRect) => {
+      const selection = useSelection.getState()
+      if (selection.active) selection.toggle(file.id)
+      else onOpenFile(file, rect)
+    },
+    [onOpenFile],
+  )
+  const selecting = useSelection((s) => s.active)
+  const selectedCount = useSelection((s) => s.ids.size)
+  const clearSelection = useSelection((s) => s.clear)
+  // Back leaves selection mode before it does anything else.
+  useEffect(() => {
+    if (!selecting) return
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      clearSelection()
+      return true
+    })
+    return () => sub.remove()
+  }, [selecting, clearSelection])
+  // A selection does not outlive the board.
+  useEffect(() => () => useSelection.getState().clear(), [])
+
+  /** A rename in progress (AUDIT5 D1, D2); null when none. */
+  const [prompt, setPrompt] = useState<
+    { kind: 'file'; file: FileEntry } | { kind: 'group'; group: Group } | null
+  >(null)
 
   /** The card being previewed (held, then released without a drag), or null. */
   const [previewId, setPreviewId] = useState<string | null>(null)
@@ -633,7 +762,16 @@ ${result.uri}`)
     try {
       const DocumentPicker = await import('expo-document-picker')
       const picked = await DocumentPicker.getDocumentAsync({
-        type: 'application/zip',
+        /*
+         * Every type a .zip is labelled with ([AUDIT5 A10](../../AUDIT5.md)).
+         * File providers label files by their own rules; Drive and some file
+         * managers report a backup as `x-zip-compressed` or `octet-stream`,
+         * and with `application/zip` alone it could not be picked. The restore
+         * validates the archive's contents whatever it is called.
+         */
+        type: ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'],
+        // A local copy, because the restore streams it through a file handle.
+        // Deleted below whatever happens next (AUDIT5 A9).
         copyToCacheDirectory: true,
       })
       if (picked.canceled || !picked.assets[0]) return
@@ -645,7 +783,7 @@ ${result.uri}`)
         'Replace your library?',
         'Restoring will remove the files currently in StackRead and replace them with the contents of this backup.',
         [
-          { text: 'Cancel', style: 'cancel' },
+          { text: 'Cancel', style: 'cancel', onPress: () => discardPickedBackup(asset.uri) },
           {
             text: 'Replace',
             style: 'destructive',
@@ -662,12 +800,15 @@ ${result.uri}`)
                 } catch (err) {
                   Alert.alert('Restore failed', err instanceof Error ? err.message : String(err))
                 } finally {
+                  discardPickedBackup(asset.uri)
                   setBusy(null)
                 }
               })()
             },
           },
         ],
+        // Dismissed without a choice (back, or a tap outside) is a cancel too.
+        { cancelable: true, onDismiss: () => discardPickedBackup(asset.uri) },
       )
     } catch (err) {
       Alert.alert('Restore failed', err instanceof Error ? err.message : String(err))
@@ -698,19 +839,78 @@ ${result.uri}`)
 
 
   const fileActions = useCallback(
-    (file: FileEntry): SheetAction[] => [
-      { key: 'open', label: 'Open', icon: 'open', onPress: () => onOpenFile(file) },
-      { key: 'move', label: 'Move to group…', icon: 'move', onPress: () => setSheet({ kind: 'move', file }) },
-      {
-        key: 'remove',
-        icon: 'trash',
-        label: 'Remove',
-        destructive: true,
-        onPress: () => queueRemoval(file),
-      },
-    ],
+    (file: FileEntry): SheetAction[] => {
+      /*
+       * The file's neighbours in its row, as the row shows them: files in their
+       * undo window are left out, as the row leaves them out. "Move left/right"
+       * is the way to reorder without a drag, for TalkBack and for anyone who
+       * finds long-press-and-drag fiddly (AUDIT5 D11).
+       */
+      const hidden = usePendingRemoval.getState().hiddenIds
+      const row = (useLibrary.getState().groupOrder[file.groupId] ?? []).filter((id) => !hidden.has(id))
+      const at = row.indexOf(file.id)
+      const moveTo = (targetId: string | undefined) => {
+        if (targetId) useLibrary.getState().reorderWithinGroup(file.groupId, file.id, targetId)
+      }
+      const progress = getProgress(file.id)
+
+      const actions: SheetAction[] = [
+        { key: 'open', label: 'Open', icon: 'open', onPress: () => onOpenFile(file) },
+        { key: 'rename', label: 'Rename…', icon: 'edit', onPress: () => setPrompt({ kind: 'file', file }) },
+        { key: 'move', label: 'Move to group…', icon: 'move', onPress: () => setSheet({ kind: 'move', file }) },
+      ]
+      if (at > 0) actions.push({ key: 'left', label: 'Move left', icon: 'arrowLeft', onPress: () => moveTo(row[at - 1]) })
+      if (at >= 0 && at < row.length - 1) {
+        actions.push({ key: 'right', label: 'Move right', icon: 'arrowRight', onPress: () => moveTo(row[at + 1]) })
+      }
+      actions.push(
+        {
+          key: 'share',
+          label: 'Share or open in…',
+          icon: 'share',
+          onPress: () => {
+            shareLibraryFile(file).catch((err: unknown) =>
+              Alert.alert('Couldn’t share this file', err instanceof Error ? err.message : String(err)),
+            )
+          },
+        },
+        { key: 'info', label: 'File info', icon: 'info', onPress: () => showFileInfo(file) },
+        progress >= 100
+          ? { key: 'progress', label: 'Mark as unread', icon: 'refresh', onPress: () => forgetFile(file.id) }
+          : progress > 0
+            ? {
+                key: 'progress',
+                label: 'Start over',
+                icon: 'refresh',
+                // Position, progress and zoom: the file opens at its start.
+                onPress: () => forgetFile(file.id),
+              }
+            : { key: 'progress', label: 'Mark as finished', icon: 'check', onPress: () => setProgress(file.id, 100) },
+        { key: 'select', label: 'Select…', icon: 'select', onPress: () => useSelection.getState().start(file.id) },
+        {
+          key: 'remove',
+          icon: 'trash',
+          label: 'Remove',
+          destructive: true,
+          onPress: () => queueRemoval(file),
+        },
+      )
+      return actions
+    },
     [onOpenFile, queueRemoval],
   )
+
+  /** Removes every selected file in one undoable batch (AUDIT5 D1). */
+  const removeSelected = useCallback(() => {
+    const { ids } = useSelection.getState()
+    const { filesById } = useLibrary.getState()
+    const entries = [...ids].map((id) => filesById[id]).filter((e): e is FileEntry => Boolean(e))
+    useSelection.getState().clear()
+    if (!entries.length) return
+    // One batch, one toast, one undo. The files stay in the store, hidden,
+    // so the undo has nothing to rebuild.
+    queueGroupRemoval(entries, `Removed ${entries.length} file${entries.length === 1 ? '' : 's'}`, () => {})
+  }, [queueGroupRemoval])
 
   /*
    * The destination picker is `MoveSheet`, not an `ActionSheet` of titles.
@@ -796,6 +996,9 @@ ${result.uri}`)
       const hidden = usePendingRemoval.getState().hiddenIds
       const ids = useLibrary.getState().groupOrder[group.id] ?? []
       const count = ids.reduce((n, id) => (hidden.has(id) ? n : n + 1), 0)
+      const sorted = [...groups].sort((a, b) => a.order - b.order)
+      const position = sorted.findIndex((g) => g.id === group.id)
+      const { moveGroup, sortGroup } = useLibrary.getState()
       return [
         {
           key: 'add',
@@ -803,13 +1006,53 @@ ${result.uri}`)
           label: 'Add files…',
           onPress: () => void handleAddFiles(group.id),
         },
+        /*
+         * Rename and reorder, where people look for them (AUDIT5 D2). Rename
+         * was only a tap on the title, which nobody discovers and anyone can
+         * trigger while scrolling; the order of rows could not be changed at
+         * all. The title tap stays, as a shortcut.
+         */
+        { key: 'rename', icon: 'edit', label: 'Rename…', onPress: () => setPrompt({ kind: 'group', group }) },
+        {
+          key: 'up',
+          icon: 'arrowUp',
+          label: 'Move up',
+          disabled: position <= 0,
+          onPress: () => moveGroup(group.id, -1),
+        },
+        {
+          key: 'down',
+          icon: 'arrowDown',
+          label: 'Move down',
+          disabled: position < 0 || position >= sorted.length - 1,
+          onPress: () => moveGroup(group.id, 1),
+        },
+        { key: 'sortName', icon: 'sort', label: 'Sort by name', disabled: count < 2, onPress: () => sortGroup(group.id, 'name') },
+        {
+          key: 'sortAdded',
+          icon: 'sort',
+          label: 'Sort by newest',
+          disabled: count < 2,
+          onPress: () => sortGroup(group.id, 'added'),
+        },
         {
           key: 'delete',
           icon: 'trash',
           label: count ? `Delete group and ${count} file(s)` : 'Delete group',
           destructive: true,
-          disabled: groups.length <= 1,
           onPress: () => {
+            /*
+             * The last group says why it stays, instead of being greyed out
+             * with no reason given (AUDIT5 D10): the board needs a row for new
+             * files to land in.
+             */
+            if (groups.length <= 1) {
+              Alert.alert(
+                'Keep at least one group',
+                'New files need a group to go into. Add another group first, or remove the files in this one from their own menus.',
+              )
+              return
+            }
             Alert.alert(
               'Delete group?',
               count
@@ -849,15 +1092,15 @@ ${result.uri}`)
       <GroupRow
         group={group}
         theme={theme}
-        onOpenFile={onOpenFile}
+        onOpenFile={openOrSelect}
         onFileMenu={handleFileMenu}
         onAddFiles={handleRowAddFiles}
         onGroupMenu={handleGroupMenu}
         onPreviewFile={handlePreview}
-        skin={skin}
+        skin={slots}
       />
     ),
-    [theme, onOpenFile, handleFileMenu, handleRowAddFiles, handleGroupMenu, handlePreview, skin],
+    [theme, openOrSelect, handleFileMenu, handleRowAddFiles, handleGroupMenu, handlePreview, slots],
   )
 
   /*
@@ -883,56 +1126,17 @@ ${result.uri}`)
    * `results` are its own props) while an import or a sheet toggle does not.
    */
   const listHeader = useMemo(
-    () => skin ? (
-      <View style={skin.headerStyle}>
-        <skin.BoardHeader theme={theme} fileCount={fileCount} groupCount={groups.length} onMenu={openSettings} />
-        {fileCount === 0 && <skin.Empty theme={theme} onAddFiles={addToFirstGroup} onImport={openNewGroupMenu} />}
+    () => (
+      <View style={slots.headerStyle}>
+        <slots.BoardHeader theme={theme} fileCount={fileCount} groupCount={groups.length} onMenu={openSettings} />
+        {/*
+          The board teaches itself while it is empty. Gated on files rather than
+          groups: `load()` always invents a starter group, so "no groups" is a
+          state the user never reaches.
+        */}
+        {fileCount === 0 && <slots.Empty theme={theme} onAddFiles={addToFirstGroup} onImport={openNewGroupMenu} />}
         {fileCount >= SEARCH_THRESHOLD && (
           <Search
-            query={searchQuery}
-            results={shownResults}
-            limit={pages * SEARCH_PAGE}
-            theme={theme}
-            onQueryChange={runSearch}
-            onShowMore={showMore}
-            onOpenFile={openSearchResult}
-          />
-        )}
-      </View>
-    ) : (
-      <View style={styles.header}>
-        <View style={styles.headerRow}>
-          <Text style={[styles.appTitle, { color: theme.fg }]}>StackRead</Text>
-          <Pressable
-            onPress={openSettings}
-            hitSlop={12}
-            accessibilityLabel="Library options"
-          >
-            <GlyphIcon name="more" glyph="⋯" color={theme.fgDim} size={26} glyphStyle={styles.gear} />
-          </Pressable>
-        </View>
-        <Text style={[styles.appSub, { color: theme.fgFaint }]}>
-          {fileCount === 0
-            ? 'Add files to get started'
-            : `${fileCount} file${fileCount === 1 ? '' : 's'} · ${groups.length} group${groups.length === 1 ? '' : 's'}`}
-        </Text>
-
-        {/*
-          The board teaches itself while it is empty.
-
-          Gated on files rather than groups: `load()` always invents a starter
-          group, so "no groups" is a state the user never actually reaches — an
-          empty state keyed on it would never appear.
-        */}
-        {fileCount === 0 && <EmptyBoard theme={theme} onAddFiles={addToFirstGroup} />}
-
-        {/*
-          Only once there is enough to lose track of. Below that the board *is*
-          the index — a search field over eight files is a control that costs a
-          row of chrome and answers a question nobody has.
-        */}
-        {fileCount >= SEARCH_THRESHOLD && (
-          <LibrarySearch
             query={searchQuery}
             results={shownResults}
             limit={pages * SEARCH_PAGE}
@@ -956,30 +1160,14 @@ ${result.uri}`)
       openSearchResult,
       openSettings,
       addToFirstGroup,
-      skin,
+      slots,
       openNewGroupMenu,
     ],
   )
 
   const listFooter = useMemo(
-    () => skin ? (
-      <skin.NewGroup theme={theme} onPress={openNewGroupMenu} />
-    ) : (
-      <Pressable
-        onPress={openNewGroupMenu}
-        android_ripple={{ color: theme.border }}
-        style={({ pressed }) => [
-          styles.newGroup,
-          {
-            borderColor: theme.border,
-            backgroundColor: pressed ? theme.surfaceAlt : 'transparent',
-          },
-        ]}
-      >
-        <Text style={[styles.newGroupText, { color: theme.fgDim }]}>+ New group</Text>
-      </Pressable>
-    ),
-    [theme, openNewGroupMenu, skin],
+    () => <slots.NewGroup theme={theme} onPress={openNewGroupMenu} />,
+    [theme, openNewGroupMenu, slots],
   )
 
   if (!loaded) {
@@ -1061,7 +1249,20 @@ ${result.uri}`)
       )}
 
       {(importing || busy) && bulk === null && (
-        <View style={[styles.importing, { backgroundColor: theme.overlay }]} pointerEvents="none">
+        /*
+         * Takes every touch ([AUDIT5 A7](../../AUDIT5.md)). It was
+         * `pointerEvents="none"`, so the whole board still worked underneath:
+         * a file added during "Restoring…" was then deleted by the restore,
+         * which keeps only what the backup lists, and a removal during
+         * "Building backup…" deleted bytes the archive was about to read.
+         */
+        <View
+          style={[styles.importing, { backgroundColor: theme.overlay }]}
+          onStartShouldSetResponder={() => true}
+          accessible
+          accessibilityLabel={busy ?? 'Importing…'}
+          accessibilityLiveRegion="polite"
+        >
           <ActivityIndicator color="#fff" />
           <Text style={styles.importingText}>{busy ?? 'Importing…'}</Text>
         </View>
@@ -1124,6 +1325,70 @@ ${result.uri}`)
         onClose={() => setSheet({ kind: 'none' })}
       />
 
+      {/* Several selected files at once (AUDIT5 D1). */}
+      <MoveSheetContainer
+        visible={sheet.kind === 'moveMany'}
+        file={moveManySubject.current}
+        subtitle={moveManySubject.label}
+        groups={groups}
+        counts={groupCounts}
+        theme={theme}
+        onMove={(groupId) => {
+          for (const id of moveManyRef.current) moveFileToGroup(id, groupId)
+          moveManyRef.current = []
+        }}
+        onClose={() => setSheet({ kind: 'none' })}
+      />
+
+      <TextPromptSheet
+        visible={prompt !== null}
+        theme={theme}
+        title={prompt?.kind === 'group' ? 'Rename group' : 'Rename file'}
+        initial={prompt?.kind === 'group' ? prompt.group.title : prompt?.kind === 'file' ? prompt.file.name : ''}
+        onSubmit={(value) => {
+          if (prompt?.kind === 'group') useLibrary.getState().renameGroup(prompt.group.id, value)
+          else if (prompt?.kind === 'file') useLibrary.getState().renameFile(prompt.file.id, value)
+        }}
+        onClose={() => setPrompt(null)}
+      />
+
+      {selecting && (
+        <View
+          style={[
+            styles.selectBar,
+            { backgroundColor: theme.surface, borderColor: theme.border, paddingBottom: insets.bottom + 10 },
+          ]}
+          accessibilityLiveRegion="polite"
+        >
+          <Text style={[styles.selectCount, { color: theme.fg }]}>{selectedCount} selected</Text>
+          <Pressable
+            onPress={() => {
+              const ids = [...useSelection.getState().ids]
+              if (!ids.length) return
+              moveManyRef.current = ids
+              useSelection.getState().clear()
+              setSheet({ kind: 'moveMany', ids })
+            }}
+            disabled={selectedCount === 0}
+            accessibilityRole="button"
+            style={[styles.selectBtn, { opacity: selectedCount ? 1 : 0.4 }]}
+          >
+            <Text style={[styles.selectBtnText, { color: theme.accent }]}>Move</Text>
+          </Pressable>
+          <Pressable
+            onPress={removeSelected}
+            disabled={selectedCount === 0}
+            accessibilityRole="button"
+            style={[styles.selectBtn, { opacity: selectedCount ? 1 : 0.4 }]}
+          >
+            <Text style={[styles.selectBtnText, { color: theme.danger }]}>Remove</Text>
+          </Pressable>
+          <Pressable onPress={clearSelection} accessibilityRole="button" style={styles.selectBtn}>
+            <Text style={[styles.selectBtnText, { color: theme.fgDim }]}>Cancel</Text>
+          </Pressable>
+        </View>
+      )}
+
       <Sheet
         visible={sheet.kind === 'newGroup'}
         title="New group"
@@ -1174,21 +1439,6 @@ ${result.uri}`)
 const styles = StyleSheet.create({
   root: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  header: { paddingHorizontal: 16, marginBottom: 22 },
-  headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  gear: { fontSize: 24, fontWeight: '700' },
-  appTitle: { fontSize: 30, fontWeight: '700', letterSpacing: -0.6 },
-  appSub: { fontSize: 13, marginTop: 3 },
-  newGroup: {
-    marginHorizontal: 16,
-    marginTop: 4,
-    paddingVertical: 16,
-    borderRadius: 14,
-    borderWidth: 1.5,
-    borderStyle: 'dashed',
-    alignItems: 'center',
-  },
-  newGroupText: { fontSize: 14, fontWeight: '600' },
   importing: {
     position: 'absolute',
     top: 0,
@@ -1200,6 +1450,21 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   importingText: { color: '#fff', fontSize: 14 },
+  selectBar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingTop: 10,
+    paddingHorizontal: 16,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 4,
+  },
+  selectCount: { flex: 1, fontSize: 15, fontWeight: '600' },
+  selectBtn: { paddingHorizontal: 12, paddingVertical: 8 },
+  selectBtnText: { fontSize: 15, fontWeight: '600' },
   cancelImport: {
     marginTop: 8,
     paddingHorizontal: 20,

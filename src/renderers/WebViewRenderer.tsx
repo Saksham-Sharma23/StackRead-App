@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Linking, StyleSheet, Text, View } from 'react-native'
+import { StyleSheet } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated'
 import { WebView, type WebViewMessageEvent } from 'react-native-webview'
@@ -27,6 +27,8 @@ import { LIBRARY_DIR } from '../storage/paths'
 import { File } from 'expo-file-system'
 import { PERF, now, perf } from '../ui/perf'
 import type { RendererProps } from './types'
+import { offerExternalLink } from './externalLink'
+import { ErrorView } from '../components/ErrorView'
 import { parseViewerMessage } from './webview/viewerMessage'
 
 /**
@@ -45,6 +47,10 @@ import { parseViewerMessage } from './webview/viewerMessage'
 type Payload = {
   format: string
   content: string
+  /** WHATWG label when `content` is base64 bytes for the viewer to decode. */
+  encoding?: string
+  /** Plain text in a monospace face. */
+  mono?: boolean
   /** The document's own stylesheet, installed by the viewer beside the content. */
   css?: string
   mode: string
@@ -137,6 +143,31 @@ function readPreparedFromDisk(fileId: string, storedName: string): Prepared | un
 }
 
 /**
+ * The part of a prepared document the viewer reads, and nothing else.
+ *
+ * The payload used to be `{ ...prepared, … }`, which sent every field
+ * through `JSON.stringify`. A comic's or archive listing's `images` carry their
+ * bytes as `Uint8Array`, which JSON writes as an object with one key per byte,
+ * so a 12 MB comic became a payload string of well over 100 MB. A finished
+ * EPUB's `rest`, which is most of the book, also travelled with the first paint
+ * and then again batch by batch. Both arrive through their own channels; the
+ * page only ever reads the fields below ([AUDIT5 A1](../../AUDIT5.md)).
+ */
+function viewerFields(
+  p: Prepared,
+): Pick<Payload, 'format' | 'content' | 'encoding' | 'mono' | 'css' | 'mode' | 'totalPages'> {
+  return {
+    format: p.format,
+    content: p.content,
+    encoding: p.encoding,
+    mono: p.mono,
+    css: p.css,
+    mode: p.mode,
+    totalPages: p.totalPages,
+  }
+}
+
+/**
  * The prepared document for a file, from memory or disk, or undefined.
  *
  * Extracted because this exact expression appeared twice — in the lazy `payload`
@@ -168,32 +199,6 @@ function readCached(fileId: string, storedName: string): Prepared | undefined {
  * document itself is what exhausts it, and restarting again would loop.
  */
 const MAX_RENDERER_RESTARTS = 1
-
-/**
- * Offers an external link from a document to the user — never opens it unasked.
- *
- * The viewer intercepts every link tap ([AUDIT4 B6](../../AUDIT4.md)). Before
- * that, an external link failed the WebView's origin whitelist and
- * `react-native-webview` passed it straight to the OS, so a document could
- * launch the browser, the dialler or the store with a URL of its choosing.
- *
- * Only `http(s)` is offered. A document has no legitimate reason to start a
- * call or an app install, and `intent:`-style schemes are exactly what a
- * hostile file would use. The URL is shown before anything opens, truncated so
- * a long one cannot push the buttons off screen.
- */
-function offerExternalLink(href: string): void {
-  const url = href.trim().slice(0, 2048)
-  if (!/^https?:\/\//i.test(url)) {
-    Alert.alert('Link not opened', 'StackRead only opens web links from documents.')
-    return
-  }
-  const shown = url.length > 200 ? `${url.slice(0, 200)}…` : url
-  Alert.alert('Open this link in your browser?', shown, [
-    { text: 'Cancel', style: 'cancel' },
-    { text: 'Open', onPress: () => void Linking.openURL(url).catch(() => {}) },
-  ])
-}
 
 function allowOnlyBundledContent(req: { url: string }): boolean {
   return req.url === 'about:blank' || req.url.startsWith('data:')
@@ -271,7 +276,7 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
   const [payload, setPayload] = useState<Payload | null>(() => {
     const cached = warmRef.current.hit
     if (!cached) return null
-    return { ...cached, scroll: getScroll(file.id), anchor: getAnchor(file.id), settings: viewerSettings(
+    return { ...viewerFields(cached), scroll: getScroll(file.id), anchor: getAnchor(file.id), settings: viewerSettings(
       { fontSize, lineHeight, margin, theme: readerTheme },
       theme,
       lookFont,
@@ -303,6 +308,19 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
   activeRef.current = active
 
   const [error, setError] = useState<string | null>(null)
+
+  /*
+   * Bumped by the error screen's "Try again" (AUDIT5 D6). It is a dependency of
+   * the preparation effect, so the open runs again from the start, in a fresh
+   * WebView with its restart count cleared.
+   */
+  const [retry, setRetry] = useState(0)
+  const retryOpen = useCallback(() => {
+    rendererDeaths.current = 0
+    setError(null)
+    setWebKey((k) => k + 1)
+    setRetry((n) => n + 1)
+  }, [])
 
   /*
    * Readiness is two distinct states, not one.
@@ -443,6 +461,15 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
    */
   const loadImagesRef = useRef<Prepared['loadImages'] | null>(null)
 
+  /**
+   * A comic's page stream, still to be opened.
+   *
+   * The comic counterpart of `loadImagesRef`: pages are fetched a few at a time
+   * while they are delivered, so the whole book is never in memory at once
+   * ([AUDIT5 A1](../../AUDIT5.md)).
+   */
+  const streamImagesRef = useRef<Prepared['streamImages'] | null>(null)
+
   /*
    * Seed both refs from a warm-cache mount, matching what `apply()` does.
    *
@@ -475,6 +502,7 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
       imagesRef.current = warm.images ?? []
       loadRestRef.current = warm.loadRest ?? null
       loadImagesRef.current = warm.loadImages ?? null
+      streamImagesRef.current = warm.streamImages ?? null
     }
   }
 
@@ -539,6 +567,7 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
       imagesRef.current = prepared.images ?? []
       loadRestRef.current = prepared.loadRest ?? null
       loadImagesRef.current = prepared.loadImages ?? null
+      streamImagesRef.current = prepared.streamImages ?? null
       sourceRef.current = prepared
       /*
        * Counts captured here, not read at report time.
@@ -578,7 +607,7 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
        */
       setError(null)
       setPayload({
-        ...prepared,
+        ...viewerFields(prepared),
         scroll: initialScroll,
         anchor: initialAnchor,
         settings: settingsRef.current,
@@ -646,7 +675,7 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
     // Deliberately not depending on `settings`: a font change must not reload
     // the document.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [file, active, initialScroll, initialAnchor, setToc])
+  }, [file, active, initialScroll, initialAnchor, setToc, retry])
 
   useEffect(() => () => forget(file.id), [file.id, forget])
 
@@ -862,7 +891,7 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
   useEffect(() => {
     // Active only, and only against the current payload: see the text drain.
     if (!rendered || !active || !viewerCurrentRef.current) return
-    if (!imagesRef.current.length && !loadImagesRef.current) return
+    if (!imagesRef.current.length && !loadImagesRef.current && !streamImagesRef.current) return
 
     inlineUntouchedRef.current = false
 
@@ -884,6 +913,12 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
     const fetchImages = loadImagesRef.current
     loadImagesRef.current = null
 
+    // A comic's pages: a few fetched whenever the queue runs dry. Taken and
+    // cleared like the fetcher above, so a re-render cannot open a second pass.
+    const openStream = streamImagesRef.current
+    streamImagesRef.current = null
+    let stream = openStream ? openStream() : null
+
     /*
      * Each image leaves `queue` once posted, so its bytes can be collected.
      * Indexing kept every decoded image alive in this closure until unmount —
@@ -892,21 +927,35 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
     const pump = async () => {
       if (cancelled || !webRef.current) return
 
-      const image = queue[0]
-
-      try {
-        const data = await toBase64OffThread(image.bytes)
-        if (cancelled || !webRef.current) return
-        webRef.current.postMessage(
-          JSON.stringify({ type: 'image', token: image.token, mime: image.mime, data }),
-        )
-      } catch {
-        // A single image that will not encode is not worth failing the book
-        // for; its element simply stays empty.
+      if (!queue.length && stream) {
+        let batch: PreparedImage[] | null = null
+        try {
+          batch = await stream.next()
+        } catch {
+          // An archive that stopped reading ends the pass; the pages already
+          // delivered stay, the rest stay empty.
+        }
+        if (cancelled) return
+        if (batch) queue.push(...batch)
+        else stream = null
       }
 
-      queue.shift()
-      if (queue.length && !cancelled) timer = setTimeout(() => void pump(), 0)
+      const image = queue[0]
+      if (image) {
+        try {
+          const data = await toBase64OffThread(image.bytes)
+          if (cancelled || !webRef.current) return
+          webRef.current.postMessage(
+            JSON.stringify({ type: 'image', token: image.token, mime: image.mime, data }),
+          )
+        } catch {
+          // A single image that will not encode is not worth failing the book
+          // for; its element simply stays empty.
+        }
+        queue.shift()
+      }
+
+      if ((queue.length || stream) && !cancelled) timer = setTimeout(() => void pump(), 0)
     }
 
     const start = async () => {
@@ -920,7 +969,7 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
           // the elements empty, which is what a failed decode already does.
         }
       }
-      if (cancelled || !queue.length) return
+      if (cancelled || (!queue.length && !stream)) return
       timer = setTimeout(() => void pump(), 0)
     }
 
@@ -1092,6 +1141,7 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
       imagesRef.current = source.images ?? []
       loadRestRef.current = source.loadRest ?? null
       loadImagesRef.current = source.loadImages ?? null
+      streamImagesRef.current = source.streamImages ?? null
     }
     // The fresh view starts from the same HTML, island and all.
     inlineUntouchedRef.current = inlinedPayload !== null
@@ -1192,12 +1242,7 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
   )
 
   if (error) {
-    return (
-      <View style={[styles.center, { backgroundColor: theme.bg }]}>
-        <Text style={[styles.errTitle, { color: theme.fg }]}>Couldn’t open this file</Text>
-        <Text style={[styles.errBody, { color: theme.fgDim }]}>{error}</Text>
-      </View>
-    )
+    return <ErrorView theme={theme} file={file} message={error} onRetry={retryOpen} />
   }
 
   return (

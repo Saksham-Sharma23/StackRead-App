@@ -48,7 +48,7 @@ export function useCard(fileId: string, onOpen: (file: FileEntry, rect?: OpenRec
     ref,
     open,
     title: cleanTitle(file.name),
-    format: badgeOf(file.name).label,
+    format: badgeOf(file.storedName).label,
     size: file.size ? formatBytes(file.size) : '',
   }
 }

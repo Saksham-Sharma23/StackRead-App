@@ -1,5 +1,5 @@
 import { useCallback, type ComponentType } from 'react'
-import { StyleSheet } from 'react-native'
+import { StyleSheet, Text, View } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import Animated, {
   FadeInDown,
@@ -17,6 +17,7 @@ import { CARD, type Theme } from '../ui/theme'
 import { Duration, Ease, Scale, Spring, layoutTransition, useReducedMotion } from '../ui/motion'
 import { FileCard } from './FileCard'
 import type { LookCardProps } from '../looks/skin'
+import { useSelection } from '../store/selection'
 
 /**
  * A card that can be long-pressed and dragged to reorder — **within its own row
@@ -76,6 +77,15 @@ export function DraggableCard({
   Card,
   onPreview,
 }: Props) {
+  /*
+   * Selection mode (AUDIT5 D1). Booleans, so each card re-renders only when
+   * the mode flips or its own membership does (CLAUDE.md §5.1). While
+   * selecting, a long press neither lifts nor previews: taps are the whole
+   * interaction, and a drag mid-selection would reorder by accident.
+   */
+  const selecting = useSelection((s) => s.active)
+  const selected = useSelection((s) => s.ids.has(fileId))
+
   const offsetX = useSharedValue(0)
   const lifted = useSharedValue(0)
   /** 1 once the lifted card has actually started to move — a drag, not a hold. */
@@ -112,6 +122,7 @@ export function DraggableCard({
   )
 
   const longPress = Gesture.LongPress()
+    .enabled(!selecting)
     .minDuration(220)
     // The default 10pt tolerance stays: wider, and a slow scroll of the row
     // would lift a card part-way through it. It already exceeds HOLD_SLOP.
@@ -137,6 +148,7 @@ export function DraggableCard({
     })
 
   const pan = Gesture.Pan()
+    .enabled(!selecting)
     // Only meaningful once the long-press has lifted the card.
     .manualActivation(true)
     .onTouchesDown((e) => {
@@ -244,6 +256,29 @@ export function DraggableCard({
               onMenu={onMenu}
             />
           )}
+          {selecting && (
+            // Drawn over whichever card the look supplies, so selection looks
+            // the same in every look. Never takes the touch: the card's own
+            // press is what toggles it.
+            <View
+              pointerEvents="none"
+              style={[
+                styles.selectFrame,
+                { borderColor: selected ? theme.accent : 'transparent' },
+              ]}
+            >
+              <View
+                style={[
+                  styles.selectDot,
+                  selected
+                    ? { backgroundColor: theme.accent, borderColor: theme.accent }
+                    : { backgroundColor: theme.overlay, borderColor: '#fff' },
+                ]}
+              >
+                {selected && <Text style={styles.selectCheck}>✓</Text>}
+              </View>
+            </View>
+          )}
         </Animated.View>
       </Animated.View>
     </GestureDetector>
@@ -252,4 +287,17 @@ export function DraggableCard({
 
 const styles = StyleSheet.create({
   wrap: { shadowColor: '#000', shadowRadius: 10, shadowOffset: { width: 0, height: 4 } },
+  selectFrame: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderWidth: 3, borderRadius: 12 },
+  selectDot: {
+    position: 'absolute',
+    top: 6,
+    left: 6,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  selectCheck: { color: '#fff', fontSize: 14, fontWeight: '800' },
 })

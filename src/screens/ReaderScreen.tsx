@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { BackHandler, StyleSheet, View } from 'react-native'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { BackHandler, StyleSheet, View, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated'
 
@@ -7,29 +7,28 @@ import type { FileEntry } from '../types'
 import { useGroupCounts, useGroupFiles, useGroupsSorted } from '../store/selectors'
 import { useLibrary } from '../store/library'
 import { flushLibrarySave } from '../storage/library'
-import { formatBytes } from '../storage/formats'
 import { prefetchAround, cancelPrefetch } from '../renderers/webview/prefetch'
-import { fileSize } from '../storage/files'
 import { HorizontalPager } from '../components/HorizontalPager'
-import { PageDots } from '../components/PageDots'
 import { ScrollPageIndicator } from '../components/ScrollPageIndicator'
-import { ActionSheet, type SheetAction } from '../components/ActionSheet'
-import { Dropdown } from '../components/Dropdown'
-import { ToolButton } from '../components/ToolButton'
 import { TocSheet } from '../components/TocSheet'
 import { PdfTextSheet } from '../components/PdfTextSheet'
 import { fileUri } from '../storage/paths'
-import { ReaderSettingsSheet } from '../components/ReaderSettingsSheet'
+import { CLASSIC_READER } from '../looks/classicReader'
 import { PopoverMenu, type MenuItem } from '../components/PopoverMenu'
 import { usePageNav } from '../store/pageNav'
 import { useSearch } from '../store/search'
 import { SearchBar } from '../components/SearchBar'
 import { isAvailable as pdfSearchIsAvailable } from '../../modules/pdf-text/src'
+import { getPdfPassword } from '../store/pdfPasswords'
 import type { TocEntry } from '../renderers/webview/pagination'
 import { useTheme } from '../ui/theme'
 import { useSkin } from '../looks/registry'
 import { AppearanceScreen } from './AppearanceScreen'
 import { useLastRead } from '../store/lastRead'
+import { useReadingPrefs } from '../store/readingPrefs'
+import { storage } from '../storage/mmkv'
+import { usePendingRemoval } from '../store/pendingRemoval'
+import { TextPromptSheet } from '../components/TextPromptSheet'
 import { useReaderTap } from '../store/readerTap'
 import { Spring } from '../ui/motion'
 import { useFullscreen } from '../ui/useFullscreen'
@@ -91,10 +90,20 @@ const EMPTY_TOC: TocEntry[] = []
  */
 const CHROME_IDLE_MS = 2500
 
+/** The keep-awake lock this screen holds while open (AUDIT5 D5). */
+const KEEP_AWAKE_TAG = 'stackread-reader'
+
+/** MMKV key: the file of a group last read, for switching back to it (AUDIT5 D8). */
+function lastInGroupKey(groupId: string): string {
+  return `lastInGroup.${groupId}`
+}
+
 export function ReaderScreen({ initialFile, onClose }: Props) {
   const theme = useTheme()
   /** The optional look's chrome (TASKS3); undefined in Classic. */
   const skin = useSkin()
+  /** Every chrome slot, from the look or from Classic's own skin (AUDIT5 E3). */
+  const slots = skin ?? CLASSIC_READER
   const insets = useSafeAreaInsets()
 
   const groups = useGroupsSorted()
@@ -193,7 +202,62 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
   // reader closes (store/lastRead). Not a render input; nothing here re-renders.
   useEffect(() => {
     if (current) useLastRead.getState().setCurrent(current.id)
-  }, [current?.id])
+    /*
+     * And which file of this group was last read, so switching back to the
+     * group lands on it rather than on its first file (AUDIT5 D8). Keyed by
+     * group, in MMKV so it survives a restart; a stale id simply is not found.
+     */
+    if (current) storage.set(lastInGroupKey(current.groupId), current.id)
+  }, [current?.id, current?.groupId])
+
+  /*
+   * The screen stays on while a document is open (AUDIT5 D5), unless turned
+   * off in the ⋯ menu. A tag of our own, released when the reader closes.
+   * Imported lazily, like `react-native-view-shot`: a binary built before
+   * expo-keep-awake was added must lose the feature, not the reader.
+   */
+  const keepAwake = useReadingPrefs((s) => s.keepAwake)
+  useEffect(() => {
+    if (!keepAwake) return
+    let live = true
+    void import('expo-keep-awake')
+      .then((mod) => (live ? mod.activateKeepAwakeAsync(KEEP_AWAKE_TAG) : undefined))
+      .catch(() => {})
+    return () => {
+      live = false
+      void import('expo-keep-awake').then((mod) => mod.deactivateKeepAwake(KEEP_AWAKE_TAG)).catch(() => {})
+    }
+  }, [keepAwake])
+
+  /*
+   * Rotation lock (AUDIT5 D8): holds the orientation the reader is in when it
+   * is turned on, for as long as the reader is open. The board always rotates
+   * freely. Lazily imported for the same reason as keep-awake.
+   */
+  const rotationLocked = useReadingPrefs((s) => s.rotationLocked)
+  useEffect(() => {
+    if (!rotationLocked) return
+    let live = true
+    void (async () => {
+      try {
+        const SO = await import('expo-screen-orientation')
+        const now = await SO.getOrientationAsync()
+        const lock =
+          now === SO.Orientation.LANDSCAPE_LEFT
+            ? SO.OrientationLock.LANDSCAPE_LEFT
+            : now === SO.Orientation.LANDSCAPE_RIGHT
+              ? SO.OrientationLock.LANDSCAPE_RIGHT
+              : SO.OrientationLock.PORTRAIT_UP
+        if (live) await SO.lockAsync(lock)
+      } catch {
+        // A build without the module keeps rotating; nothing else changes.
+      }
+    })()
+    return () => {
+      live = false
+      void import('expo-screen-orientation').then((SO) => SO.unlockAsync()).catch(() => {})
+    }
+  }, [rotationLocked])
   const currentGroupTitle = groups.find((g) => g.id === groupId)?.title ?? 'Group'
 
   // Must return a *stable* reference. `?? []` allocates a fresh array on every
@@ -233,12 +297,45 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
     }
   }, [files.length, index, onClose])
 
-  const toggleChrome = useCallback(() => {
-    setChromeVisible((v) => !v)
+  /*
+   * Tap zones (AUDIT5 D8), when turned on in the ⋯ menu: the left and right
+   * thirds go back and forward a page, the middle shows and hides the bars.
+   * A page is the document's own page (`requestJump`), so it means the same
+   * for a PDF and a book; an image moves to the next file instead. A document
+   * without pages (a spreadsheet) keeps the plain tap.
+   */
+  const { width: screenWidth } = useWindowDimensions()
+  const tapZones = useReadingPrefs((s) => s.tapZones)
+  const pageRef = useRef({ current: 1, total: 0 })
+  const tapStateRef = useRef({ tapZones, screenWidth, current, count: files.length, index })
+  tapStateRef.current = { tapZones, screenWidth, current, count: files.length, index }
+
+  const toggleChrome = useCallback((x?: number) => {
     // Tell the page this touch was a tap, so it does not become a long press
     // and select a word (store/readerTap).
     useReaderTap.getState().bump()
+    const t = tapStateRef.current
+    if (t.tapZones && x !== undefined && t.current) {
+      const dir = x < t.screenWidth / 3 ? -1 : x > (t.screenWidth * 2) / 3 ? 1 : 0
+      if (dir !== 0) {
+        if (t.current.format === 'image') {
+          const next = Math.max(0, Math.min(t.count - 1, t.index + dir))
+          if (next !== t.index) setIndex(next)
+          return
+        }
+        const { current: page, total } = pageRef.current
+        if (total > 0) {
+          const target = Math.max(1, Math.min(total, page + dir))
+          if (target !== page) usePageNav.getState().requestJump(t.current.id, target)
+          return
+        }
+      }
+    }
+    setChromeVisible((v) => !v)
   }, [])
+
+  /** "Go to page…" (AUDIT5 D8); null when closed. */
+  const [goTo, setGoTo] = useState(false)
 
   /*
    * Chrome hides itself once the reader has been left alone.
@@ -322,44 +419,19 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
   const switchGroup = useCallback(
     (nextGroupId: string) => {
       flushLibrarySave()
+      /*
+       * Back to the file last read in that group, not its first file
+       * (AUDIT5 D8). Its position among the files the reader will show,
+       * which leaves out those in their undo window, as `useGroupFiles` does.
+       */
+      const hidden = usePendingRemoval.getState().hiddenIds
+      const visible = (useLibrary.getState().groupOrder[nextGroupId] ?? []).filter((id) => !hidden.has(id))
+      const last = storage.getString(lastInGroupKey(nextGroupId))
+      const at = last ? visible.indexOf(last) : -1
       setGroupId(nextGroupId)
-      setIndex(0)
+      setIndex(at >= 0 ? at : 0)
     },
     [],
-  )
-
-  const fileActions = useMemo<SheetAction[]>(
-    () =>
-      files.map((f, i) => ({
-        key: f.id,
-        label: i === index ? `${f.name}  (current)` : f.name,
-        // Falls back to reading the file for entries imported before `size` was
-        // recorded, so an existing library shows sizes without a re-import.
-        meta: formatBytes(f.size ?? fileSize(f)),
-        disabled: i === index,
-        onPress: () => setIndex(i),
-      })),
-    [files, index],
-  )
-
-  const groupActions = useMemo<SheetAction[]>(
-    () =>
-      groups.map((g) => {
-        const count = groupCounts[g.id] ?? 0
-        return {
-          key: g.id,
-          label:
-            g.id === groupId
-              ? `${g.title}  (current)`
-              : count === 0
-                ? `${g.title}  (empty)`
-                : g.title,
-          // Switching into an empty group would show nothing at all.
-          disabled: g.id === groupId || count === 0,
-          onPress: () => switchGroup(g.id),
-        }
-      }),
-    [groups, groupId, groupCounts, switchGroup],
   )
 
   /**
@@ -370,6 +442,12 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
    * absent rather than disabled, because a menu of three where one never works
    * is worse than a menu of two.
    */
+  const keepAwakeOn = keepAwake
+  const tapZonesOn = tapZones
+  const rotationLockOn = rotationLocked
+  // Read by the tap zones, which run in a stable callback.
+  pageRef.current = { current: currentPage, total: pageTotal }
+
   const menuItems = useMemo<MenuItem[]>(() => {
     const items: MenuItem[] = [
       {
@@ -390,12 +468,46 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
       items.push({ key: 'text', glyph: 'T', icon: 'select', label: 'Select text', onPress: () => setSheet('text') })
     }
 
+    // A document with pages can be jumped to one by number (AUDIT5 D8).
+    if (pageTotal > 1) {
+      items.push({ key: 'goto', glyph: '#', icon: 'right', label: 'Go to page…', onPress: () => setGoTo(true) })
+    }
+
     items.push({ key: 'display', glyph: 'Aa', icon: 'type', label: 'Display', onPress: () => setSheet('display') })
     // Change look and theme without leaving the document — the same Appearance
     // screen as the board's ⋯ sheet.
     items.push({ key: 'look', glyph: '◐', icon: 'contrast', label: 'Appearance', onPress: () => setSheet('look') })
+
+    /*
+     * Reading behaviour, here because every look shares this menu (AUDIT5
+     * D5, D8). Each label says what the setting is now.
+     */
+    const prefs = useReadingPrefs.getState()
+    items.push(
+      {
+        key: 'awake',
+        glyph: '☀',
+        icon: 'sun',
+        label: keepAwakeOn ? 'Keep screen on: On' : 'Keep screen on: Off',
+        onPress: () => prefs.toggle('keepAwake'),
+      },
+      {
+        key: 'zones',
+        glyph: '⇆',
+        icon: 'swipe',
+        label: tapZonesOn ? 'Tap edges to turn pages: On' : 'Tap edges to turn pages: Off',
+        onPress: () => prefs.toggle('tapZones'),
+      },
+      {
+        key: 'rotation',
+        glyph: '⟳',
+        icon: 'restore',
+        label: rotationLockOn ? 'Lock rotation: On' : 'Lock rotation: Off',
+        onPress: () => prefs.toggle('rotationLocked'),
+      },
+    )
     return items
-  }, [toc.length, pdfTextAvailable, setSearchOpen, setSheet])
+  }, [toc.length, pdfTextAvailable, setSearchOpen, setSheet, pageTotal, keepAwakeOn, tapZonesOn, rotationLockOn])
 
   const chromeStyle = useAnimatedStyle(() => ({
     opacity: chrome.value,
@@ -429,76 +541,22 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
         instead of the dots. Same sheets, same callbacks. Classic falls through
         to the original bars below, unchanged.
       */}
-      {skin ? (
-        <Animated.View pointerEvents={chromeVisible ? 'auto' : 'none'} style={[styles.lookTop, chromeStyle]}>
-          <skin.ReaderTop
-            theme={theme}
-            insetTop={insets.top}
-            file={current}
-            groupId={groupId}
-            groupTitle={currentGroupTitle}
-            index={index}
-            count={files.length}
-            onBack={onClose}
-            onFile={() => setSheet('file')}
-            onGroup={() => setSheet('group')}
-            onMenu={() => setSheet('menu')}
-          />
-        </Animated.View>
-      ) : (
-      /* Top bar: back · file picker · group picker · overflow menu */
-      <Animated.View
-        pointerEvents={chromeVisible ? 'auto' : 'none'}
-        style={[styles.topBar, { paddingTop: insets.top + 8 }, chromeStyle]}
-      >
-        <ToolButton
-          glyph="‹"
-          icon="back"
-          iconSize={24}
-          onPress={onClose}
-          accessibilityLabel="Back to library"
-          style={styles.backBtn}
-          textStyle={styles.backGlyph}
-        />
-
-        {/*
-          File and Group pickers, mirroring the desktop reader's top bar.
-          Equal widths (changed 2026-11-02 at the user's request; File used to
-          take 1.35 shares), the same as every look's bar.
-        */}
-        <Dropdown
-          label="File"
-          value={current.name}
-          onPress={() => setSheet('file')}
-          flex={1}
-        />
-
-        <Dropdown
-          label="Group"
-          value={currentGroupTitle}
-          onPress={() => setSheet('group')}
-          flex={1}
-        />
-
-        {/*
-          One button for every tool.
-
-          Chapters, find and display used to sit here as three separate glyphs.
-          With the two pickers already flexing for what was left, a bar of six
-          controls left a long filename with almost no room — and the three
-          glyphs were the least-used things in it. They live behind `⋯` now,
-          which is the same affordance the board already uses for a card's and a
-          group's own menu.
-        */}
-        <ToolButton
-          glyph="⋯"
-          icon="more"
-          onPress={() => setSheet('menu')}
-          accessibilityLabel="More options"
-          style={styles.toolBtn}
+      {/* One slot, whichever look draws it: Classic is a skin too (AUDIT5 E3). */}
+      <Animated.View pointerEvents={chromeVisible ? 'auto' : 'none'} style={[styles.lookTop, chromeStyle]}>
+        <slots.ReaderTop
+          theme={theme}
+          insetTop={insets.top}
+          file={current}
+          groupId={groupId}
+          groupTitle={currentGroupTitle}
+          index={index}
+          count={files.length}
+          onBack={onClose}
+          onFile={() => setSheet('file')}
+          onGroup={() => setSheet('group')}
+          onMenu={() => setSheet('menu')}
         />
       </Animated.View>
-      )}
 
       {/*
         Only while the chrome is up: the bar is part of the chrome, and leaving
@@ -535,75 +593,42 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
         onSeekingChange={setSeeking}
       />
 
-      {skin ? (
-        <Animated.View pointerEvents={chromeVisible ? 'auto' : 'none'} style={[styles.lookBottom, dotsStyle]}>
-          <skin.ReaderBottom
-            theme={theme}
-            insetBottom={insets.bottom}
-            files={files}
-            index={index}
-            fileId={current.id}
-            swipe={swipeProgress}
-          />
-        </Animated.View>
-      ) : (
-      /* Bottom: dots for position within the group */
-      <Animated.View
-        pointerEvents={chromeVisible ? 'auto' : 'none'}
-        style={[styles.bottomBar, { paddingBottom: insets.bottom + 12 }, dotsStyle]}
-      >
-        <PageDots count={files.length} index={index} progress={swipeProgress} theme={theme} />
+      <Animated.View pointerEvents={chromeVisible ? 'auto' : 'none'} style={[styles.lookBottom, dotsStyle]}>
+        <slots.ReaderBottom
+          theme={theme}
+          insetBottom={insets.bottom}
+          files={files}
+          index={index}
+          fileId={current.id}
+          swipe={swipeProgress}
+        />
       </Animated.View>
-      )}
 
-      {skin ? (
-        /* A look's Jump to file and Switch group: same choices, numbered rows and a filter. */
-        <>
-          <skin.JumpSheet
-            visible={sheet === 'file'}
-            theme={theme}
-            files={files}
-            index={index}
-            groupId={groupId}
-            groupTitle={currentGroupTitle}
-            onPick={setIndex}
-            onClose={() => setSheet('none')}
-          />
-          <skin.GroupSheet
-            visible={sheet === 'group'}
-            theme={theme}
-            groups={groups}
-            counts={groupCounts}
-            currentId={groupId}
-            onPick={switchGroup}
-            onClose={() => setSheet('none')}
-          />
-        </>
-      ) : (
-        <>
-          <ActionSheet
-            visible={sheet === 'file'}
-            title="Jump to file"
-            subtitle={`${files.length} in this group`}
-            actions={fileActions}
-            theme={theme}
-            onClose={() => setSheet('none')}
-          />
-
-          <ActionSheet
-            visible={sheet === 'group'}
-            title="Switch group"
-            actions={groupActions}
-            theme={theme}
-            onClose={() => setSheet('none')}
-          />
-        </>
-      )}
+      <slots.JumpSheet
+        visible={sheet === 'file'}
+        theme={theme}
+        files={files}
+        index={index}
+        groupId={groupId}
+        groupTitle={currentGroupTitle}
+        onPick={setIndex}
+        onClose={() => setSheet('none')}
+      />
+      <slots.GroupSheet
+        visible={sheet === 'group'}
+        theme={theme}
+        groups={groups}
+        counts={groupCounts}
+        currentId={groupId}
+        onPick={switchGroup}
+        onClose={() => setSheet('none')}
+      />
 
       {current.format === 'pdf' && (
         <PdfTextSheet
           visible={sheet === 'text'}
           uri={fileUri(current.storedName)}
+          password={getPdfPassword(current.id)}
           page={currentPage}
           total={pageTotal}
           theme={theme}
@@ -619,15 +644,24 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
         onClose={() => setSheet('none')}
       />
 
-      {skin ? (
-        <skin.DisplaySheet visible={sheet === 'display'} theme={theme} onClose={() => setSheet('none')} />
-      ) : (
-        <ReaderSettingsSheet
-          visible={sheet === 'display'}
-          theme={theme}
-          onClose={() => setSheet('none')}
-        />
-      )}
+      <TextPromptSheet
+        visible={goTo}
+        theme={theme}
+        title={`Go to page (1–${pageTotal})`}
+        initial={String(currentPage)}
+        keyboardType="number-pad"
+        submitLabel="Go"
+        validate={(value) => {
+          const n = Number(value)
+          return Number.isInteger(n) && n >= 1 && n <= pageTotal ? null : `Enter a page from 1 to ${pageTotal}`
+        }}
+        onSubmit={(value) => {
+          if (current) usePageNav.getState().requestJump(current.id, Number(value))
+        }}
+        onClose={() => setGoTo(false)}
+      />
+
+      <slots.DisplaySheet visible={sheet === 'display'} theme={theme} onClose={() => setSheet('none')} />
 
       {/*
         Anchored under the `⋯` button rather than presented as a sheet: these are
@@ -656,34 +690,8 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   tapLayer: { flex: 1 },
-  topBar: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 9,
-    paddingHorizontal: 10,
-    paddingBottom: 10,
-    backgroundColor: 'rgba(0,0,0,0.82)',
-  },
-  backBtn: { width: 26, alignItems: 'center', justifyContent: 'center' },
-  backGlyph: { color: '#fff', fontSize: 26, fontWeight: '400', lineHeight: 28 },
-  toolBtn: { width: 30, height: 34, alignItems: 'center', justifyContent: 'center' },
   lookTop: { position: 'absolute', top: 0, left: 0, right: 0 },
   lookBottom: { position: 'absolute', bottom: 0, left: 0, right: 0 },
-  bottomBar: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    alignItems: 'center',
-    gap: 12,
-    paddingTop: 12,
-    paddingBottom: 12,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-  },
 })
 
 /*

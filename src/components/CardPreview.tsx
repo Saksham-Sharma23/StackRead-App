@@ -83,7 +83,7 @@ function PreviewCard({
   }, [file, onClose])
   if (!file) return null
 
-  const badge = badgeOf(file.name)
+  const badge = badgeOf(file.storedName)
   const meta = [badge.label, file.size ? formatBytes(file.size) : '', groupTitle ?? ''].filter(Boolean).join(' · ')
 
   const act = (then: (f: FileEntry) => void) => {

@@ -26,6 +26,7 @@ import { SheetShell } from './SheetShell'
 export function PdfTextSheet({
   visible,
   uri,
+  password,
   page,
   total,
   theme,
@@ -34,6 +35,8 @@ export function PdfTextSheet({
   visible: boolean
   /** The PDF's `file://` URI in the library. */
   uri: string
+  /** What opened a protected PDF this session (AUDIT5 A16); undefined for most. */
+  password?: string
   /** The page being read, 1-based. */
   page: number
   /** Pages in the document; 0 if not known yet. */
@@ -55,7 +58,7 @@ export function PdfTextSheet({
     let live = true
     setText(null)
     setFailed(false)
-    pageText(uri, shown)
+    pageText(uri, shown, password)
       .then((raw) => {
         if (live) setText(tidyPdfText(raw))
       })
@@ -65,7 +68,7 @@ export function PdfTextSheet({
     return () => {
       live = false
     }
-  }, [visible, uri, shown])
+  }, [visible, uri, password, shown])
 
   const last = total > 0 ? total : shown
   const canPrev = shown > 1
