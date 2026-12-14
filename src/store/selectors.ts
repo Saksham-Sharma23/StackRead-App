@@ -39,7 +39,7 @@ export function useGroupsSorted() {
  * does re-run whenever any file's metadata changes anywhere in the library.
  *
  * That was previously claimed not to happen, and the claim was wrong
- * ([AUDIT2 §3.1](../../AUDIT2.md)). It is acceptable *here*: the reader holds
+ * ([AUDIT2 §3.1](../../docs/history/AUDIT2.md)). It is acceptable *here*: the reader holds
  * one group and mounts one renderer, so the cost is a single component. The
  * board cannot afford it and uses `useGroupFileIds` instead.
  */
@@ -51,7 +51,7 @@ export function useGroupsSorted() {
  * the whole `filesById` map, which every reducer replaces, so a single
  * thumbnail landing re-ran every mounted row's `useMemo`, allocated a new array
  * per row, and re-rendered every card's comparator
- * ([AUDIT2 §3.1](../../AUDIT2.md)).
+ * ([AUDIT2 §3.1](../../docs/history/AUDIT2.md)).
  *
  * Ids are enough for a row. The entry itself is looked up by the card that
  * displays it, which is the same shape `FileCard` already uses for progress:
@@ -154,7 +154,7 @@ export function useFileCount(): number {
  * Maintained in the store rather than derived here. This used to scan all of
  * `filesById` under `useShallow` — which suppressed the *re-render* but not the
  * *scan*, so a rename keystroke or a progress write still walked every file in
- * the library ([AUDIT2 §3.2](../../AUDIT2.md), [AUDIT §2.2](../../AUDIT.md)).
+ * the library ([AUDIT2 §3.2](../../docs/history/AUDIT2.md), [AUDIT §2.2](../../docs/history/AUDIT.md)).
  * The reducers now keep it incrementally, and `dropIds` there preserves the
  * array's identity when nothing was removed, which is what `useShallow` was
  * previously providing.

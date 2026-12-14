@@ -185,7 +185,7 @@ function sizeOf(prepared: Prepared): number {
    * The EPUB path now registers images by path and size rather than decompressing
    * them, so a fully-parsed illustrated book is markup plus a list of names —
    * kilobytes, where it used to be up to 24MB per entry with three of them
-   * pinned at once ([AUDIT2 §1.2](../../AUDIT2.md)). The bytes are fetched by
+   * pinned at once ([AUDIT2 §1.2](../../docs/history/AUDIT2.md)). The bytes are fetched by
    * `loadImages` at delivery time and never enter this cache.
    *
    * Stated rather than left implicit because the omission looks like the
@@ -199,7 +199,7 @@ function sizeOf(prepared: Prepared): number {
    * Uncounted, an EPUB whose archive stayed on the JS side looked like a few
    * hundred kilobytes of first-paint markup while keeping the whole file alive
    * through `loadRest` / `loadImages` — six of them fit the tail budget
-   * ([AUDIT4 A4](../../AUDIT4.md)). Zero when the archive is parked on the
+   * ([AUDIT4 A4](../../docs/history/AUDIT4.md)). Zero when the archive is parked on the
    * worker, which is the normal case.
    */
   bytes += prepared.retainedBytes ?? 0
@@ -347,7 +347,7 @@ function evict(): void {
  * For an EPUB whose phase 2 has finished: the entry held a first paint plus a
  * thunk, and becomes the whole book with no thunk. Re-measured, so the budget
  * sees the text it now holds; and a later mount streams `rest` directly rather
- * than reaching back into the archive ([AUDIT4 A4](../../AUDIT4.md)).
+ * than reaching back into the archive ([AUDIT4 A4](../../docs/history/AUDIT4.md)).
  *
  * Compared by identity against `from`. If the entry was evicted, forgotten or
  * replaced by a re-parse in the meantime, this does nothing: writing a stale

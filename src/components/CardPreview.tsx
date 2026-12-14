@@ -11,7 +11,10 @@ import { fileUri, thumbUri } from '../storage/paths'
 import { trimToWord } from '../storage/snippet'
 import { useFileEntry } from '../store/selectors'
 import { useLibrary } from '../store/library'
-import type { Theme } from '../ui/theme'
+import { useLook, type Theme } from '../ui/theme'
+import { Glass } from '../ui/Glass'
+import { toneOf } from '../looks/folioTones'
+import { cleanTitle } from '../looks/text'
 import { Duration, Ease } from '../ui/motion'
 import { useLookFonts } from '../looks/registry'
 import { GlyphIcon } from './GlyphIcon'
@@ -45,9 +48,24 @@ export function CardPreview({
   onOpen: (file: FileEntry) => void
   onMenu: (file: FileEntry) => void
 }) {
+  // Folio: the board stays visible, frosted, behind the preview (design canvas).
+  const folio = useLook() === 'folio'
   return (
     <Modal visible={fileId !== null} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
-      <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: theme.overlay }]} onPress={onClose} accessibilityLabel="Close preview" />
+      <Pressable
+        style={[StyleSheet.absoluteFill, folio ? null : { backgroundColor: theme.overlay }]}
+        onPress={onClose}
+        accessibilityLabel="Close preview"
+      >
+        {folio ? (
+          <Glass
+            style={StyleSheet.absoluteFill}
+            intensity={70}
+            dark={theme.dark}
+            tint={theme.dark ? 'rgba(0,0,0,0.42)' : 'rgba(240,240,244,0.42)'}
+          />
+        ) : null}
+      </Pressable>
       {/* Keyed, so a different file never inherits the last one's opening lines. */}
       {fileId ? <PreviewCard key={fileId} fileId={fileId} theme={theme} onClose={onClose} onOpen={onOpen} onMenu={onMenu} /> : null}
     </Modal>
@@ -76,6 +94,7 @@ function PreviewCard({
   const [stored] = useMMKVNumber(progressKey(fileId), storage)
   const progress = Math.max(0, Math.min(100, stored ?? 0))
   const lines = useOpeningLines(file)
+  const folio = useLook() === 'folio'
 
   // Removed while previewed (an undo window committing): nothing left to show.
   useEffect(() => {
@@ -98,9 +117,13 @@ function PreviewCard({
       <Animated.View
         entering={ZoomIn.duration(Duration.medium).easing(Ease.enter)}
         accessibilityViewIsModal
-        style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}
+        style={[
+          styles.card,
+          { backgroundColor: theme.surface, borderColor: theme.border },
+          folio && (theme.dark ? styles.folioCardDark : styles.folioCard),
+        ]}
       >
-        <View style={[styles.cover, { backgroundColor: theme.surfaceAlt }]}>
+        <View style={[styles.cover, { backgroundColor: folio && !file.thumb ? toneOf(theme.dark, file.format)[0] : theme.surfaceAlt }]}>
           {file.thumb || file.thumbhash ? (
             <Image
               source={file.thumb ? { uri: thumbUri(file.thumb) } : undefined}
@@ -110,6 +133,14 @@ function PreviewCard({
               placeholderContentFit="cover"
               transition={120}
             />
+          ) : folio ? (
+            // Folio's typeset cover, as on the card it came from.
+            <View style={styles.folioCover}>
+              <Text style={[styles.folioBadge, { color: toneOf(theme.dark, file.format)[1] }]}>{badge.label}</Text>
+              <Text numberOfLines={3} style={[styles.folioTitle, { color: toneOf(theme.dark, file.format)[1] }]}>
+                {cleanTitle(file.name)}
+              </Text>
+            </View>
           ) : (
             <View style={[styles.badge, { backgroundColor: badge.color }]}>
               <Text style={styles.badgeText}>{badge.label}</Text>
@@ -144,21 +175,21 @@ function PreviewCard({
             </Animated.View>
           ) : null}
 
-          <View style={styles.actions}>
+          <View style={[styles.actions, folio && styles.folioActions]}>
             <Pressable
               onPress={() => act(onMenu)}
               accessibilityRole="button"
               accessibilityLabel="Options"
-              style={[styles.secondary, { borderColor: theme.border }]}
+              style={[styles.secondary, { borderColor: theme.border }, folio && [styles.folioSecondary, { backgroundColor: theme.surfaceAlt }]]}
             >
-              <GlyphIcon name="more" glyph="⋯" color={theme.fgDim} size={20} />
+              <GlyphIcon name="more" glyph="⋯" color={folio ? theme.fg : theme.fgDim} size={20} />
             </Pressable>
             <Pressable
               onPress={() => act(onOpen)}
               accessibilityRole="button"
-              style={[styles.primary, { backgroundColor: theme.accent }]}
+              style={[styles.primary, { backgroundColor: folio ? theme.fg : theme.accent }, folio && styles.folioPrimary]}
             >
-              <Text style={[styles.primaryText, fonts?.strong]}>Open</Text>
+              <Text style={[styles.primaryText, fonts?.strong, folio && { color: theme.bg }]}>Open</Text>
             </Pressable>
           </View>
         </View>
@@ -237,4 +268,14 @@ const styles = StyleSheet.create({
   },
   primary: { flex: 1, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   primaryText: { color: '#fff', fontSize: 15, fontWeight: '600' },
+
+  // Folio (design canvas, "Long-press preview").
+  folioCard: { borderRadius: 26, borderWidth: 0, elevation: 0, boxShadow: '0px 2px 6px rgba(0,0,0,0.06), 0px 30px 70px rgba(0,0,0,0.2)' },
+  folioCardDark: { borderRadius: 26, elevation: 0 },
+  folioCover: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, padding: 20, paddingBottom: 22, justifyContent: 'space-between' },
+  folioBadge: { fontFamily: 'Geist-SemiBold', fontSize: 10.5, letterSpacing: 0.9, opacity: 0.65 },
+  folioTitle: { fontFamily: 'SourceSerif4-Regular', fontSize: 27, lineHeight: 31, letterSpacing: -0.4 },
+  folioActions: { flexDirection: 'row-reverse' },
+  folioPrimary: { height: 48, borderRadius: 14 },
+  folioSecondary: { height: 48, borderRadius: 14, borderWidth: 0 },
 })

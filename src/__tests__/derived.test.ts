@@ -10,7 +10,7 @@ import { dropIds, oneId } from '../store/derived.ts'
  * the list one at a time. Handing it a fresh array when nothing changed
  * restarts that work — so this is a correctness property, not a performance
  * one, and it is the property `useShallow` used to provide before the list
- * became a value the store maintains ([AUDIT2 §3.2](../../AUDIT2.md)).
+ * became a value the store maintains ([AUDIT2 §3.2](../../docs/history/AUDIT2.md)).
  *
  * Worth testing behaviourally rather than by grepping the source: the previous
  * version of this assertion lived in `perceivedSpeed.test.ts` as a regex for

@@ -44,6 +44,7 @@ import { MoveSheetContainer } from '../components/MoveSheet'
 import { CardPreview } from '../components/CardPreview'
 import { useTheme } from '../ui/theme'
 import { LOOK_CHOICES, setFolio, useSkin } from '../looks/registry'
+import { Glass } from '../ui/Glass'
 import { CLASSIC_BOARD } from '../looks/classicBoard'
 
 /** Appearance (look, colours, reading font), loaded on first open — see its header. */
@@ -631,6 +632,7 @@ export function LibraryScreen({
         label: 'Folio look',
         icon: 'board',
         meta: folioOn ? 'On' : 'Off',
+        toggle: folioOn,
         detail: folioOn ? 'Turn off to go back to your previous look.' : 'Try the new look. Turn it off any time.',
         onPress: () => setFolio(!folioOn),
       },
@@ -1046,7 +1048,37 @@ export function LibraryScreen({
         <slots.Fab theme={theme} bottomInset={insets.bottom} onPress={openAddMenu} />
       )}
 
-      {bulk !== null && (
+      {bulk !== null && folioOn && (
+        /*
+         * Folio: the board stays in view under a light dim, and the progress
+         * is a floating card at the bottom. Same label and Cancel; still takes
+         * the board's touches while it runs.
+         */
+        <View style={[styles.importing, { backgroundColor: 'rgba(18,18,22,0.12)', justifyContent: 'flex-end' }]} onStartShouldSetResponder={() => true}>
+          <View
+            style={[styles.folioFloat, styles.folioImport, { marginBottom: insets.bottom + 20, backgroundColor: theme.surface }]}
+            accessible
+            accessibilityLabel={bulk}
+            accessibilityLiveRegion="polite"
+          >
+            <ActivityIndicator color={theme.accent} />
+            <Text numberOfLines={2} style={[styles.folioImportText, { color: theme.fg }]}>
+              {bulk}
+            </Text>
+            <Pressable
+              onPress={cancelBulkImport}
+              hitSlop={8}
+              style={[styles.folioCancel, { backgroundColor: theme.surfaceAlt }]}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel import"
+            >
+              <Text style={[styles.folioCancelText, { color: theme.fg }]}>Cancel</Text>
+            </Pressable>
+          </View>
+        </View>
+      )}
+
+      {bulk !== null && !folioOn && (
         <View style={[styles.importing, { backgroundColor: theme.overlay }]}>
           <ActivityIndicator color="#fff" />
           <Text style={styles.importingText}>{bulk}</Text>
@@ -1071,14 +1103,32 @@ export function LibraryScreen({
          * "Building backup…" deleted bytes the archive was about to read.
          */
         <View
-          style={[styles.importing, { backgroundColor: theme.overlay }]}
+          style={[styles.importing, { backgroundColor: folioOn ? 'transparent' : theme.overlay }]}
           onStartShouldSetResponder={() => true}
           accessible
           accessibilityLabel={busy ?? 'Importing…'}
           accessibilityLiveRegion="polite"
         >
-          <ActivityIndicator color="#fff" />
-          <Text style={styles.importingText}>{busy ?? 'Importing…'}</Text>
+          {folioOn ? (
+            // Folio: frosted board behind a small card (design: "Restoring a backup").
+            <>
+              <Glass
+                style={StyleSheet.absoluteFill}
+                intensity={55}
+                dark={theme.dark}
+                tint={theme.dark ? 'rgba(0,0,0,0.42)' : 'rgba(240,240,244,0.45)'}
+              />
+              <View style={[styles.folioFloat, styles.folioHud, { backgroundColor: theme.surface }]}>
+                <ActivityIndicator color={theme.accent} size="large" />
+                <Text style={[styles.folioHudText, { color: theme.fg }]}>{busy ?? 'Importing…'}</Text>
+              </View>
+            </>
+          ) : (
+            <>
+              <ActivityIndicator color="#fff" />
+              <Text style={styles.importingText}>{busy ?? 'Importing…'}</Text>
+            </>
+          )}
         </View>
       )}
 
@@ -1170,7 +1220,9 @@ export function LibraryScreen({
         <View
           style={[
             styles.selectBar,
-            { backgroundColor: theme.surface, borderColor: theme.border, paddingBottom: insets.bottom + 10 },
+            folioOn
+              ? [styles.folioFloat, styles.folioSelectBar, { bottom: insets.bottom + 20, backgroundColor: theme.surface }]
+              : { backgroundColor: theme.surface, borderColor: theme.border, paddingBottom: insets.bottom + 10 },
           ]}
           accessibilityLiveRegion="polite"
         >
@@ -1297,4 +1349,14 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.5)',
   },
   cancelImportText: { color: '#fff', fontSize: 14, fontWeight: '600' },
+
+  // Folio's floating bottom surfaces (design canvas: select many, importing, restoring).
+  folioFloat: { borderRadius: 22, boxShadow: '0px 0px 0px 0.5px rgba(0,0,0,0.06), 0px 14px 40px rgba(0,0,0,0.16)' },
+  folioSelectBar: { left: 12, right: 12, height: 60, paddingTop: 0, paddingLeft: 20, paddingRight: 8, borderTopWidth: 0 },
+  folioImport: { marginHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 14, paddingLeft: 18, paddingRight: 10 },
+  folioImportText: { flex: 1, fontFamily: 'Geist-SemiBold', fontSize: 14 },
+  folioCancel: { height: 36, paddingHorizontal: 14, borderRadius: 18, justifyContent: 'center' },
+  folioCancelText: { fontFamily: 'Geist-SemiBold', fontSize: 14 },
+  folioHud: { width: 220, paddingVertical: 26, paddingHorizontal: 20, alignItems: 'center', gap: 12 },
+  folioHudText: { fontFamily: 'Geist-SemiBold', fontSize: 17, letterSpacing: -0.3, textAlign: 'center' },
 })

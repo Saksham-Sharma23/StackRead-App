@@ -283,7 +283,7 @@ export function HorizontalPager({
 
   /*
    * The zoom lock belongs to a file, so it is cleared when the file changes
-   * ([AUDIT4 B5](../../AUDIT4.md)).
+   * ([AUDIT4 B5](../../docs/history/AUDIT4.md)).
    *
    * `isZoomed` only ever changed when the active renderer reported a scale, and
    * PDF and WebView renderers report only on a *change*. So zooming a page and
@@ -357,7 +357,7 @@ export function HorizontalPager({
              * Every swipe used to pay the whole WebView lifecycle — Chromium
              * view construction, the shell load, evaluating the viewer program,
              * and the boot round trip — because the incoming file mounted only
-             * once the turn had committed ([AUDIT2 §2.5](../../AUDIT2.md)).
+             * once the turn had committed ([AUDIT2 §2.5](../../docs/history/AUDIT2.md)).
              * Mounting the neighbour moves all of that *before* the swipe, so
              * the arriving document has a live, booted viewer waiting for it.
              *

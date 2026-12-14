@@ -124,7 +124,7 @@ export interface EpubResult {
    * A function rather than eager work is the whole of R4-1: the previous
    * version parsed, sanitised, anchored and character-counted every chapter
    * before splitting off a first paint, so the reader waited for the entire
-   * book to see page one ([AUDIT2 §1.3](../../AUDIT2.md)). Returning a thunk
+   * book to see page one ([AUDIT2 §1.3](../../docs/history/AUDIT2.md)). Returning a thunk
    * moves that behind the first render instead of merely behind the first
    * delivery.
    */
@@ -203,7 +203,7 @@ export async function loadEpubAsHtml(
    * Reads the book off disk.
    *
    * A function rather than bytes, and that is the point of A2
-   * ([AUDIT4](../../../AUDIT4.md)). The archive is handed to the worker once
+   * ([AUDIT4](../../../docs/history/AUDIT4.md)). The archive is handed to the worker once
    * and parked there, and `loadRest` / `loadImages` below hold the *handle* —
    * so a cached book no longer keeps its whole file alive on the JS side. If
    * the worker has evicted the archive by the time they run, the handle calls
@@ -243,11 +243,11 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
    * ## Two phases, and why
    *
    * So the reader sees page one after the first few chapters, not after the
-   * whole book is assembled ([AUDIT2 §1.3](../../AUDIT2.md)). Phase 1 below decompresses only what the first screens need: the container,
+   * whole book is assembled ([AUDIT2 §1.3](../../docs/history/AUDIT2.md)). Phase 1 below decompresses only what the first screens need: the container,
    * the OPF, the nav or NCX, the stylesheets, and the first few spine items.
    * Everything else is named but left compressed, which also keeps it off the
    * worklet boundary entirely — and that boundary copies every byte twice in
-   * each direction ([AUDIT2 §1.2](../../AUDIT2.md)).
+   * each direction ([AUDIT2 §1.2](../../docs/history/AUDIT2.md)).
    *
    * ## What the entry listing buys
    *
@@ -392,7 +392,7 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
      * here decompressed every illustration in the book — with no budget, since
      * `MAX_TOTAL_INLINE_BYTES` applies only at registration — and copied it all
      * back across the worklet boundary, only for `loadImages` to decompress the
-     * budgeted subset again after the first paint ([AUDIT4 A3](../../../AUDIT4.md)).
+     * budgeted subset again after the first paint ([AUDIT4 A3](../../../docs/history/AUDIT4.md)).
      */
   }
   for (const href of firstSpine) wanted.add(resolvePath(opfPath, href))
@@ -493,7 +493,7 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
    * sizes in the ZIP central directory, which phase 1 already has — so a book
    * can be parsed, budgeted and rendered without a single illustration being
    * decompressed or crossing the worklet boundary
-   * ([AUDIT2 §1.2](../../AUDIT2.md)).
+   * ([AUDIT2 §1.2](../../docs/history/AUDIT2.md)).
    */
   const images = new Map<string, { path: string; mime: string }>()
   /** Token -> zip path, so a repeated image resolves to one entry. */
@@ -536,7 +536,7 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
    * opening items and phase 2 for the rest, and the alternative — two loops
    * that have to stay in step on sanitising, image registration and anchor
    * injection — is precisely the duplicated-decision shape
-   * [AUDIT §7](../../AUDIT.md) named as a class of fault.
+   * [AUDIT §7](../../docs/history/AUDIT.md) named as a class of fault.
    *
    * Returns null for an entry that is not present in the archive slice it was
    * given, which is the normal way phase 1 skips a chapter it did not fetch.
@@ -694,7 +694,7 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
    * The thunk lives in the cached `Prepared`, so every renderer mounted from
    * that cache drains it: a reopen, a remounted neighbour. It appends to the
    * shared `chapters` array, so running it twice delivered the rest of the book
-   * twice and doubled the page count ([AUDIT4 B2](../../../AUDIT4.md)). It is
+   * twice and doubled the page count ([AUDIT4 B2](../../../docs/history/AUDIT4.md)). It is
    * also what decides when the archive is released, which only works if it
    * finishes once. A failure clears the memo so a later mount can retry.
    */
@@ -723,7 +723,7 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
      * Phase 2 used to append to `chapters`, which lives as long as the thunk —
      * so the book's assembled text was held twice once batched (the chapters
      * and the batches made from them) for as long as the cache kept the entry,
-     * and a second run appended it all again ([AUDIT4 A4, B2](../../../AUDIT4.md)).
+     * and a second run appended it all again ([AUDIT4 A4, B2](../../../docs/history/AUDIT4.md)).
      * Built here, the chapters are garbage the moment the batches exist.
      */
     const restChapters: string[] = []
@@ -788,7 +788,7 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
    * register images of their own. Gating the image thunk on the snapshot meant
    * a book whose illustrations start in chapter 4 had no image thunk at all,
    * and one with images on both sides fetched only the first three chapters'
-   * ([AUDIT4 B3](../../../AUDIT4.md)). Any image in the manifest, with chapters
+   * ([AUDIT4 B3](../../../docs/history/AUDIT4.md)). Any image in the manifest, with chapters
    * still to assemble, is reason enough to keep the thunk.
    */
   const mayHaveImages =

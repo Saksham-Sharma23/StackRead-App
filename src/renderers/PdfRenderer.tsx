@@ -152,7 +152,7 @@ export function PdfRenderer({ file, active, onScaleChange }: RendererProps) {
   windowRef.current = window
 
   /*
-   * The right to open a pdfium document ([AUDIT4 A8](../../AUDIT4.md)).
+   * The right to open a pdfium document ([AUDIT4 A8](../../docs/history/AUDIT4.md)).
    *
    * The cover factory may be mid-capture when a PDF is opened. It drains
    * rather than aborting — letting its document finish loading before it

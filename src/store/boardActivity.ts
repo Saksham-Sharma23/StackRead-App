@@ -4,7 +4,7 @@ import { create } from 'zustand'
  * What the board is doing, for consumers that live outside it.
  *
  * `PdfCoverFactory` used to be mounted inside `LibraryScreen` and read these
- * from props. It moved to the app root ([AUDIT4 A8](../../AUDIT4.md)) — the
+ * from props. It moved to the app root ([AUDIT4 A8](../../docs/history/AUDIT4.md)) — the
  * board unmounts the instant a card is tapped, which tore down a half-loaded
  * pdfium document — so the two facts it needs from the board are published here.
  */

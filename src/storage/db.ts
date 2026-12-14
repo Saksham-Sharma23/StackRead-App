@@ -246,7 +246,7 @@ export function getDb(): SQLiteDatabase {
   /*
    * The marker is now '2', which forces one more rebuild on every existing
    * install: indexes written before `applyDiff` stopped using
-   * `INSERT OR REPLACE` hold stale and duplicate entries ([AUDIT4 B7](../../AUDIT4.md)),
+   * `INSERT OR REPLACE` hold stale and duplicate entries ([AUDIT4 B7](../../docs/history/AUDIT4.md)),
    * and `rebuild` re-derives the index from the content table, discarding them.
    * Bump it again if the index ever needs another repair.
    */
@@ -572,7 +572,7 @@ export function applyDiff(diff: LibraryDiff): void {
     }
 
     /*
-     * A true upsert, not `INSERT OR REPLACE` ([AUDIT4 B7](../../AUDIT4.md)).
+     * A true upsert, not `INSERT OR REPLACE` ([AUDIT4 B7](../../docs/history/AUDIT4.md)).
      *
      * REPLACE resolves the conflict by deleting the old row and inserting a new
      * one — and SQLite fires DELETE triggers for that only when

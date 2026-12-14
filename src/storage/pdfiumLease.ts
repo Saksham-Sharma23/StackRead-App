@@ -11,7 +11,7 @@
  *
  * `PdfCoverFactory` and `PdfRenderer` each assumed the other was absent, and
  * the factory lived inside the board — which is unmounted the instant a card is
- * tapped, taking a half-loaded document with it ([AUDIT4 A8](../../AUDIT4.md)).
+ * tapped, taking a half-loaded document with it ([AUDIT4 A8](../../docs/history/AUDIT4.md)).
  * A lease makes both rules a property of the code instead of a hope.
  *
  * ## Semantics

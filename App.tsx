@@ -24,11 +24,12 @@ import { usePdfsNeedingCovers } from './src/store/selectors'
 import { getVisibleGroups, useBoardActivity } from './src/store/boardActivity'
 import { whenPdfiumSettled } from './src/storage/pdfiumLease'
 import { useIncomingFiles } from './src/ui/useIncomingFiles'
+import { BlurRoot } from './src/ui/Glass'
 
 /*
  * Record fatal JS errors before React Native's default handler ends the
  * process, and report the previous session's on this launch
- * ([AUDIT4 A10](AUDIT4.md)). Module scope, so it is in place before the first
+ * ([AUDIT4 A10](docs/history/AUDIT4.md)). Module scope, so it is in place before the first
  * render can throw.
  */
 installCrashLog()
@@ -243,7 +244,7 @@ function Root() {
     /*
      * A reader is still mounted: folding away, or waiting for its PDF. It is
      * replaced only once any PDF in it has finished loading
-     * ([AUDIT4 A8](AUDIT4.md)); swapping the reader unmounts the old document
+     * ([AUDIT4 A8](docs/history/AUDIT4.md)); swapping the reader unmounts the old document
      * as surely as closing does. Instant for every other format.
      */
     return whenPdfiumSettled(PDF_CLOSE_GRACE_MS).then(show)
@@ -267,7 +268,7 @@ function Root() {
    * with no card to grow from.
    *
    * If a reader is already open, it is replaced. `handleOpenFile` waits for any
-   * PDF in it to finish loading first ([AUDIT4 A8](AUDIT4.md)).
+   * PDF in it to finish loading first ([AUDIT4 A8](docs/history/AUDIT4.md)).
    */
   const openReceived = useCallback(
     async (file: FileEntry) => {
@@ -290,7 +291,7 @@ function Root() {
   const handleClosed = useCallback(() => {
     const gen = closeGen.current
     /*
-     * Not until any PDF in the reader has finished loading ([AUDIT4 A8](AUDIT4.md)).
+     * Not until any PDF in the reader has finished loading ([AUDIT4 A8](docs/history/AUDIT4.md)).
      * Resolves at once for every other format, and for a PDF already open.
      */
     void whenPdfiumSettled(PDF_CLOSE_GRACE_MS).then(() => {
@@ -306,7 +307,7 @@ function Root() {
    * The reader threw while rendering. Close it, and say so.
    *
    * Without a boundary this took the whole app down. A file that cannot be
-   * displayed should cost its own open, not the session ([AUDIT4 A10](AUDIT4.md)).
+   * displayed should cost its own open, not the session ([AUDIT4 A10](docs/history/AUDIT4.md)).
    */
   const handleReaderCrash = useCallback(() => {
     beginClose()
@@ -339,6 +340,16 @@ function Root() {
         popped in. The board is the first child and the reader is drawn over
         it, so the board keeps its slot (and its state) when the reader goes.
       */}
+      {/*
+        The content the Folio look's frosted glass blurs (ui/Glass.tsx). On
+        Android a BlurView only blurs a BlurTargetView it is pointed at, so the
+        board and the reader sit inside this one (a plain View in a build
+        without expo-blur's native code). Always mounted rather than
+        only while Folio is on: swapping the wrapper would remount the whole
+        app on every toggle, and on Android 12+ the target only records what
+        it draws anyway.
+      */}
+      <BlurRoot style={styles.fill}>
       {(!reading || closing) && <LibraryScreen onOpenFile={handleOpenFile} />}
       {reading ? (
         <ReaderTransition
@@ -387,6 +398,7 @@ function Root() {
           </ErrorBoundary>
         </ReaderTransition>
       ) : null}
+      </BlurRoot>
 
       <CoverFactoryHost reading={reading !== null} />
 
@@ -412,7 +424,7 @@ function Root() {
 }
 
 /**
- * The PDF cover factory, at the root ([AUDIT4 A8](AUDIT4.md)).
+ * The PDF cover factory, at the root ([AUDIT4 A8](docs/history/AUDIT4.md)).
  *
  * It lived inside `LibraryScreen`, which is unmounted the instant a card is
  * tapped — tearing down whatever pdfium document it had half-loaded. Here it is
@@ -470,7 +482,7 @@ export default function App() {
         {/*
           The last line of defence: a render error anywhere outside the reader
           (which has its own boundary) shows a recoverable screen instead of
-          exiting the app ([AUDIT4 A10](AUDIT4.md)).
+          exiting the app ([AUDIT4 A10](docs/history/AUDIT4.md)).
         */}
         <ErrorBoundary name="root" fallback={(_, reset) => <RootFallback reset={reset} />}>
           <Root />

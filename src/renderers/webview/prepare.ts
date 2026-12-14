@@ -178,7 +178,7 @@ export interface Prepared {
    * where the thunks reach it by key. It is the whole file when the worker path
    * was unavailable and the archive stayed in JS. `prepareCache` charges it to
    * the entry, so a book held through its closures is budgeted like one held
-   * through its content ([AUDIT4 A4](../../../AUDIT4.md)).
+   * through its content ([AUDIT4 A4](../../../docs/history/AUDIT4.md)).
    */
   retainedBytes?: number
 }
@@ -488,7 +488,7 @@ async function prepareComic(
 ): Promise<Prepared> {
   /*
    * List the pages and budget them from the central directory; decompress
-   * nothing yet ([AUDIT4 A11](../../../AUDIT4.md)). The limits apply before a
+   * nothing yet ([AUDIT4 A11](../../../docs/history/AUDIT4.md)). The limits apply before a
    * byte is inflated, and whatever is not a page is never touched. `zipRead`
    * refuses an entry that inflates past its declared size, so a lying
    * directory cannot smuggle more through.
@@ -592,7 +592,7 @@ async function prepareArchive(
   trace?: PrepareTrace,
 ): Promise<Prepared> {
   // Listed, budgeted, then targeted — see `prepareComic` for why
-  // ([AUDIT4 A11](../../../AUDIT4.md)).
+  // ([AUDIT4 A11](../../../docs/history/AUDIT4.md)).
   const archive = await openArchive(async () => bytes, lane, trace)
   try {
     // A zipped FictionBook (`book.fb2.zip`, the usual way FB2 is passed

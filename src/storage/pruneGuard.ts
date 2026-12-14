@@ -7,7 +7,7 @@
  * the index is complete — and it was not always: a save that failed left newly
  * imported files on disk but absent from the index, and the next launch's prune
  * deleted them, because "unreferenced" and "not yet recorded" look identical
- * from the directory ([AUDIT4 C1](../../AUDIT4.md), the DETAIL.md §6.3 failure
+ * from the directory ([AUDIT4 C1](../../docs/history/AUDIT4.md), the DETAIL.md §6.3 failure
  * by a new route).
  *
  * The distinguishing fact is time. Everything the index could have recorded was

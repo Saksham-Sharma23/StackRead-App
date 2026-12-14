@@ -7,7 +7,7 @@ import type { FileEntry, FileFormat } from '../types'
  * drift: `FileRenderer` dispatches on it, `prefetch` decides what is worth
  * warming by it, and `HorizontalPager` decides which neighbours are cheap to
  * mount by it. Three copies of this list is exactly the duplicated-decision
- * shape [AUDIT §7](../../AUDIT.md) named as a class of fault.
+ * shape [AUDIT §7](../../docs/history/AUDIT.md) named as a class of fault.
  */
 const WEBVIEW_FORMATS: ReadonlySet<FileFormat> = new Set<FileFormat>([
   'epub',

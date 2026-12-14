@@ -34,7 +34,7 @@ const queue: (() => void)[] = []
  * cover — an EPUB with no declared cover image, a comic whose first entry is
  * not an image — was retried on every single cold launch, two at a time, each
  * retry a full archive decompression producing nothing
- * ([AUDIT2 §3.4](../../AUDIT2.md)).
+ * ([AUDIT2 §3.4](../../docs/history/AUDIT2.md)).
  *
  * Both tiers are cleared through `storage/lifecycle`, which is the one place
  * that decides when a file id stops being valid.
@@ -74,7 +74,7 @@ export function markThumbnailFailed(fileId: string): void {
  * A cover attempt that *kills the process* — an out-of-memory unzip, a pdfium
  * crash on a malformed PDF — never reaches `rememberFailure`, and `attempted`
  * dies with the process. So the next launch tried the same file again, and
- * crashed again, every launch ([AUDIT4 A12](../../AUDIT4.md)).
+ * crashed again, every launch ([AUDIT4 A12](../../docs/history/AUDIT4.md)).
  *
  * The fix is a marker written *before* the work and removed after it, whatever
  * the outcome. One still present at the next launch can only mean the process

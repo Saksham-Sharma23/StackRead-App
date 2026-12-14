@@ -862,7 +862,7 @@ test('the pager lays out a bounded number of slots, whatever the group size', ()
    * that it "keeps pdfium to one live handle and EPUB parsing to one book".
    * Those are two different constraints that happened to share an
    * implementation, and R5 separates them
-   * ([AUDIT2 §2.5](../../AUDIT2.md)):
+   * ([AUDIT2 §2.5](../../docs/history/AUDIT2.md)):
    *
    *  - **pdfium is still one live document.** Three crashed inside
    *    `FPDF_LoadPage` when one was unmounted mid-render. Unchanged, and pinned
@@ -1119,7 +1119,7 @@ test('deferred phase 2 runs after the viewer is on screen, not during preparatio
    * The whole of R4-1. `loadRest` must be *called* from the streaming effect —
    * which is gated on `rendered` — and not from `prepareFile`, or the reader
    * waits for the entire book before seeing page one again
-   * ([AUDIT2 §1.3](../../AUDIT2.md)).
+   * ([AUDIT2 §1.3](../../docs/history/AUDIT2.md)).
    */
   const epub = source('renderers/webview/epub.ts')
   const renderer = source('renderers/WebViewRenderer.tsx')

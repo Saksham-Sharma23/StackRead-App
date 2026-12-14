@@ -14,7 +14,7 @@
  *
  * Every offloaded unzip therefore paid to copy the whole archive across the
  * boundary, threw, and then unzipped on the JS thread in the fallback — the
- * copy bought nothing ([AUDIT4 A2](../../../AUDIT4.md)).
+ * copy bought nothing ([AUDIT4 A2](../../../docs/history/AUDIT4.md)).
  *
  * Everything below is written as `'worklet'` functions with **no imports and
  * no references to module-level bindings**, so the plugin can ship each one to

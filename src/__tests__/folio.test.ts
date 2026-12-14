@@ -84,3 +84,23 @@ test('Folio themes are built once, light and dark, and readable', () => {
     assert.ok(ratio(p.accent, p.surface) >= 4.5, `accent/surface ${ratio(p.accent, p.surface).toFixed(2)}`)
   }
 })
+
+test('expo-blur is reached only through the optional-module guard', async () => {
+  // Its module calls requireNativeViewManager on import, and the blur target
+  // wraps the whole app, so a static import would break launch on any dev
+  // client built before expo-blur was added — in every look, not just Folio.
+  const { readFileSync, readdirSync, statSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const glass = readFileSync('src/ui/Glass.tsx', 'utf8')
+  assert.ok(glass.includes("requireOptionalNativeModule('ExpoBlur')"), 'Glass must check for the native module first')
+  const walk = (dir: string): string[] =>
+    readdirSync(dir).flatMap((f) => {
+      const p = join(dir, f)
+      return statSync(p).isDirectory() ? walk(p) : /\.(ts|tsx)$/.test(f) ? [p] : []
+    })
+  for (const file of [...walk('src'), 'App.tsx']) {
+    if (file.includes('__tests__')) continue
+    const src = readFileSync(file, 'utf8')
+    assert.ok(!/from ['"]expo-blur['"]/.test(src), `${file} imports expo-blur directly; use ui/Glass`)
+  }
+})

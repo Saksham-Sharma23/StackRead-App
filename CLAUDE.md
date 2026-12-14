@@ -4,8 +4,9 @@
 
 React Native port of a desktop (Electron) file reader. Full project history in
 [DETAIL.md](DETAIL.md) · usage and build in [README.md](README.md) · platform
-setup in [docs/setup/android-setup.md](docs/setup/android-setup.md) · audits in
-[AUDIT.md](AUDIT.md), [AUDIT2.md](AUDIT2.md), [AUDIT3.md](AUDIT3.md) · the work
+setup in [docs/setup/android-setup.md](docs/setup/android-setup.md) · audits 1–4
+merged in [docs/AUDITS.md](docs/AUDITS.md) (open items first; originals in
+`docs/history/`), the current one in [AUDIT5.md](AUDIT5.md) · the work
 queue in [TASKS.md](TASKS.md), [TASKS2.md](TASKS2.md) and [TASKS3.md](TASKS3.md) (optional
 looks and themes, Pro).
 
@@ -440,7 +441,7 @@ lines:
 
 ### Current state
 
-R0–R6 of [TASKS2.md](TASKS2.md) are complete. [AUDIT4.md](AUDIT4.md) — crash
+R0–R6 of [TASKS2.md](TASKS2.md) are complete. [docs/history/AUDIT4.md](docs/history/AUDIT4.md) — crash
 paths, data integrity, security, release — has every A–E finding fixed and
 recorded in its status table; **none of it is yet verified on a device**, and
 its device checklist is the next step. 817 tests pass.
@@ -471,6 +472,14 @@ stored look exactly — pinned by `folio.test.ts`. Its palettes
 optional skin slots: `Fab` (the board's Add button → the Add sheet) and
 `readerTopHeight`. **Making it the default** means moving `folio` into `LOOKS`
 and the default, then retiring the switch — a decision the user has not made.
+Folio's frosted glass is `expo-blur`, reached only through
+[ui/Glass.tsx](src/ui/Glass.tsx): Android blurs a `BlurTargetView`, so
+App.tsx wraps the board and reader in `BlurRoot`, and the module is loaded via
+`requireOptionalNativeModule('ExpoBlur')` so a dev client built before it was
+added still launches (plain views, tint only). A static `expo-blur` import is
+pinned against by `folio.test.ts`. `SheetShell`, `CardPreview` and
+`PopoverMenu` each have a Folio branch; Folio's design is the "All screens"
+page of the design canvas.
 
 Two rules AUDIT4 added that are easy to undo by accident:
 

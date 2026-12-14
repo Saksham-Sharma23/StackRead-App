@@ -136,7 +136,7 @@ const MAX_RESIDENT = 2
  *
  * The EPUB path reads one archive in up to six passes. Before this, each pass
  * was handed the whole file, and each hand-off copied it across the worklet
- * boundary ([AUDIT4 A2](../../../AUDIT4.md)). A handle crosses with the bytes
+ * boundary ([AUDIT4 A2](../../../docs/history/AUDIT4.md)). A handle crosses with the bytes
  * once; every later `unzip` sends only names.
  *
  * **It never holds the bytes on the JS side** once they are parked. Callers

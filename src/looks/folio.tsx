@@ -36,6 +36,8 @@ import {
 } from './skin'
 import { cleanTitle } from './text'
 import { useCard } from './useCard'
+import { toneOf as tone, type Tone } from './folioTones'
+import { FolioActionSheet } from './folioSheets'
 
 /**
  * FOLIO — the Apple-style look, trialled behind its own switch
@@ -73,56 +75,7 @@ const COVER_R = 12
 
 const base = makeLayout({ fonts: FONTS, corner: CORNER })
 
-/*
- * Cover tints by format: [paper, ink]. Quiet, desaturated, one family per
- * format so a row reads at a glance; comics are the one dark cover in light
- * mode (and the one light cover in dark), as comic covers usually are.
- */
-type Tone = readonly [string, string]
-const LIGHT: Record<FileFormat, Tone> = {
-  pdf: ['#F1E8DF', '#6B3A26'],
-  epub: ['#E6E5F4', '#3C3785'],
-  comic: ['#1D1D1F', '#F5F5F7'],
-  docx: ['#E2ECF6', '#1F4A75'],
-  xlsx: ['#E2F0E7', '#22593A'],
-  csv: ['#E2F0E7', '#22593A'],
-  markdown: ['#ECEEF1', '#3A3F47'],
-  text: ['#EFEDE8', '#45413A'],
-  html: ['#E9EEF5', '#2B4A6F'],
-  image: ['#E8E8ED', '#3A3A3C'],
-  archive: ['#ECEAE4', '#4A463E'],
-  // AUDIT5 X3: each joins the family it reads like.
-  fb2: ['#E6E5F4', '#3C3785'],
-  odt: ['#E2ECF6', '#1F4A75'],
-  rtf: ['#E2ECF6', '#1F4A75'],
-  slides: ['#F6E6DC', '#7A3416'],
-  notebook: ['#F4EADF', '#6E3F12'],
-  mime: ['#E9EEF5', '#2B4A6F'],
-  tiff: ['#E8E8ED', '#3A3A3C'],
-  mobi: ['#E6E5F4', '#3C3785'],
-}
-const DARK: Record<FileFormat, Tone> = {
-  pdf: ['#3A2A22', '#F1D9C9'],
-  epub: ['#2A2848', '#D9D6FA'],
-  comic: ['#F5F5F7', '#1D1D1F'],
-  docx: ['#1E3147', '#CFE2F6'],
-  xlsx: ['#1D3527', '#CDEBD8'],
-  csv: ['#1D3527', '#CDEBD8'],
-  markdown: ['#2C2C2E', '#E5E5EA'],
-  text: ['#2A2925', '#E8E4DA'],
-  html: ['#1F2A3A', '#D0DEF0'],
-  image: ['#2C2C2E', '#E5E5EA'],
-  archive: ['#2E2C27', '#E6E1D6'],
-  fb2: ['#2A2848', '#D9D6FA'],
-  odt: ['#1E3147', '#CFE2F6'],
-  rtf: ['#1E3147', '#CFE2F6'],
-  slides: ['#3A261C', '#F6D7C6'],
-  notebook: ['#382A1C', '#F2DCC4'],
-  mime: ['#1F2A3A', '#D0DEF0'],
-  tiff: ['#2C2C2E', '#E5E5EA'],
-  mobi: ['#2A2848', '#D9D6FA'],
-}
-const toneOf = (theme: Theme, format: FileFormat): Tone => (theme.dark ? DARK : LIGHT)[format] ?? LIGHT.text
+const toneOf = (theme: Theme, format: FileFormat): Tone => tone(theme.dark, format)
 /** A cover whose paper is dark gets light overlays (menu dot, progress), and the reverse. */
 const isDarkTone = (t: Tone) => luminance(t[0]) < 0.3
 
@@ -195,7 +148,7 @@ const s = StyleSheet.create({
   bar: { flex: 1, height: 4, borderRadius: 2, justifyContent: 'center' },
   barFill: { position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 2 },
   barKnob: { position: 'absolute', width: 14, height: 14, marginLeft: -7, borderRadius: 7, boxShadow: '0px 1px 4px rgba(0,0,0,0.3)' },
-  dots: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  dotsPill: { alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 11, paddingVertical: 8, borderRadius: 12 },
   dot: { height: 6, borderRadius: 3 },
   dotsText: { ...FONTS.metaStrong, fontSize: 12, fontVariant: ['tabular-nums'] },
 })
@@ -421,7 +374,7 @@ function Dot({ i, swipe, theme }: { i: number; swipe: SharedValue<number>; theme
     // 1 when the pager sits on this file, falling to 0 a file away — so the
     // long dot slides with the finger rather than jumping on commit.
     const t = Math.max(0, 1 - Math.abs(swipe.value - i))
-    return { width: interpolate(t, [0, 1], [6, 16]), opacity: interpolate(t, [0, 1], [0.35, 1]) }
+    return { width: interpolate(t, [0, 1], [6, 18]), opacity: interpolate(t, [0, 1], [0.3, 1]) }
   })
   return <Animated.View style={[s.dot, { backgroundColor: theme.fg }, style]} />
 }
@@ -448,6 +401,19 @@ function ReaderBottom({ theme, insetBottom, files, index, fileId, swipe }: Reade
           <Text style={[s.nextLabel, { color: theme.fgDim }]}>Last file in this group</Text>
         </View>
       ) : null}
+      {/*
+        The group's files, in their own row above the page bar — where Classic
+        puts its dots — so the bar is about the page and this is about the file.
+      */}
+      {files.length > 1 ? (
+        <View style={[s.dotsPill, glass(theme)]} accessibilityLabel={`File ${index + 1} of ${files.length} in this group`}>
+          {many ? (
+            <Text style={[s.dotsText, { color: theme.fg }]}>{`${index + 1} / ${files.length}`}</Text>
+          ) : (
+            files.map((f, i) => <Dot key={f.id} i={i} swipe={swipe} theme={theme} />)
+          )}
+        </View>
+      ) : null}
       <View style={[s.capsule, glass(theme)]}>
         <Text style={[s.pageNo, { color: theme.fg }]}>
           {pos ? `${pos.label ?? pos.current}` : `${index + 1}`}
@@ -457,18 +423,6 @@ function ReaderBottom({ theme, insetBottom, files, index, fileId, swipe }: Reade
           <View style={[s.barFill, { backgroundColor: theme.accent, width: `${(pct ?? (index + 1) / files.length) * 100}%` }]} />
           <View style={[s.barKnob, { backgroundColor: theme.dark ? theme.fg : '#FFFFFF', left: `${(pct ?? (index + 1) / files.length) * 100}%` }]} />
         </View>
-        {files.length > 1 &&
-          (many ? (
-            <Text style={[s.dotsText, { color: theme.fgDim }]} accessibilityLabel={`File ${index + 1} of ${files.length} in this group`}>
-              {`${index + 1}/${files.length}`}
-            </Text>
-          ) : (
-            <View style={s.dots} accessibilityLabel={`File ${index + 1} of ${files.length} in this group`}>
-              {files.map((f, i) => (
-                <Dot key={f.id} i={i} swipe={swipe} theme={theme} />
-              ))}
-            </View>
-          ))}
       </View>
     </View>
   )
@@ -491,4 +445,5 @@ export const folioSkin: Skin = {
   // 8 above the pills + 48 pill + 8 below: see s.rTop and s.pill.
   readerTopHeight: 64,
   ReaderBottom,
+  Sheet: FolioActionSheet,
 }

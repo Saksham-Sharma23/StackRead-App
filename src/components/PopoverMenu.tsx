@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Modal, Pressable, StyleSheet, Text } from 'react-native'
+import { Modal, Pressable, StyleSheet, Text, View } from 'react-native'
 import Animated, {
   interpolateColor,
   runOnJS,
@@ -9,7 +9,8 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated'
 
-import type { Theme } from '../ui/theme'
+import { useLook, type Theme } from '../ui/theme'
+import { Glass } from '../ui/Glass'
 import type { IconName } from '../looks/Icon'
 import { GlyphIcon } from './GlyphIcon'
 import { Spring, Timing, useReducedMotion } from '../ui/motion'
@@ -51,6 +52,11 @@ export interface MenuItem {
   /** The SVG icon drawn in its place once the icon set has loaded (`GlyphIcon`). */
   icon?: IconName
   label: string
+  /**
+   * An on/off setting's current value. Folio draws a switch beside `label`;
+   * other looks show "label: On" / "label: Off", as the menu always has.
+   */
+  toggle?: boolean
   onPress: () => void
 }
 
@@ -66,6 +72,33 @@ interface Props {
 }
 
 /** One row. Split out so each owns its own press progress. */
+/** Folio's row: label first, icon or switch at the end (design canvas, "⋯ — reader options"). */
+function FolioItem({ item, theme, first, onClose }: { item: MenuItem; theme: Theme; first: boolean; onClose: () => void }) {
+  return (
+    <Pressable
+      onPress={() => {
+        onClose()
+        requestAnimationFrame(item.onPress)
+      }}
+      android_ripple={{ color: theme.dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)' }}
+      accessibilityRole={item.toggle === undefined ? 'menuitem' : 'switch'}
+      accessibilityState={item.toggle === undefined ? undefined : { checked: item.toggle }}
+      style={[styles.folioItem, !first && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.dark ? 'rgba(84,84,88,0.6)' : 'rgba(60,60,67,0.18)' }]}
+    >
+      <Text numberOfLines={1} style={[styles.folioLabel, { color: theme.fg }]}>
+        {item.label}
+      </Text>
+      {item.toggle !== undefined ? (
+        <View style={[styles.track, { backgroundColor: item.toggle ? '#34C759' : theme.dark ? '#39393D' : '#E5E5EA' }]}>
+          <View style={[styles.knob, { transform: [{ translateX: item.toggle ? 16 : 0 }] }]} />
+        </View>
+      ) : item.icon ? (
+        <GlyphIcon name={item.icon} glyph={item.glyph} color={theme.fg} size={19} glyphStyle={styles.glyphFallback} />
+      ) : null}
+    </Pressable>
+  )
+}
+
 function Item({ item, theme, onClose }: { item: MenuItem; theme: Theme; onClose: () => void }) {
   // Tint rather than scale, matching `ActionSheet`: a full-width row that
   // shrinks on touch looks like it is detaching from the card it sits in.
@@ -110,7 +143,7 @@ function Item({ item, theme, onClose }: { item: MenuItem; theme: Theme; onClose:
         <Text style={[styles.glyph, { color: theme.fgDim }]}>{item.glyph}</Text>
       )}
       <Text numberOfLines={1} style={[styles.label, { color: theme.fg }]}>
-        {item.label}
+        {item.toggle === undefined ? item.label : `${item.label}: ${item.toggle ? 'On' : 'Off'}`}
       </Text>
     </AnimatedPressable>
   )
@@ -118,6 +151,9 @@ function Item({ item, theme, onClose }: { item: MenuItem; theme: Theme; onClose:
 
 export function PopoverMenu({ visible, items, theme, top, right, onClose }: Props) {
   const reduced = useReducedMotion()
+  const folio = useLook() === 'folio'
+  // Folio separates the reading switches from the tools with a thin band.
+  const firstToggle = items.findIndex((i) => i.toggle !== undefined)
 
   /** Keeps the Modal mounted through the exit animation. */
   const [mounted, setMounted] = useState(visible)
@@ -188,18 +224,32 @@ export function PopoverMenu({ visible, items, theme, top, right, onClose }: Prop
         accessibilityRole="menu"
         style={[
           styles.card,
-          {
-            top,
-            right,
-            backgroundColor: theme.surface,
-            borderColor: theme.border,
-          },
+          folio
+            ? [styles.folioCard, { top, right }, theme.dark ? styles.folioCardDark : null]
+            : {
+                top,
+                right,
+                backgroundColor: theme.surface,
+                borderColor: theme.border,
+              },
           reduced ? undefined : card,
         ]}
       >
-        {items.map((item) => (
-          <Item key={item.key} item={item} theme={theme} onClose={onClose} />
-        ))}
+        {folio ? (
+          <>
+            <Glass style={StyleSheet.absoluteFill} dark={theme.dark} tint={theme.dark ? 'rgba(30,30,32,0.82)' : 'rgba(250,250,252,0.86)'} />
+            {items.map((item, i) => (
+              <View key={item.key}>
+                {i === firstToggle && i > 0 ? (
+                  <View style={[styles.band, { backgroundColor: theme.dark ? 'rgba(255,255,255,0.06)' : 'rgba(60,60,67,0.07)' }]} />
+                ) : null}
+                <FolioItem item={item} theme={theme} first={i === 0 || i === firstToggle} onClose={onClose} />
+              </View>
+            ))}
+          </>
+        ) : (
+          items.map((item) => <Item key={item.key} item={item} theme={theme} onClose={onClose} />)
+        )}
       </Animated.View>
     </Modal>
   )
@@ -231,4 +281,20 @@ const styles = StyleSheet.create({
   // Inside GlyphIcon's 20 × 20 box, which already fixes the column width.
   glyphFallback: { fontSize: 15, fontWeight: '600' },
   label: { fontSize: 15, flexShrink: 1 },
+
+  // Folio.
+  folioCard: {
+    position: 'absolute',
+    width: 268,
+    borderRadius: 20,
+    overflow: 'hidden',
+    transformOrigin: 'top right',
+    boxShadow: '0px 0px 0px 0.5px rgba(0,0,0,0.06), 0px 24px 60px rgba(0,0,0,0.2)',
+  },
+  folioCardDark: { borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.12)' },
+  folioItem: { flexDirection: 'row', alignItems: 'center', gap: 12, height: 46, paddingHorizontal: 16 },
+  folioLabel: { flex: 1, fontFamily: 'Geist-Regular', fontSize: 16, letterSpacing: -0.2 },
+  band: { height: 8 },
+  track: { width: 40, height: 24, borderRadius: 12, padding: 2 },
+  knob: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#FFFFFF', boxShadow: '0px 1px 3px rgba(0,0,0,0.25)' },
 })

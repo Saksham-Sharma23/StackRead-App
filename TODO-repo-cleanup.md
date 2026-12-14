@@ -27,7 +27,7 @@ Delete this file when the last item is done.
 - [x] **6. Create the docs folders** and move the existing guides into them;
       add the new guides: signing, Play Store path, console answers, store
       listing, testers, LinkedIn post, feature-graphic script
-- [ ] **7. Decide where the root notes go**: `AUDIT.md`–`AUDIT4.md`,
+- [ ] **7. Decide where the root notes go**: `docs/history/AUDIT.md`–`docs/history/AUDIT4.md`,
       `TASKS.md`, `TASKS2.md`, `DETAIL.md`, `PLAN.md`, `ROADMAP.md`
   - Option A: move them into `docs/` too, so they leave the repo (cleanest root;
     about 30 code comments and CLAUDE.md would then point at local-only files)

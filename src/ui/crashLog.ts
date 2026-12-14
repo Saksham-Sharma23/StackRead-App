@@ -8,7 +8,7 @@ import { parseCrashRecord, type CrashReportRecord } from './crashReport'
  * ## Why this exists
  *
  * A release build that hits an uncaught JS error exits, and the only trace is a
- * logcat line nobody captured ([AUDIT4 A10](../../AUDIT4.md)). This keeps the
+ * logcat line nobody captured ([AUDIT4 A10](../../docs/history/AUDIT4.md)). This keeps the
  * last fatal error in MMKV — written synchronously, before the default handler
  * kills the process — and reports it on the next launch, so "it crashed when I
  * went back" comes with a message and a stack.

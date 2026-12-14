@@ -9,7 +9,8 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated'
 
-import type { Theme } from '../ui/theme'
+import { useLook, type Theme } from '../ui/theme'
+import { Glass } from '../ui/Glass'
 import { Spring, Timing, useReducedMotion } from '../ui/motion'
 
 /**
@@ -47,6 +48,12 @@ export function SheetShell({ visible, theme, onClose, children }: Props) {
   const insets = useSafeAreaInsets()
   const { height: screenH } = useWindowDimensions()
   const reduced = useReducedMotion()
+  /*
+   * Folio draws every sheet as frosted glass over a light dim. Decided here,
+   * once, so every sheet built on this shell — moves, prompts, chapters, page
+   * text, the look sheets — gets it without a Folio copy of each.
+   */
+  const folio = useLook() === 'folio'
 
   /** Keeps the Modal mounted through the exit animation. */
   const [mounted, setMounted] = useState(visible)
@@ -119,7 +126,7 @@ export function SheetShell({ visible, theme, onClose, children }: Props) {
       <View style={styles.root}>
         <Animated.View style={[StyleSheet.absoluteFill, backdrop]}>
           <Pressable
-            style={[StyleSheet.absoluteFill, { backgroundColor: theme.overlay }]}
+            style={[StyleSheet.absoluteFill, { backgroundColor: folio ? FOLIO_DIM : theme.overlay }]}
             onPress={onClose}
             accessibilityLabel="Dismiss"
           />
@@ -133,13 +140,28 @@ export function SheetShell({ visible, theme, onClose, children }: Props) {
           }}
           style={[
             styles.sheet,
-            { backgroundColor: theme.surface, paddingBottom: insets.bottom + 10 },
+            folio ? styles.folioSheet : { backgroundColor: theme.surface },
+            { paddingBottom: insets.bottom + 10 },
             // With "Remove animations" on the slide is disabled anyway, and
             // animating a measured translate adds nothing but risk.
             reduced ? undefined : sheet,
           ]}
         >
-          <View style={[styles.grabber, { backgroundColor: theme.border }]} />
+          {folio ? (
+            <Glass
+              style={StyleSheet.absoluteFill}
+              dark={theme.dark}
+              tint={theme.dark ? 'rgba(28,28,30,0.80)' : 'rgba(246,246,248,0.84)'}
+            />
+          ) : null}
+          <View
+            style={[
+              styles.grabber,
+              folio
+                ? [styles.folioGrabber, { backgroundColor: theme.dark ? 'rgba(235,235,245,0.3)' : 'rgba(60,60,67,0.3)' }]
+                : { backgroundColor: theme.border },
+            ]}
+          />
           {children}
         </Animated.View>
       </View>
@@ -147,8 +169,13 @@ export function SheetShell({ visible, theme, onClose, children }: Props) {
   )
 }
 
+/** Folio's dim behind a sheet: lighter than `overlay`, so the board still reads through the glass. */
+const FOLIO_DIM = 'rgba(18,18,22,0.24)'
+
 const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
+  folioSheet: { borderTopLeftRadius: 30, borderTopRightRadius: 30, overflow: 'hidden' },
+  folioGrabber: { width: 36, height: 5, borderRadius: 3 },
   sheet: {
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,

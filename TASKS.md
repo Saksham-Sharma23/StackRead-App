@@ -1,6 +1,6 @@
 # StackRead — task list
 
-Actionable work derived from [AUDIT.md](AUDIT.md). Each task carries the files it
+Actionable work derived from [docs/history/AUDIT.md](docs/history/AUDIT.md). Each task carries the files it
 touches, the change itself, and **how to know it worked** — several of these are
 bugs that on-device testing surfaces only by chance, so the verification step is
 not optional.
@@ -43,7 +43,7 @@ Both have been run here and the build is verified end to end:
 
 What remains is running it on a phone: `npm run android`.
 
-**P6 was added after a second-pass re-audit** ([AUDIT.md §6](AUDIT.md)), which
+**P6 was added after a second-pass re-audit** ([docs/history/AUDIT.md §6](docs/history/AUDIT.md)), which
 re-verified every P0-P5 finding against the code and then found four new ones —
 all on the per-frame path, all JS-only. It is where the page-dots pill and the
 scroll smoothness were addressed.
@@ -98,7 +98,7 @@ All four are small, independent, and shippable in one pass.
 
 ### ☑ P0-1 — Move `AppState` handling to the app root
 
-Resolves [AUDIT §1.1](AUDIT.md) and [§1.2](AUDIT.md). **Do this one first** — it
+Resolves [AUDIT §1.1](docs/history/AUDIT.md) and [§1.2](docs/history/AUDIT.md). **Do this one first** — it
 fixes three symptoms at once.
 
 **Files:** [App.tsx](App.tsx), [src/screens/LibraryScreen.tsx](src/screens/LibraryScreen.tsx)
@@ -138,7 +138,7 @@ down and re-register the listener on every queued removal.
 
 ### ☑ P0-2 — `cancelPrefetch()` must clear the pins
 
-Resolves [AUDIT §1.3](AUDIT.md).
+Resolves [AUDIT §1.3](docs/history/AUDIT.md).
 
 **Files:** [src/renderers/webview/prefetch.ts](src/renderers/webview/prefetch.ts)
 
@@ -157,7 +157,7 @@ tail entry, so reopening the file you just closed is still a cache hit.
 
 ### ☑ P0-3 — Card progress bars must subscribe, not read
 
-Resolves [AUDIT §1.4](AUDIT.md).
+Resolves [AUDIT §1.4](docs/history/AUDIT.md).
 
 **Files:** [src/components/GroupRow.tsx](src/components/GroupRow.tsx),
 [src/components/FileCard.tsx](src/components/FileCard.tsx),
@@ -186,7 +186,7 @@ immediately, with no other interaction.
 
 ### ☑ P0-4 — Correct three stale comments
 
-Resolves [AUDIT §1.5](AUDIT.md). Cheap, and
+Resolves [AUDIT §1.5](docs/history/AUDIT.md). Cheap, and
 [DETAIL.md §6.12](DETAIL.md) explains why a comment describing an abandoned
 approach is worse than none: it invites reintroducing the bug.
 
@@ -215,7 +215,7 @@ Nothing structural. This is the phase that makes it *feel* like Drive.
 
 ### ☑ P1-1 — Real cover thumbnails for EPUB and CBZ
 
-Resolves [AUDIT §3.2](AUDIT.md). `canThumbnail()` returned true only for images,
+Resolves [AUDIT §3.2](docs/history/AUDIT.md). `canThumbnail()` returned true only for images,
 so the actual library for most users was a wall of coloured badges.
 
 **Files:** [src/storage/covers.ts](src/storage/covers.ts) (new),
@@ -248,7 +248,7 @@ badge, as expected.
 
 ### ☑ P1-2 — ThumbHash placeholders
 
-Resolves [AUDIT §3.2](AUDIT.md). Highest visual-polish-per-byte change available.
+Resolves [AUDIT §3.2](docs/history/AUDIT.md). Highest visual-polish-per-byte change available.
 
 **Files:** [src/storage/thumbhash.ts](src/storage/thumbhash.ts) (new),
 [src/types.ts](src/types.ts), [src/storage/thumbs.ts](src/storage/thumbs.ts),
@@ -282,7 +282,7 @@ and it refuses anything else rather than guessing.
 
 ### ☑ P1-3 — Progressive EPUB chapter streaming
 
-Resolves [AUDIT §3.1](AUDIT.md). Turns a multi-second wait on a large book into
+Resolves [AUDIT §3.1](docs/history/AUDIT.md). Turns a multi-second wait on a large book into
 a first paint as soon as the opening chapters are assembled.
 
 **Files:** [src/renderers/webview/epub.ts](src/renderers/webview/epub.ts),
@@ -318,7 +318,7 @@ designed.
 
 ### ☑ P1-4 — Binary search in `currentPage()`
 
-Resolves [AUDIT §3.4](AUDIT.md).
+Resolves [AUDIT §3.4](docs/history/AUDIT.md).
 
 **Files:** [src/renderers/webview/viewerHtml.ts](src/renderers/webview/viewerHtml.ts)
 
@@ -338,7 +338,7 @@ Resolves [AUDIT §3.4](AUDIT.md).
 
 ### ☑ P2-1 — Move document parsing off the JS thread
 
-Resolves [AUDIT §2.5](AUDIT.md). Removes the last source of scroll jank.
+Resolves [AUDIT §2.5](docs/history/AUDIT.md). Removes the last source of scroll jank.
 
 **Files:** [src/renderers/webview/offload.ts](src/renderers/webview/offload.ts)
 (new), [epub.ts](src/renderers/webview/epub.ts),
@@ -394,7 +394,7 @@ Do this **before** the library grows — migration gets harder with every user.
 
 ### ☑ P3-1 — Normalize the library store
 
-Resolves [AUDIT §2.1](AUDIT.md). Currently O(groups × files) per mutation.
+Resolves [AUDIT §2.1](docs/history/AUDIT.md). Currently O(groups × files) per mutation.
 
 **Files:** [src/store/library.ts](src/store/library.ts),
 [src/store/selectors.ts](src/store/selectors.ts)
@@ -429,7 +429,7 @@ derived in exactly one place.
 
 ### ☑ P3-2 — Move the index to SQLite
 
-Resolves [AUDIT §2.2](AUDIT.md). The last outstanding P3 item.
+Resolves [AUDIT §2.2](docs/history/AUDIT.md). The last outstanding P3 item.
 
 **Files:** [src/storage/db.ts](src/storage/db.ts) (new),
 [src/storage/libraryDiff.ts](src/storage/libraryDiff.ts) (new),
@@ -530,7 +530,7 @@ writes exactly one row.
 
 ### ☑ P3-3 — Defer and throttle `pruneOrphans`
 
-Resolves [AUDIT §2.3](AUDIT.md).
+Resolves [AUDIT §2.3](docs/history/AUDIT.md).
 
 **Files:** [src/storage/files.ts](src/storage/files.ts),
 [src/store/library.ts](src/store/library.ts)
@@ -552,7 +552,7 @@ Resolves [AUDIT §2.3](AUDIT.md).
 
 ### ☑ P3-4 — Virtualize the vertical axis only
 
-Resolves [AUDIT §2.6](AUDIT.md).
+Resolves [AUDIT §2.6](docs/history/AUDIT.md).
 
 **Files:** [src/screens/LibraryScreen.tsx](src/screens/LibraryScreen.tsx)
 
@@ -569,7 +569,7 @@ Resolves [AUDIT §2.6](AUDIT.md).
 
 ### ☑ P3-5 — Stream the backup export
 
-Resolves [AUDIT §3.4](AUDIT.md).
+Resolves [AUDIT §3.4](docs/history/AUDIT.md).
 
 **Files:** [src/storage/backup.ts](src/storage/backup.ts)
 
@@ -599,7 +599,7 @@ final flag — which would surface only on restore, when the original is gone.
 
 ### ☑ P4-1 — Stream images as blobs instead of inlining base64
 
-Resolves [AUDIT §2.4](AUDIT.md). The deferred item from
+Resolves [AUDIT §2.4](docs/history/AUDIT.md). The deferred item from
 [DETAIL.md §7.1](DETAIL.md).
 
 > **This is a security-relevant change and gets its own review.** It re-enables
@@ -725,7 +725,7 @@ No `app.json` change was needed (autolinking, no config plugin).
 
 ## P6 — Frame-rate consistency — ✅ complete
 
-From the [second-pass re-audit](AUDIT.md). Every P0–P5 finding was re-verified
+From the [second-pass re-audit](docs/history/AUDIT.md). Every P0–P5 finding was re-verified
 against the code first; these are new, and they are a different *kind* of
 problem from the first audit's.
 
@@ -740,7 +740,7 @@ when moving" rather than as a stall.
 
 ### ☑ P6-1 — Stop posting scroll frames that changed nothing
 
-Resolves [AUDIT §6.1](AUDIT.md). The busiest path in the app.
+Resolves [AUDIT §6.1](docs/history/AUDIT.md). The busiest path in the app.
 
 **Files:** [src/renderers/webview/viewerHtml.ts](src/renderers/webview/viewerHtml.ts)
 
@@ -764,7 +764,7 @@ as before — this changes what is *sent*, never what is *shown*.
 
 ### ☑ P6-2 — Drop the read-before-write in the scroll store
 
-Resolves [AUDIT §6.2](AUDIT.md).
+Resolves [AUDIT §6.2](docs/history/AUDIT.md).
 
 **Files:** [src/store/scroll.ts](src/store/scroll.ts)
 
@@ -782,7 +782,7 @@ Resolves [AUDIT §6.2](AUDIT.md).
 
 ### ☑ P6-3 — Animate the page-dots window slide
 
-Resolves [AUDIT §6.3](AUDIT.md). This is the specific thing that prompted the
+Resolves [AUDIT §6.3](docs/history/AUDIT.md). This is the specific thing that prompted the
 re-audit: the pill changing position without feeling like it moved.
 
 **Files:** [src/components/PageDots.tsx](src/components/PageDots.tsx)
@@ -806,7 +806,7 @@ sliding — the strip should move as one piece.
 
 ### ☑ P6-4 — Stop re-registering the thumbnail effect on every card
 
-Resolves [AUDIT §6.4](AUDIT.md).
+Resolves [AUDIT §6.4](docs/history/AUDIT.md).
 
 **Files:** [src/components/useThumbnail.ts](src/components/useThumbnail.ts)
 
@@ -829,7 +829,7 @@ the board is being scrolled.
 
 ### ☐ T-1 — Behavioural tests for lifecycle
 
-Resolves [AUDIT §5](AUDIT.md).
+Resolves [AUDIT §5](docs/history/AUDIT.md).
 
 Every P0 finding is a lifecycle or staleness bug that on-device testing surfaces
 only by chance. The existing suite covers pure logic well; the gap is
@@ -956,7 +956,7 @@ numbers to adjust are `TRAIL` (more lag, more stretch) and `MAX_SQUASH`.
 
 ## P8 — File-id lifetime — ✅ complete
 
-From the third-pass audit ([AUDIT §1](AUDIT.md)). **Do this phase first** — it is
+From the third-pass audit ([AUDIT §1](docs/history/AUDIT.md)). **Do this phase first** — it is
 the only one on this list that loses user data or shows the wrong document, and
 it is a few hours of work.
 
@@ -976,7 +976,7 @@ about it looks wrong in place.
 
 ### ☑ P8-1 — One owner for file-id invalidation
 
-Resolves [AUDIT §1.2](AUDIT.md), [§1.3](AUDIT.md) and [§2.5](AUDIT.md). Do this
+Resolves [AUDIT §1.2](docs/history/AUDIT.md), [§1.3](docs/history/AUDIT.md) and [§2.5](docs/history/AUDIT.md). Do this
 before P8-2 and P8-3 — both of them call into it.
 
 **Files:** `src/storage/lifecycle.ts` (new),
@@ -1016,7 +1016,7 @@ without one.
 
 ### ☑ P8-2 — Deleting a group must delete its files
 
-Resolves [AUDIT §1.1](AUDIT.md). The largest deletion path in the app, and the
+Resolves [AUDIT §1.1](docs/history/AUDIT.md). The largest deletion path in the app, and the
 only one with no undo.
 
 **Files:** [src/store/library.ts](src/store/library.ts),
@@ -1060,7 +1060,7 @@ correctly. Reimplementing half of it beside it is how the two drift.
 
 ### ☑ P8-3 — Size ceilings before the read, not after
 
-Resolves [AUDIT §1.6](AUDIT.md).
+Resolves [AUDIT §1.6](docs/history/AUDIT.md).
 
 **Files:** [src/renderers/webview/prepare.ts](src/renderers/webview/prepare.ts),
 [src/storage/formats.ts](src/storage/formats.ts)
@@ -1086,7 +1086,7 @@ kill. Confirm a normal comic still opens.
 
 ### ☑ P8-4 — Delete `lastScroll`, or give it a writer
 
-Resolves [AUDIT §1.4](AUDIT.md).
+Resolves [AUDIT §1.4](docs/history/AUDIT.md).
 
 **Files:** [src/types.ts](src/types.ts), [src/storage/db.ts](src/storage/db.ts),
 [src/storage/libraryDiff.ts](src/storage/libraryDiff.ts)
@@ -1125,7 +1125,7 @@ nothing writes is the mirror image, and equally misleading.
 
 ### ☑ P8-5 — Reading positions must survive a backup
 
-Resolves [AUDIT §1.5](AUDIT.md).
+Resolves [AUDIT §1.5](docs/history/AUDIT.md).
 
 **Files:** [src/storage/backup.ts](src/storage/backup.ts),
 [src/store/scroll.ts](src/store/scroll.ts), [src/types.ts](src/types.ts)
@@ -1171,7 +1171,7 @@ deliberately includes files inside their own undo window — right for "how big 
 this row", wrong for "how many will this delete". A file already being removed
 individually is skipped by the delete (including it would let undoing the
 *group* resurrect a file the user deleted on purpose), so the dialog now counts
-the same set the action acts on. This is [AUDIT §1.7](AUDIT.md)'s lesson landing
+the same set the action acts on. This is [AUDIT §1.7](docs/history/AUDIT.md)'s lesson landing
 a second time: the promise and the behaviour have to match.
 
 **One thing the tests caught immediately.** Two of the first-draft structural
@@ -1184,7 +1184,7 @@ thing it explains punishes documenting the fix, so both now match code
 
 ## P9 — Perceived speed, second pass — ✅ complete
 
-Resolves [AUDIT §3.1](AUDIT.md) and [§3.4](AUDIT.md). Nothing structural; this
+Resolves [AUDIT §3.1](docs/history/AUDIT.md) and [§3.4](docs/history/AUDIT.md). Nothing structural; this
 is what closes the remaining distance to Drive on *feel*.
 
 ### ☑ P9-1 — ThumbHash as the reader loading state
@@ -1233,7 +1233,7 @@ time. Replace the file bytes and confirm the cache is bypassed.
 
 ### ☑ P9-3 — PDF covers at import, not first open
 
-Resolves [AUDIT §3.4](AUDIT.md).
+Resolves [AUDIT §3.4](docs/history/AUDIT.md).
 
 **Files:** [src/storage/thumbs.ts](src/storage/thumbs.ts),
 [src/screens/LibraryScreen.tsx](src/screens/LibraryScreen.tsx)
@@ -1348,7 +1348,7 @@ whether the disk cache measurably shortens a cold open on a real EPUB.
 
 ## P10 — Find-in-document — ✅ complete
 
-Resolves [AUDIT §3.2](AUDIT.md). **The largest genuine feature gap** — the thing
+Resolves [AUDIT §3.2](docs/history/AUDIT.md). **The largest genuine feature gap** — the thing
 a reader is most likely to reach for that this app cannot do at all.
 
 ### ☑ P10-0 — One hit shape, defined before either half
@@ -1465,7 +1465,7 @@ rather than silently finding nothing.
 
 ## P11 — Position anchors — ✅ complete
 
-Resolves [AUDIT §3.3](AUDIT.md).
+Resolves [AUDIT §3.3](docs/history/AUDIT.md).
 
 ### ☑ P11-1 — Store a CFI-like anchor instead of a pixel offset
 
@@ -1619,7 +1619,7 @@ arrives progressively.
 
 ## P12 — Robustness and scale — ✅ complete
 
-Resolves [AUDIT §2](AUDIT.md) and [§3.5](AUDIT.md). None of these is urgent at
+Resolves [AUDIT §2](docs/history/AUDIT.md) and [§3.5](docs/history/AUDIT.md). None of these is urgent at
 today library sizes; all of them get harder to retrofit later.
 
 ### ☑ P12-1 — `fast-xml-parser` for EPUB
@@ -1644,7 +1644,7 @@ erroring, so nobody reports it as a bug.
 
 ### ☑ P12-2 — Hash-based shadow instead of a deep copy
 
-Resolves [AUDIT §2.1](AUDIT.md).
+Resolves [AUDIT §2.1](docs/history/AUDIT.md).
 
 **Files:** [src/storage/libraryDiff.ts](src/storage/libraryDiff.ts)
 
@@ -1661,7 +1661,7 @@ compares ten fields per entry.
 
 ### ☑ P12-3 — Window long group rows
 
-Resolves [AUDIT §2.3](AUDIT.md).
+Resolves [AUDIT §2.3](docs/history/AUDIT.md).
 
 **Files:** [src/components/GroupRow.tsx](src/components/GroupRow.tsx)
 
@@ -1707,7 +1707,7 @@ index is already SQLite, so this is nearly free.
 
 ### ☑ P12-6 — A second worklet runtime for user work
 
-Resolves [AUDIT §2.4](AUDIT.md).
+Resolves [AUDIT §2.4](docs/history/AUDIT.md).
 
 **Files:** [src/renderers/webview/offload.ts](src/renderers/webview/offload.ts)
 
@@ -1752,7 +1752,7 @@ reintroduces a layout read into that path, this becomes worth doing again.
 
 ### ☑ P12-8 — Align the two `pendingRemoval` loops
 
-Resolves [AUDIT §2.2](AUDIT.md). Not a live bug — flagged because it is one
+Resolves [AUDIT §2.2](docs/history/AUDIT.md). Not a live bug — flagged because it is one
 refactor from becoming one.
 
 **Files:** [src/store/pendingRemoval.ts](src/store/pendingRemoval.ts)
@@ -1834,7 +1834,7 @@ stall it was built for.
 
 ### ☐ T-2 — Fail the build on exported functions with no callers
 
-Resolves [AUDIT §5](AUDIT.md).
+Resolves [AUDIT §5](docs/history/AUDIT.md).
 
 The third audit findings were **not** catchable by reading code. `forgetFile` is
 well-written, well-commented and correct — which is exactly why nothing about it
@@ -1867,7 +1867,7 @@ suite asserts them, and on-device testing surfaces them only by chance.
 
 ## P13 — Restore safety — ☐ not started
 
-Resolves [AUDIT §1.1](AUDIT.md) and [§1.2](AUDIT.md). **This phase is the
+Resolves [AUDIT §1.1](docs/history/AUDIT.md) and [§1.2](docs/history/AUDIT.md). **This phase is the
 highest priority in the backlog**, and it is the only one where doing nothing
 risks the thing the feature exists to protect.
 
@@ -1878,7 +1878,7 @@ library has already been deleted.
 
 Note the numbering: the fourth audit's own draft ordering called these P12–P16,
 which collides with the completed P12 above. They are P13–P17 here, and
-[AUDIT.md §6](AUDIT.md) has been corrected to match.
+[docs/history/AUDIT.md §6](docs/history/AUDIT.md) has been corrected to match.
 
 ### ☐ P13-1 — Stream the restore unzip
 
@@ -1969,7 +1969,7 @@ either half free to drift again.
 
 ## P14 — Make failures visible — ☐ not started
 
-Resolves [AUDIT §3.8](AUDIT.md) and [§3.9](AUDIT.md).
+Resolves [AUDIT §3.8](docs/history/AUDIT.md) and [§3.9](docs/history/AUDIT.md).
 
 The defining incident of this project ([DETAIL.md §6.3](DETAIL.md)) was **a
 silent write failure**. The fixes that followed were all correct — `applyDiff`
@@ -2016,8 +2016,8 @@ how many code paths parse untrusted files, this is reachable.
 
 ## P15 — Hot paths — ☐ not started
 
-Resolves [AUDIT §2.1](AUDIT.md) through [§2.3](AUDIT.md), plus
-[§3.2](AUDIT.md) and [§3.3](AUDIT.md).
+Resolves [AUDIT §2.1](docs/history/AUDIT.md) through [§2.3](docs/history/AUDIT.md), plus
+[§3.2](docs/history/AUDIT.md) and [§3.3](docs/history/AUDIT.md).
 
 ### ☐ P15-1 — Window the pager
 
@@ -2107,8 +2107,8 @@ user is never told it exists.
 
 ## P16 — Scale and housekeeping — ☐ not started
 
-Resolves [AUDIT §2.4](AUDIT.md), [§2.5](AUDIT.md), [§1.3](AUDIT.md),
-[§3.1](AUDIT.md) and [§3.5](AUDIT.md). None is urgent at today's library sizes;
+Resolves [AUDIT §2.4](docs/history/AUDIT.md), [§2.5](docs/history/AUDIT.md), [§1.3](docs/history/AUDIT.md),
+[§3.1](docs/history/AUDIT.md) and [§3.5](docs/history/AUDIT.md). None is urgent at today's library sizes;
 all get harder to retrofit later.
 
 ### ☐ P16-1 — Chunk `pruneOrphans` across frames
@@ -2214,7 +2214,7 @@ carries its reasoning.
 
 ## P17 — Ship readiness — ☐ not started
 
-Resolves [AUDIT §3.7](AUDIT.md), [§3.10](AUDIT.md) and [§6](AUDIT.md).
+Resolves [AUDIT §3.7](docs/history/AUDIT.md), [§3.10](docs/history/AUDIT.md) and [§6](docs/history/AUDIT.md).
 
 Everything here is invisible in the artefact: a wrong build installs and runs
 perfectly on the machine that made it. That is the same property
@@ -2317,7 +2317,7 @@ are still unimplemented.
 
 ## P18 — Motion and UI polish — ✅ complete
 
-Derived from a motion and UI review rather than from [AUDIT.md](AUDIT.md); it is
+Derived from a motion and UI review rather than from [docs/history/AUDIT.md](docs/history/AUDIT.md); it is
 the first phase here that is not a correctness or scale finding.
 
 **Start from what is already true.** Every component except `PdfCoverFactory`

@@ -1,6 +1,6 @@
 # StackRead — task list, R-series
 
-Actionable work derived from [AUDIT2.md](AUDIT2.md), the sixth audit. Each task
+Actionable work derived from [docs/history/AUDIT2.md](docs/history/AUDIT2.md), the sixth audit. Each task
 carries the files it touches, the change itself, and **how to know it worked** —
 several of these are only observable with a number, which is why R0 exists and
 comes first.
@@ -14,7 +14,7 @@ the pager is windowed, library search is debounced, the two id-keyed Zustand
 stores are invalidated, `GroupRow`'s memo is live, the composed gesture is
 memoised. `Q0` (dead code plus two compiler flags) never landed and is carried
 forward as **R6-5**. The fifth audit's record is preserved in
-[AUDIT2 Appendix A](AUDIT2.md).
+[AUDIT2 Appendix A](docs/history/AUDIT2.md).
 
 **Status: P0–P12, P18 and Q1–Q5 are implemented. R0–R5 are done.
 R6 and R7 are not started.**
@@ -22,7 +22,7 @@ R6 and R7 are not started.**
 `npm run check` passes — **366 tests, 0 failures**. Everything below awaits
 on-device verification.
 
-**[AUDIT.md](AUDIT.md)'s P13–P17 backlog is still open** and has been folded
+**[docs/history/AUDIT.md](docs/history/AUDIT.md)'s P13–P17 backlog is still open** and has been folded
 into this series rather than left in two places:
 
 | Old id | Now | What |
@@ -45,7 +45,7 @@ reload — see [DETAIL.md §6.3](DETAIL.md).
 APK: Hermes parses plain JS instead of bytecode, React double-invokes renders,
 and R8 never runs. Numbers from it are 3–8× off and will send you after the
 wrong thing. Use `npm run apk:dev`, which builds a release APK explicitly marked
-as not for shipping. See [AUDIT2 §4](AUDIT2.md).
+as not for shipping. See [AUDIT2 §4](docs/history/AUDIT2.md).
 
 ---
 
@@ -81,14 +81,14 @@ The whole phase is one task and it is the shortest in the series. Do it before
 anything in R2–R5.
 
 Six audits have found real faults by reading code. None of them could have found
-[AUDIT2 §1.2](AUDIT2.md) that way, because the cost lives in a dependency's C++.
+[AUDIT2 §1.2](docs/history/AUDIT2.md) that way, because the cost lives in a dependency's C++.
 Four log lines make the entire R2–R5 sequence verifiable instead of plausible —
 and, just as important, they will tell you which of R3, R4 and R5 is actually
 worth building.
 
 ### ☑ R0-1 — Four timers behind `__DEV__`
 
-Resolves [AUDIT2 §4](AUDIT2.md).
+Resolves [AUDIT2 §4](docs/history/AUDIT2.md).
 
 **Files:** new `src/ui/perf.ts`; [App.tsx](App.tsx),
 [src/store/library.ts](src/store/library.ts),
@@ -186,7 +186,7 @@ currently no other record of how slow anything is.
 
 **The number that decides R4-2 is `cross`.** It is wall time inside
 `runOnRuntimeAsync` minus the unzip the worklet reports doing, so it is the
-boundary cost alone — the figure [AUDIT2 §1.2](AUDIT2.md) derives from the
+boundary cost alone — the figure [AUDIT2 §1.2](docs/history/AUDIT2.md) derives from the
 library's C++ and has never confirmed on hardware. If it comes back small,
 **drop R4-2** and spend the effort on R5. That is what instrumenting first is
 for.
@@ -203,7 +203,7 @@ for.
 ## R1 — Restore safety — ☑ done
 
 **The highest priority in the project, and it has been for three audits.**
-Carried from [AUDIT.md P13](AUDIT.md), re-verified unchanged against the current
+Carried from [docs/history/AUDIT.md P13](docs/history/AUDIT.md), re-verified unchanged against the current
 tree. Until both tasks land, the app has a data-recovery path that can destroy
 the data it exists to recover.
 
@@ -213,7 +213,7 @@ Landing either alone leaves the failure mode intact.
 
 ### ☑ R1-1 — Stream the restore unzip
 
-Resolves [AUDIT2 §1.1](AUDIT2.md) / [AUDIT §1.1](AUDIT.md).
+Resolves [AUDIT2 §1.1](docs/history/AUDIT2.md) / [AUDIT §1.1](docs/history/AUDIT.md).
 
 **Files:** [src/storage/backup.ts](src/storage/backup.ts)
 
@@ -238,12 +238,12 @@ is the property that matters; writing synchronously also gives natural
 backpressure, so a fast archive cannot queue decompressed entries faster than
 they land.
 
-**Why not the prefetch worklet lane.** [AUDIT.md §1.1](AUDIT.md) suggested it
-and was right at the time. [AUDIT2 §1.2](AUDIT2.md) changes the answer: crossing
+**Why not the prefetch worklet lane.** [docs/history/AUDIT.md §1.1](docs/history/AUDIT.md) suggested it
+and was right at the time. [AUDIT2 §1.2](docs/history/AUDIT2.md) changes the answer: crossing
 the boundary with the archive costs two full copies of it, which is exactly what
 this task exists to stop holding.
 
-**Not done: sharing one helper with `exportLibrary`.** [AUDIT §7](AUDIT.md) asks
+**Not done: sharing one helper with `exportLibrary`.** [AUDIT §7](docs/history/AUDIT.md) asks
 for it, and it is still the right instinct — but the two directions turned out
 to share almost nothing in practice. Export pushes entries it chooses into a
 `Zip`; restore reacts to entries an untrusted archive chooses, with path
@@ -253,7 +253,7 @@ which is not the shape [DETAIL.md §6.12](DETAIL.md) warns about.
 
 ### ☑ R1-2 — Additive unpack, commit last
 
-Resolves [AUDIT2 §1.1](AUDIT2.md) / [AUDIT §1.2](AUDIT.md).
+Resolves [AUDIT2 §1.1](docs/history/AUDIT2.md) / [AUDIT §1.2](docs/history/AUDIT.md).
 
 **Files:** [src/storage/backup.ts](src/storage/backup.ts)
 
@@ -298,7 +298,7 @@ behind. That is the honest trade for never holding the whole library in memory.
 
 **Seven tests added**, in a new
 [backupRestore.test.ts](src/__tests__/backupRestore.test.ts) — the ordering
-property [AUDIT §7](AUDIT.md) has asked for across three audits is now pinned:
+property [AUDIT §7](docs/history/AUDIT.md) has asked for across three audits is now pinned:
 
 - every entry recovered byte-for-byte, including invalid UTF-8 and a NUL
 - **peak buffering is exactly one entry** at 40 entries, which is the whole
@@ -332,7 +332,7 @@ seven fit in a day. R2-1 is the best latency-per-line-changed in the repository.
 
 ### ☑ R2-1 — Lazy-import SheetJS
 
-Resolves [AUDIT2 §2.2](AUDIT2.md).
+Resolves [AUDIT2 §2.2](docs/history/AUDIT2.md).
 
 **Files:** [src/renderers/webview/prepare.ts](src/renderers/webview/prepare.ts)
 
@@ -371,7 +371,7 @@ still renders with dates as `15/01/2024` rather than `45306` — the `cellDates`
 
 ### ☑ R2-2 — Lazy-load the reader subtree
 
-Resolves [AUDIT2 §2.2](AUDIT2.md).
+Resolves [AUDIT2 §2.2](docs/history/AUDIT2.md).
 
 **Files:** [App.tsx](App.tsx)
 
@@ -401,7 +401,7 @@ a different fallback.
 
 ### ☑ R2-3 — Move `toLibrary()` inside the debounce
 
-Resolves [AUDIT2 §2.4](AUDIT2.md).
+Resolves [AUDIT2 §2.4](docs/history/AUDIT2.md).
 
 **Files:** [src/store/library.ts](src/store/library.ts),
 [src/storage/library.ts](src/storage/library.ts)
@@ -434,7 +434,7 @@ board's card entrance animation should visibly stop stuttering during an import.
 
 ### ☑ R2-4 — Incremental `pdfsNeedingCovers` and `useFileCount`
 
-Resolves [AUDIT2 §3.2](AUDIT2.md) / [AUDIT §2.2](AUDIT.md).
+Resolves [AUDIT2 §3.2](docs/history/AUDIT2.md) / [AUDIT §2.2](docs/history/AUDIT.md).
 
 **Files:** [src/store/library.ts](src/store/library.ts),
 [src/store/selectors.ts](src/store/selectors.ts)
@@ -458,7 +458,7 @@ during a rename should be flat.
 
 ### ☑ R2-5 — Key `prefetchAround` on ids, not the array
 
-Resolves [AUDIT2 §3.3](AUDIT2.md) / [AUDIT §2.3](AUDIT.md).
+Resolves [AUDIT2 §3.3](docs/history/AUDIT2.md) / [AUDIT §2.3](docs/history/AUDIT.md).
 
 **Files:** [src/screens/ReaderScreen.tsx](src/screens/ReaderScreen.tsx)
 
@@ -482,7 +482,7 @@ only on a page turn.
 
 ### ☑ R2-6 — Persist thumbnail failures
 
-Resolves [AUDIT2 §3.4](AUDIT2.md).
+Resolves [AUDIT2 §3.4](docs/history/AUDIT2.md).
 
 **Files:** [src/storage/thumbs.ts](src/storage/thumbs.ts),
 [src/storage/mmkv.ts](src/storage/mmkv.ts),
@@ -507,7 +507,7 @@ Resolves [AUDIT2 §3.4](AUDIT2.md).
 **Why this matters more than it looks.** A file that legitimately yields no
 cover — an EPUB with no declared cover image, a comic whose first entry is not
 an image — is retried on **every cold launch**, two at a time, and each retry is
-a full unzip through the boundary described in [AUDIT2 §1.2](AUDIT2.md). On a
+a full unzip through the boundary described in [AUDIT2 §1.2](docs/history/AUDIT2.md). On a
 library with fifty such files that is fifty archive decompressions per launch,
 producing nothing, competing with the board's first paint.
 
@@ -522,7 +522,7 @@ launch must attempt no unzip for it — visible as the absence of a
 
 ### ☑ R2-7 — Size ceilings that can actually be reached
 
-Resolves [AUDIT2 §3.6](AUDIT2.md).
+Resolves [AUDIT2 §3.6](docs/history/AUDIT2.md).
 
 **Files:** [src/storage/formats.ts](src/storage/formats.ts)
 
@@ -536,7 +536,7 @@ archive: 40_000_000,
 ```
 
 **Why.** 300 MB is not a ceiling, it is a comment. With the boundary copying in
-[AUDIT2 §1.2](AUDIT2.md) and the whole-archive materialisation in §1.3, a 300 MB
+[AUDIT2 §1.2](docs/history/AUDIT2.md) and the whole-archive materialisation in §1.3, a 300 MB
 comic needs well over a gigabyte of transient heap and the process is killed
 long before the check would fire. A refusal the user can read is strictly better
 than an OOM kill they cannot.
@@ -597,7 +597,7 @@ R3-3 are one piece of work.
 
 ### ☑ R3-1 — Incremental `measure()`
 
-Resolves [AUDIT2 §2.3](AUDIT2.md).
+Resolves [AUDIT2 §2.3](docs/history/AUDIT2.md).
 
 **Files:** [src/renderers/webview/viewerHtml.ts](src/renderers/webview/viewerHtml.ts)
 
@@ -661,7 +661,7 @@ roman numerals in front matter, which is what `pbLabels` exists for.
 
 ### ☑ R3-2 — First paint travels inside the document
 
-Resolves [AUDIT2 §2.1](AUDIT2.md).
+Resolves [AUDIT2 §2.1](docs/history/AUDIT2.md).
 
 **Files:** [src/renderers/WebViewRenderer.tsx](src/renderers/WebViewRenderer.tsx),
 [src/renderers/webview/viewerHtml.ts](src/renderers/webview/viewerHtml.ts)
@@ -708,7 +708,7 @@ real Markdown and code files.
 
 ### ☑ R3-3 — `injectJavaScript` for streamed batches
 
-Resolves [AUDIT2 §2.1](AUDIT2.md).
+Resolves [AUDIT2 §2.1](docs/history/AUDIT2.md).
 
 **Files:** [src/renderers/WebViewRenderer.tsx](src/renderers/WebViewRenderer.tsx),
 [src/renderers/webview/viewerHtml.ts](src/renderers/webview/viewerHtml.ts)
@@ -752,7 +752,7 @@ items.
 
 ### ☑ R3-4 — Fix `useGroupFiles`' second subscription
 
-Resolves [AUDIT2 §3.1](AUDIT2.md).
+Resolves [AUDIT2 §3.1](docs/history/AUDIT2.md).
 
 **Files:** [src/store/selectors.ts](src/store/selectors.ts),
 [src/components/FileCard.tsx](src/components/FileCard.tsx),
@@ -785,7 +785,7 @@ component: `FileCard` subscribes to its own MMKV progress key
 and the comment there explains it well. Doing the same for the entry makes the
 two consistent and removes the dependency rather than making it cheaper.
 
-**Also fix the docstring in the same commit.** [AUDIT2 §3.1](AUDIT2.md) counts
+**Also fix the docstring in the same commit.** [AUDIT2 §3.1](docs/history/AUDIT2.md) counts
 this as an enforcement fault — the fifth audit's class — precisely because the
 file that documents the rule is the file that breaks it. A correct fix with a
 stale comment leaves the trap armed.
@@ -873,7 +873,7 @@ side effect by shrinking what crosses the boundary in the first place.
 
 ### ☑ R4-1 — Two-phase EPUB loading
 
-Resolves [AUDIT2 §1.3](AUDIT2.md).
+Resolves [AUDIT2 §1.3](docs/history/AUDIT2.md).
 
 **Files:** [src/renderers/webview/epub.ts](src/renderers/webview/epub.ts),
 [src/renderers/webview/offload.ts](src/renderers/webview/offload.ts),
@@ -934,7 +934,7 @@ correction — that is the tier-1 path and it must not have regressed.
 
 ### ☑ R4-2 — Cross the boundary with less, not with everything
 
-Resolves [AUDIT2 §1.2](AUDIT2.md).
+Resolves [AUDIT2 §1.2](docs/history/AUDIT2.md).
 
 **Files:** [src/renderers/webview/offload.ts](src/renderers/webview/offload.ts),
 [src/renderers/webview/epub.ts](src/renderers/webview/epub.ts),
@@ -1090,7 +1090,7 @@ and the failure mode is silent blanks rather than an error.
 
 ### ☑ R5-1 — Mount WebView-format neighbours
 
-Resolves [AUDIT2 §2.5](AUDIT2.md).
+Resolves [AUDIT2 §2.5](docs/history/AUDIT2.md).
 
 **Do not start this until R0-1, R3-2 and R4-1 have landed and been measured.**
 It is the only task in the series with a real chance of being unnecessary, and
@@ -1196,7 +1196,7 @@ why it is mounted.
 [renderers/types.ts](src/renderers/types.ts) as `isWebViewFormat`. Three places
 needed the same answer — `FileRenderer` dispatches on it, `prefetch` decides
 what to warm by it, and now the pager decides what to mount by it — and three
-copies is the duplicated-decision shape [AUDIT §7](AUDIT.md) named as a class of
+copies is the duplicated-decision shape [AUDIT §7](docs/history/AUDIT.md) named as a class of
 fault.
 
 **The mount window is ±1**, which now matches `prefetch`'s `RADIUS = 1` and the
@@ -1244,7 +1244,7 @@ sharp edge.
 
 ### ☑ R6-1 — Chunk `pruneOrphans`
 
-Resolves [AUDIT2 §3.7](AUDIT2.md) / [AUDIT §2.5](AUDIT.md).
+Resolves [AUDIT2 §3.7](docs/history/AUDIT2.md) / [AUDIT §2.5](docs/history/AUDIT.md).
 
 **Files:** [src/storage/files.ts](src/storage/files.ts)
 
@@ -1268,7 +1268,7 @@ continuously from launch. No stall around the point the prune runs.
 
 ### ☑ R6-2 — Cap and prioritise the cover factory
 
-Resolves [AUDIT2 §3.5](AUDIT2.md) / [AUDIT §2.4](AUDIT.md).
+Resolves [AUDIT2 §3.5](docs/history/AUDIT2.md) / [AUDIT §2.4](docs/history/AUDIT.md).
 
 **Files:** [src/components/PdfCoverFactory.tsx](src/components/PdfCoverFactory.tsx),
 [src/screens/LibraryScreen.tsx](src/screens/LibraryScreen.tsx)
@@ -1289,7 +1289,7 @@ rather than running all session.
 
 ### ☑ R6-3 — Bound `sizeCache`
 
-Resolves [AUDIT2 §3.8](AUDIT2.md) / [AUDIT §3.5](AUDIT.md).
+Resolves [AUDIT2 §3.8](docs/history/AUDIT2.md) / [AUDIT §3.5](docs/history/AUDIT.md).
 
 **Files:** [src/storage/files.ts](src/storage/files.ts)
 
@@ -1303,7 +1303,7 @@ Resolves [AUDIT2 §3.8](AUDIT2.md) / [AUDIT §3.5](AUDIT.md).
 
 ### ☑ R6-4 — Paginate search results
 
-Resolves [AUDIT2 §3.9](AUDIT2.md) / [AUDIT §3.3](AUDIT.md).
+Resolves [AUDIT2 §3.9](docs/history/AUDIT2.md) / [AUDIT §3.3](docs/history/AUDIT.md).
 
 **Files:** [src/storage/db.ts](src/storage/db.ts),
 [src/components/LibrarySearch.tsx](src/components/LibrarySearch.tsx)
@@ -1318,7 +1318,7 @@ reachable, and the count must say so.
 
 ### ☑ R6-5 — Turn on the compiler flags and delete the dead code
 
-Resolves [AUDIT2 §3.13](AUDIT2.md). **Carried from the Q-series' `Q0`, which
+Resolves [AUDIT2 §3.13](docs/history/AUDIT2.md). **Carried from the Q-series' `Q0`, which
 never landed.**
 
 **Files:** [tsconfig.json](tsconfig.json), plus whatever the compiler names
@@ -1366,7 +1366,7 @@ not exist.
 
 ### ☑ R6-6 — Test the archive text-preview path, and explain `MAX_GHOSTS`
 
-Resolves [AUDIT2 §3.14](AUDIT2.md) and [§3.15](AUDIT2.md).
+Resolves [AUDIT2 §3.14](docs/history/AUDIT2.md) and [§3.15](docs/history/AUDIT2.md).
 
 **Files:** new test in [src/__tests__/](src/__tests__/),
 [src/renderers/webview/prepare.ts](src/renderers/webview/prepare.ts),
@@ -1513,12 +1513,12 @@ is the right one.
 
 ## R7 — Ship readiness — ☐ open
 
-Carried from [AUDIT.md P14 and P17](AUDIT.md). None of it makes the app faster
+Carried from [docs/history/AUDIT.md P14 and P17](docs/history/AUDIT.md). None of it makes the app faster
 and all of it is required before anyone else runs it.
 
 ### ☐ R7-1 — Crash and error reporting
 
-Resolves [AUDIT2 §3.11](AUDIT2.md) / [AUDIT §3.9](AUDIT.md).
+Resolves [AUDIT2 §3.11](docs/history/AUDIT2.md) / [AUDIT §3.9](docs/history/AUDIT.md).
 
 **Still the highest-leverage single change in the project.**
 
@@ -1538,7 +1538,7 @@ device the next silent failure is exactly as invisible as the last one.
 
 ### ☐ R7-2 — Root error boundary
 
-Resolves [AUDIT2 §3.10](AUDIT2.md) / [AUDIT §3.8](AUDIT.md).
+Resolves [AUDIT2 §3.10](docs/history/AUDIT2.md) / [AUDIT §3.8](docs/history/AUDIT.md).
 
 - [ ] A class component around `<Root />` in [App.tsx](App.tsx)
 - [ ] Show the error, a "reset caches and retry" button calling
@@ -1552,7 +1552,7 @@ the tree.
 
 ### ☑ R7-3 — `versionCode` automation
 
-Resolves [AUDIT2 §3.12](AUDIT2.md) / [AUDIT §3.7](AUDIT.md).
+Resolves [AUDIT2 §3.12](docs/history/AUDIT2.md) / [AUDIT §3.7](docs/history/AUDIT.md).
 
 **Files:** [scripts/versioning.cjs](scripts/versioning.cjs),
 [app.config.js](app.config.js), [scripts/tune-gradle.mjs](scripts/tune-gradle.mjs),
@@ -1576,7 +1576,7 @@ Nothing increments it, so the first update ships unpublishable.
 
 ### ☐ R7-4 — Commit hygiene
 
-Resolves [AUDIT §3.10](AUDIT.md).
+Resolves [AUDIT §3.10](docs/history/AUDIT.md).
 
 - [ ] Commit the working tree in reviewable pieces — it is currently ~40 files
       against a single `Initial commit`
@@ -1650,7 +1650,7 @@ been a device question. R0-1 turns most of it into a number, which is the closes
 this can get, but frame-level smoothness during a swipe is still something only a
 phone can answer.
 
-**Whether the byte-traffic figures in [AUDIT2 §1.2](AUDIT2.md) are right.** They
+**Whether the byte-traffic figures in [AUDIT2 §1.2](docs/history/AUDIT2.md) are right.** They
 are arithmetic over `react-native-worklets`' copy semantics, read from its C++,
 not measured on a device. The direction is certain; the magnitude is a claim.
 R0-1's `cross` segment is what settles it — and if it comes back small, **R4-2

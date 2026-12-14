@@ -65,7 +65,7 @@ interface Props {
    * store and re-renders when *that* changes rather than when any file's
    * metadata does anywhere in the library. Exactly the shape the progress bar
    * below already uses for its MMKV key, applied to the entry itself
-   * ([AUDIT2 §3.1](../../AUDIT2.md)).
+   * ([AUDIT2 §3.1](../../docs/history/AUDIT2.md)).
    */
   fileId: string
   theme: Theme

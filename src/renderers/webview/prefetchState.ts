@@ -10,7 +10,7 @@
  * `prefetch` imports `prepare`, which imports `epub`, which imports `xml` and
  * through it `fast-xml-parser` — ~1.4MB evaluated on every cold start, before
  * the board can paint, past the `lazy(ReaderScreen)` boundary meant to keep the
- * reader's dependencies out of startup ([AUDIT4 E2](../../../AUDIT4.md),
+ * reader's dependencies out of startup ([AUDIT4 E2](../../../docs/history/AUDIT4.md),
  * AUDIT3 §3.1). Metro's `inlineRequires` is off in SDK 57, so nothing defers
  * it.
  *

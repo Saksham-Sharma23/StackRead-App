@@ -67,7 +67,7 @@ function GroupRowImpl({ group, theme, onOpenFile, onFileMenu, onAddFiles, onGrou
    * reducer replaces — so one thumbnail landing re-ran this row's `useMemo`,
    * produced a new array, and re-rendered every card in it. On a board of
    * twenty rows an import re-rendered all of them, repeatedly
-   * ([AUDIT2 §3.1](../../AUDIT2.md)).
+   * ([AUDIT2 §3.1](../../docs/history/AUDIT2.md)).
    *
    * The row only ever needed ids: order, count and identity. The entry is
    * subscribed by the card that draws it.

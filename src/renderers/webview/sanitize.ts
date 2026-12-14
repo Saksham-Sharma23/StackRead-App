@@ -205,7 +205,7 @@ function isAsciiLetter(code: number): boolean {
 
 /**
  * Rewrites every start tag, attribute by attribute, the way the HTML tokenizer
- * reads it ([AUDIT4 D1](../../../AUDIT4.md)).
+ * reads it ([AUDIT4 D1](../../../docs/history/AUDIT4.md)).
  *
  * ## Why not attribute regexes
  *

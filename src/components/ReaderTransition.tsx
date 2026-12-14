@@ -108,7 +108,7 @@ export function ReaderTransition({ from, closing, onClosed, backdrop, children }
 
   /*
    * What the worklet calls back into, instead of the ref itself
-   * ([AUDIT4 E5](../../AUDIT4.md)).
+   * ([AUDIT4 E5](../../docs/history/AUDIT4.md)).
    *
    * The worklet below used to capture `onClosedRef` and call
    * `runOnJS(onClosedRef.current)`. Capturing a plain object hands it to the

@@ -29,7 +29,7 @@ export const LIBRARY_DIR = new Directory(Paths.document, 'library')
  *
  * A sibling of `LIBRARY_DIR`, never inside it: the orphan prune walks the
  * library directory and deletes what the index does not reference, which a
- * half-unpacked backup by definition is not ([AUDIT4 C3](../../AUDIT4.md)).
+ * half-unpacked backup by definition is not ([AUDIT4 C3](../../docs/history/AUDIT4.md)).
  */
 export const RESTORE_STAGING_DIR = new Directory(Paths.document, 'restore-staging')
 

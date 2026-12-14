@@ -8,7 +8,7 @@ import { noteError } from '../ui/crashLog'
  * There was no boundary anywhere in the app, so any error thrown while rendering
  * — a malformed entry, a renderer edge case, a lazy chunk that failed to
  * evaluate — unmounted the root, and in a release build that exits the app
- * ([AUDIT4 A10](../../AUDIT4.md)).
+ * ([AUDIT4 A10](../../docs/history/AUDIT4.md)).
  *
  * A class because React still offers no hook for this. Only render, lifecycle
  * and constructor errors are caught here; errors in effects' async work and in

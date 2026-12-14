@@ -46,7 +46,7 @@ const undoHandlers = new Map<string, () => void>()
 
 /**
  * Removals committed in the UI whose bytes are still on disk, because the index
- * write that drops their rows has not been confirmed ([AUDIT4 C2](../../AUDIT4.md)).
+ * write that drops their rows has not been confirmed ([AUDIT4 C2](../../docs/history/AUDIT4.md)).
  *
  * The order used to be: drop the row in memory (a *debounced* save), delete the
  * bytes immediately, clear the crash marker. A kill inside the 400ms debounce
@@ -183,7 +183,7 @@ interface PendingRemovalState {
  * `resumeInterrupted` finishes them, but it runs in an effect after the library
  * loads — so without this, a file the user deleted moments before the app was
  * killed would flash back onto the board first. That matters more now that
- * backgrounding no longer commits removals ([AUDIT4 E4](../../AUDIT4.md)) and
+ * backgrounding no longer commits removals ([AUDIT4 E4](../../docs/history/AUDIT4.md)) and
  * the marker is how every background kill is finished.
  */
 function markedIds(): string[] {

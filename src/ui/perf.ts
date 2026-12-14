@@ -5,7 +5,7 @@
  *
  * Six audits have reasoned about this app's performance and none of them could
  * measure it, because nothing in the tree records how long anything takes. That
- * asymmetry is what let [AUDIT2 §1.2](../../AUDIT2.md) survive five passes: the
+ * asymmetry is what let [AUDIT2 §1.2](../../docs/history/AUDIT2.md) survive five passes: the
  * cost lives in a dependency's C++, so it is invisible to code review and
  * invisible to the app at runtime.
  *
@@ -160,7 +160,7 @@ export function reportStartup(): void {
  * `cross` is the segment worth staring at. It is wall-clock time spent inside
  * `runOnRuntimeAsync` *minus* the unzip the worklet reports having done, so it
  * is the cost of moving bytes across the runtime boundary and nothing else —
- * the figure [AUDIT2 §1.2](../../AUDIT2.md) derives from the library's C++ and
+ * the figure [AUDIT2 §1.2](../../docs/history/AUDIT2.md) derives from the library's C++ and
  * has never confirmed on a device.
  */
 export interface PrepareTrace {

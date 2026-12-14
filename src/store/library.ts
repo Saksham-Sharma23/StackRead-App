@@ -66,7 +66,7 @@ interface LibraryState {
    * walked all of `filesById` on every store update — a rename keystroke, a
    * progress write, a thumbnail landing — which is the O(n)-per-mutation shape
    * the normalization exists to remove, reintroduced one file over
-   * ([AUDIT2 §3.2](../../AUDIT2.md), [AUDIT §2.2](../../AUDIT.md)).
+   * ([AUDIT2 §3.2](../../docs/history/AUDIT2.md), [AUDIT §2.2](../../docs/history/AUDIT.md)).
    *
    * It only ever shrinks during a session: a PDF joins in `addFiles` and leaves
    * when it gains a cover or is removed. The array identity changes only when
@@ -594,7 +594,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
 /**
  * The library as it is in memory right now, in the shape the index stores.
  *
- * For a backup ([AUDIT4 C4](../../AUDIT4.md)): memory is ahead of the database
+ * For a backup ([AUDIT4 C4](../../docs/history/AUDIT4.md)): memory is ahead of the database
  * by up to one debounce always, and by everything since the last good save when
  * saving is failing — exactly when backing up matters most.
  */

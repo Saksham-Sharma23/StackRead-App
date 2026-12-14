@@ -242,7 +242,7 @@ export async function exportLibrary(current?: Library): Promise<ExportResult> {
    * This read the database, which lags memory by up to one debounce — and by
    * everything since the last good save when saving is failing, which is
    * precisely when the "back up your library" advice is given
-   * ([AUDIT4 C4](../../AUDIT4.md)). The board passes its in-memory library;
+   * ([AUDIT4 C4](../../docs/history/AUDIT4.md)). The board passes its in-memory library;
    * the database is the fallback, flushed first so it is as current as it can
    * be.
    */
@@ -307,7 +307,7 @@ export async function exportLibrary(current?: Library): Promise<ExportResult> {
      * The write used to be fire-and-forget, on the grounds that the writer
      * queues. It does — without limit. Nothing ever waited, so every file was
      * read and queued as fast as the disk could supply it, and a 2GB library
-     * tried to hold 2GB of pending writes ([AUDIT4 C4](../../AUDIT4.md)).
+     * tried to hold 2GB of pending writes ([AUDIT4 C4](../../docs/history/AUDIT4.md)).
      * Awaiting the chain after each chunk is the backpressure: the next chunk
      * is not read until this one is on disk.
      */
@@ -411,7 +411,7 @@ export async function importLibraryArchive(archiveUri: string): Promise<ImportRe
   ensureLibraryDir()
 
   /*
-   * Stage, check, copy, commit ([AUDIT4 C3](../../AUDIT4.md)).
+   * Stage, check, copy, commit ([AUDIT4 C3](../../docs/history/AUDIT4.md)).
    *
    * Nothing in the library directory is touched until the whole archive has
    * unpacked into staging and its index has parsed. Then:
@@ -493,7 +493,7 @@ export async function importLibraryArchive(archiveUri: string): Promise<ImportRe
  * outside the library: until `commitStagedFiles` and then `replaceLibrary`
  * run, the old index and every file it references are untouched. A kill at
  * any point leaves the previous library whole
- * ([AUDIT2 §1.1](../../AUDIT2.md), [AUDIT4 C3](../../AUDIT4.md)).
+ * ([AUDIT2 §1.1](../../docs/history/AUDIT2.md), [AUDIT4 C3](../../docs/history/AUDIT4.md)).
  *
  * ## Why staging is copied in, not renamed into place
  *
@@ -525,7 +525,7 @@ async function unpackArchive(archive: File): Promise<Library> {
   clearStaging()
 
   /*
-   * How much this restore may write ([AUDIT4 D4](../../AUDIT4.md)).
+   * How much this restore may write ([AUDIT4 D4](../../docs/history/AUDIT4.md)).
    *
    * Free space less a reserve, so a restore can never fill the device — a phone
    * with no free storage misbehaves far beyond this app. Checked up front
@@ -586,7 +586,7 @@ async function unpackArchive(archive: File): Promise<Library> {
 
     /*
      * Written chunk by chunk, synchronously, inside fflate's own callback
-     * ([AUDIT4 D4](../../AUDIT4.md)).
+     * ([AUDIT4 D4](../../docs/history/AUDIT4.md)).
      *
      * `FileHandle.writeBytes` is synchronous and advances its own offset, so
      * a chunk goes to disk the moment fflate emits it and no entry is ever in
@@ -678,7 +678,7 @@ async function unpackArchive(archive: File): Promise<Library> {
     throw new Error('This backup’s index is unreadable')
   }
   /*
-   * Field by field, not just "two arrays" ([AUDIT4 D2](../../AUDIT4.md)).
+   * Field by field, not just "two arrays" ([AUDIT4 D2](../../docs/history/AUDIT4.md)).
    * Stored names become paths, ids become keys, formats pick renderers — the
    * validator rejects the whole archive on the first entry that would misuse
    * any of them, before a single staged file is copied into the library.

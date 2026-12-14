@@ -217,7 +217,7 @@ const FALLBACK: FormatSpec = {
  * reasonable to read. Anything that fits should open.
  *
  * EPUB is here too, though it streams chapters: the whole archive is still
- * read into JS before a chapter is chosen ([AUDIT4 A1](../../AUDIT4.md)).
+ * read into JS before a chapter is chosen ([AUDIT4 A1](../../docs/history/AUDIT4.md)).
  * Formats drawn by native views from disk (PDF, image) never load their bytes
  * into JS, so they have no entry.
  */
@@ -230,7 +230,7 @@ export const MAX_PREPARE_BYTES: Partial<Record<FileFormat, number>> = {
   csv: 40_000_000,
   /*
    * 40MB: a ceiling the process survives. The archive is read whole into JS
-   * and copied across the worklet boundary ([AUDIT2 §1.2](../../AUDIT2.md)),
+   * and copied across the worklet boundary ([AUDIT2 §1.2](../../docs/history/AUDIT2.md)),
    * so a much larger file is killed before this check could help. A refusal
    * the user can read beats an OOM kill they cannot. Raise it only after a
    * device test shows headroom.
@@ -284,7 +284,7 @@ export function extensionOf(filename: string): string {
  * `'constructor' in FORMATS` is true. A picked file named `notes.constructor`
  * (or `.toString`, `.__proto__`) used to pass `isKnownExtension` and be
  * imported with `format: undefined`, which binds into a NOT NULL column and
- * makes every later save fail ([AUDIT4 B8](../../AUDIT4.md)). Every lookup goes
+ * makes every later save fail ([AUDIT4 B8](../../docs/history/AUDIT4.md)). Every lookup goes
  * through here so there is one place that gets this right.
  */
 function lookup(ext: string): FormatSpec | undefined {

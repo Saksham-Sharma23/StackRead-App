@@ -18,8 +18,8 @@ import {
  * memory, deleted `LIBRARY_DIR`, and only then wrote the files. The likely
  * failure was therefore an OOM kill *after* the delete and partway through the
  * writes, leaving the directory gone, the new one half-populated and the index
- * still describing the old library ([AUDIT2 §1.1](../../AUDIT2.md),
- * [AUDIT §1.2](../../AUDIT.md)).
+ * still describing the old library ([AUDIT2 §1.1](../../docs/history/AUDIT2.md),
+ * [AUDIT §1.2](../../docs/history/AUDIT.md)).
  *
  * Kept in its own file rather than appended to `backup.test.ts`, which covers
  * export: the two halves are different operations with different failure modes,

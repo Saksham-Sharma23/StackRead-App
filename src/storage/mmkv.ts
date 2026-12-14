@@ -42,7 +42,7 @@ export const progressKey = (fileId: string) => `progress:${fileId}`
  * missing. A file that legitimately yields no cover — an EPUB with no declared
  * cover image, a comic whose first entry is not an image — was retried on every
  * cold launch, two at a time, and each retry is a full archive decompression
- * that produces nothing ([AUDIT2 §3.4](../../AUDIT2.md)).
+ * that produces nothing ([AUDIT2 §3.4](../../docs/history/AUDIT2.md)).
  *
  * Cleared through `storage/lifecycle`, like every other id-keyed value.
  */
@@ -61,7 +61,7 @@ export const thumbFailKey = (fileId: string) => `thumbfail:${fileId}`
  *
  * A marker still present at launch means the previous process died in the
  * middle of it — very likely *because* of it — so that file is treated as
- * failed rather than retried into the same crash ([AUDIT4 A12](../../AUDIT4.md)).
+ * failed rather than retried into the same crash ([AUDIT4 A12](../../docs/history/AUDIT4.md)).
  */
 export const thumbBusyKey = (fileId: string) => `thumbbusy:${fileId}`
 
@@ -96,6 +96,6 @@ export const LAST_PRUNE_KEY = 'lastPruneAt'
  * When a save last left the index matching memory exactly.
  *
  * `pruneOrphans` treats any library file newer than this as possibly not yet
- * recorded, and never deletes it ([AUDIT4 C1](../../AUDIT4.md)).
+ * recorded, and never deletes it ([AUDIT4 C1](../../docs/history/AUDIT4.md)).
  */
 export const LAST_FULL_SAVE_KEY = 'lastFullSaveAt'

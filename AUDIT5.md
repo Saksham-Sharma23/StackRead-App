@@ -5,7 +5,7 @@ every day. Find the bugs, vulnerabilities, UI/UX problems and logic and
 structural faults. List the features it should gain and the formats it should
 add.
 
-Read after [AUDIT4.md](AUDIT4.md). AUDIT4 was about crashes, data integrity and
+Read after [docs/history/AUDIT4.md](docs/history/AUDIT4.md). AUDIT4 was about crashes, data integrity and
 security. This one is about what a reader *notices*: missing pages, text that
 won't resize, a tap that does nothing, a library that can't be tidied. The two
 overlap only where noted.

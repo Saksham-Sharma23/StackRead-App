@@ -113,7 +113,7 @@ export function buildViewerHtml(
    * `RNCWebViewManagerImpl.kt` — and the result is then handed to V8 as
    * JavaScript *source*. So the document is escaped twice, parsed by a
    * JavaScript parser, and parsed again by `JSON.parse`
-   * ([AUDIT2 §2.1](../../AUDIT2.md)).
+   * ([AUDIT2 §2.1](../../docs/history/AUDIT2.md)).
    *
    * A JSON island is read by Chromium's HTML parser as ordinary text, so all
    * of that collapses to one `JSON.parse`. The `boot` -> push -> `ready` round

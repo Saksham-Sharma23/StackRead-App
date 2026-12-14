@@ -3,7 +3,7 @@ import { Alert, Linking } from 'react-native'
 /**
  * Offers an external link from a document to the user — never opens it unasked.
  *
- * The viewer intercepts every link tap ([AUDIT4 B6](../../AUDIT4.md)). Before
+ * The viewer intercepts every link tap ([AUDIT4 B6](../../docs/history/AUDIT4.md)). Before
  * that, an external link failed the WebView's origin whitelist and
  * `react-native-webview` passed it straight to the OS, so a document could
  * launch the browser, the dialler or the store with a URL of its choosing.

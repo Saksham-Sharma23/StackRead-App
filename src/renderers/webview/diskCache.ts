@@ -119,7 +119,7 @@ function stampOf(source: File): { size: number; mtime: number } | null {
 
 /**
  * Entries up to this size are read synchronously; larger ones only through
- * `readPreparedAsync` ([AUDIT4 E3](../../../AUDIT4.md)).
+ * `readPreparedAsync` ([AUDIT4 E3](../../../docs/history/AUDIT4.md)).
  *
  * The synchronous read sits inside the renderer's first render, so its cost is
  * the first frame's: a 12MB entry is a `textSync` plus a `JSON.parse` of 12MB on

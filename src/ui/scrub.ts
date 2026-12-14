@@ -3,7 +3,7 @@
  *
  * Native file errors quote the path they failed on, and an imported file's
  * cached copy is named after the original document — so an error message can
- * carry a document title the app itself never logs ([AUDIT4 D6](../../AUDIT4.md)).
+ * carry a document title the app itself never logs ([AUDIT4 D6](../../docs/history/AUDIT4.md)).
  * This record is what crash reporting will upload; it must not hold one.
  */
 export function scrubPaths(text: string): string {

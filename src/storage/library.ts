@@ -189,7 +189,7 @@ export function saveLibraryNow(library: Library): boolean {
   } catch (err) {
     /*
      * One bad row must not take every other row down with it
-     * ([AUDIT4 C1](../../AUDIT4.md)).
+     * ([AUDIT4 C1](../../docs/history/AUDIT4.md)).
      *
      * `applyDiff` is one transaction, so a single row SQLite refuses — a
      * `format` of undefined in a NOT NULL column, say — rolled back the whole

@@ -17,7 +17,7 @@
  *
  * It used to come from `useShallow` wrapping a selector that scanned every file
  * in the library on every store update. That suppressed the re-render and not
- * the scan ([AUDIT2 §3.2](../../AUDIT2.md)). Maintaining the list incrementally
+ * the scan ([AUDIT2 §3.2](../../docs/history/AUDIT2.md)). Maintaining the list incrementally
  * removes the scan, and this function is what preserves the identity guarantee
  * the wrapper was providing.
  */

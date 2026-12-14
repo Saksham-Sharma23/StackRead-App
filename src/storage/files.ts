@@ -140,7 +140,7 @@ export async function importFiles(
       order += 1
     } catch (err) {
       /*
-       * The extension, never the name ([AUDIT4 D6](../../AUDIT4.md)). Document
+       * The extension, never the name ([AUDIT4 D6](../../docs/history/AUDIT4.md)). Document
        * titles are personal, logcat is readable over a cable, and crash
        * reporting will upload whatever lands here. The error object stays
        * development-only too: a file-system error carries the cached copy's
@@ -226,7 +226,7 @@ export function newLibrarySlot(originalName: string): LibrarySlot {
   ensureLibraryDir()
 
   /*
-   * Enforced here, not assumed from the caller ([AUDIT4 D7](../../AUDIT4.md)).
+   * Enforced here, not assumed from the caller ([AUDIT4 D7](../../docs/history/AUDIT4.md)).
    *
    * This function builds a filesystem path out of `ext` — `extensionOf` returns
    * everything after the last dot, unvalidated, so `x.../../evil` would carry
@@ -457,7 +457,7 @@ export function pruneOrphans(entries: FileEntry[]): number {
 }
 
 /**
- * The age guard on deletion ([AUDIT4 C1](../../AUDIT4.md)).
+ * The age guard on deletion ([AUDIT4 C1](../../docs/history/AUDIT4.md)).
  *
  * An unreferenced file is deleted only if it is older than the last save that
  * left the index matching memory — otherwise it may belong to an entry a

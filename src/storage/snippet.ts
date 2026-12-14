@@ -144,7 +144,7 @@ export const SNIPPET_READ_BYTES = READ_BYTES
  * Decodes the first bytes of a text file.
  *
  * The caller reads a fixed number of bytes rather than the whole file
- * ([AUDIT4 A7](../../AUDIT4.md)), so the read can end in the middle of a
+ * ([AUDIT4 A7](../../docs/history/AUDIT4.md)), so the read can end in the middle of a
  * multi-byte character. fflate's UTF-8 decoder throws on an incomplete sequence,
  * so one cut short at the end is dropped first. A file that is not UTF-8 at all
  * (Windows-1252 notes, Latin-1 logs) decodes as Latin-1 rather than producing

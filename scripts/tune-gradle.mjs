@@ -170,7 +170,7 @@ ${KEEP_MARKER}
   /*
    * Second block, with its own marker, so it reaches files that already carry
    * the first one — the block above is skipped once its marker is present
-   * ([AUDIT4 E1](../AUDIT4.md)).
+   * ([AUDIT4 E1](../docs/history/AUDIT4.md)).
    *
    * Verified against the cached artifacts rather than assumed:
    *  - `io.legere:pdfiumandroid:1.0.32` ships consumer rules that already keep

@@ -84,7 +84,7 @@ function readSnippet(file: Pick<FileEntry, 'storedName' | 'format'>): string | n
        * `MAX_PREPARE_BYTES` capped every format it runs for. It does not: that
        * ceiling is checked when a file is *opened*, and imports are unlimited —
        * so a 400MB log on the board became a 400MB string every launch, before
-       * the user touched anything ([AUDIT4 A7](../../AUDIT4.md)).
+       * the user touched anything ([AUDIT4 A7](../../docs/history/AUDIT4.md)).
        *
        * `decodePrefix` handles a read that ends mid-character. The read is
        * synchronous but a couple of kilobytes, so it costs nothing.

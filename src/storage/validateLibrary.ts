@@ -1,7 +1,7 @@
 import type { FileEntry, FileFormat, Group, Library } from '../types'
 
 /**
- * Validates a restored `library.json` field by field ([AUDIT4 D2](../../AUDIT4.md),
+ * Validates a restored `library.json` field by field ([AUDIT4 D2](../../docs/history/AUDIT4.md),
  * AUDIT3 §2.1).
  *
  * ## Why

@@ -1,6 +1,6 @@
 /**
  * Parses a message from the viewer into values the host can trust
- * ([AUDIT4 D5](../../../AUDIT4.md), AUDIT3 §2.3).
+ * ([AUDIT4 D5](../../../docs/history/AUDIT4.md), AUDIT3 §2.3).
  *
  * ## Why the host cannot trust its own viewer
  *

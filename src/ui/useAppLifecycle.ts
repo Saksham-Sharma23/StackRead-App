@@ -48,7 +48,7 @@ export function useAppLifecycle(): void {
 
       /*
        * Pending removals are deliberately **not** committed here
-       * ([AUDIT4 E4](../../AUDIT4.md)).
+       * ([AUDIT4 E4](../../docs/history/AUDIT4.md)).
        *
        * They used to be, on the reasoning that a kill in the background would
        * otherwise lose them. It does not: every queued removal is already in
@@ -77,7 +77,7 @@ export function useAppLifecycle(): void {
   }, [])
 
   /*
-   * Say so, once, when the library stops saving ([AUDIT4 C1](../../AUDIT4.md)).
+   * Say so, once, when the library stops saving ([AUDIT4 C1](../../docs/history/AUDIT4.md)).
    *
    * Saving used to fail silently: the library looked right in memory all
    * session, and everything since the last good save was gone on the next

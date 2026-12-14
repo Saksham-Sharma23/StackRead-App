@@ -12,7 +12,7 @@ import { base64ToBytes } from '../renderers/webview/docXml.ts'
  * It used to be one function over a fully unzipped archive: every EPUB or comic
  * card without a cover decompressed its whole book — every chapter and every
  * illustration — to pick out one image, two cards at a time, on the user's
- * worklet lane ([AUDIT4 A6](../../AUDIT4.md)). Now the archive is opened as a
+ * worklet lane ([AUDIT4 A6](../../docs/history/AUDIT4.md)). Now the archive is opened as a
  * handle and entries are requested by name, with sizes checked against the
  * central directory before anything is decompressed.
  *

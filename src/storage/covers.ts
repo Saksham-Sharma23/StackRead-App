@@ -40,7 +40,7 @@ export async function extractCover(
   if (!file.exists) return null
 
   /*
-   * The same ceiling opening the file uses ([AUDIT4 A1](../../AUDIT4.md)).
+   * The same ceiling opening the file uses ([AUDIT4 A1](../../docs/history/AUDIT4.md)).
    *
    * This path runs for every uncovered card on the board, with nothing the user
    * asked for at stake — a book too large to open is too large to read whole
@@ -51,7 +51,7 @@ export async function extractCover(
   if (limit !== undefined && (file.size ?? 0) > limit) return null
 
   /*
-   * Opened as a handle, not unzipped whole ([AUDIT4 A6](../../AUDIT4.md)).
+   * Opened as a handle, not unzipped whole ([AUDIT4 A6](../../docs/history/AUDIT4.md)).
    *
    * `findEpubCover` / `findComicCover` request entries by name — container,
    * OPF, the cover image — with sizes checked against the central directory

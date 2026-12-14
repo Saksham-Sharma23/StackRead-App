@@ -37,6 +37,11 @@ export interface SheetAction {
   icon?: IconName
   /** One-line description, drawn only by the optional looks' sheet (TASKS3). */
   detail?: string
+  /**
+   * An on/off setting's current value. Folio draws it as a switch; every other
+   * sheet shows `meta` ("On"/"Off"), so set both.
+   */
+  toggle?: boolean
   onPress: () => void
 }
 

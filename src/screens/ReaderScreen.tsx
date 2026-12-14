@@ -184,7 +184,7 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
      * identity and rescheduled prefetching for reasons that have nothing to do
      * with which file is being read. The `InteractionManager` deferral and the
      * `busy` flag absorbed the damage, but the work was being re-queued
-     * constantly ([AUDIT2 §3.3](../../AUDIT2.md), [AUDIT §2.3](../../AUDIT.md)).
+     * constantly ([AUDIT2 §3.3](../../docs/history/AUDIT2.md), [AUDIT §2.3](../../docs/history/AUDIT.md)).
      *
      * What prefetching actually depends on is which three files are in the
      * window, so that is what this watches.
@@ -508,21 +508,24 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
         key: 'awake',
         glyph: '☀',
         icon: 'sun',
-        label: keepAwakeOn ? 'Keep screen on: On' : 'Keep screen on: Off',
+        label: 'Keep screen on',
+        toggle: keepAwakeOn,
         onPress: () => prefs.toggle('keepAwake'),
       },
       {
         key: 'zones',
         glyph: '⇆',
         icon: 'swipe',
-        label: tapZonesOn ? 'Tap edges to turn pages: On' : 'Tap edges to turn pages: Off',
+        label: 'Tap edges to turn pages',
+        toggle: tapZonesOn,
         onPress: () => prefs.toggle('tapZones'),
       },
       {
         key: 'rotation',
         glyph: '⟳',
         icon: 'restore',
-        label: rotationLockOn ? 'Lock rotation: On' : 'Lock rotation: Off',
+        label: 'Lock rotation',
+        toggle: rotationLockOn,
         onPress: () => prefs.toggle('rotationLocked'),
       },
     )

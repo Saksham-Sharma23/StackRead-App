@@ -111,7 +111,7 @@ const MAX_PER_SESSION = 40
 const ABANDON_MS = 10_000
 
 /*
- * Session-wide bookkeeping, at module scope ([AUDIT4 A12](../../AUDIT4.md)).
+ * Session-wide bookkeeping, at module scope ([AUDIT4 A12](../../docs/history/AUDIT4.md)).
  *
  * These were `useRef`s, so they reset whenever the board remounted — every
  * return from the reader. "40 per session" was "40 per visit to the board", and

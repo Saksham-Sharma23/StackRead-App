@@ -43,7 +43,7 @@ export { ImportCancelled, ImportLimitError }
  *
  * Streamed, never held whole — read in 1MB chunks, inflated, and each entry
  * written chunk by chunk through a `FileHandle`, the pattern backup restore
- * established ([AUDIT4 D4](../../AUDIT4.md)). The streaming and its limits are
+ * established ([AUDIT4 D4](../../docs/history/AUDIT4.md)). The streaming and its limits are
  * `storage/zipUnpack.ts`, kept free of device APIs so the Node tests run it on
  * real archives; this file only supplies the files.
  */

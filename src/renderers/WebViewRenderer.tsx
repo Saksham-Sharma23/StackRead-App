@@ -640,7 +640,7 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
         /*
          * A disk entry too large to read during the first render
          * (`SYNC_READ_MAX_BYTES`) is still worth reading — it saves a full
-         * re-parse — just not synchronously ([AUDIT4 E3](../../AUDIT4.md)).
+         * re-parse — just not synchronously ([AUDIT4 E3](../../docs/history/AUDIT4.md)).
          * The loading cover is up while it reads.
          */
         const fromDisk = await readPreparedAsync(file.id, new File(LIBRARY_DIR, file.storedName))
@@ -712,7 +712,7 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
    */
   useEffect(() => {
     /*
-     * Only the active renderer drains ([AUDIT4 A5](../../AUDIT4.md)).
+     * Only the active renderer drains ([AUDIT4 A5](../../docs/history/AUDIT4.md)).
      *
      * A warm neighbour renders its island and reports `ready` like any other
      * renderer, and this used to assemble the rest of its book and stream every
@@ -748,7 +748,7 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
      * first paint is already on screen and interactive, so the reader is
      * looking at page one while the remainder is built behind them, instead of
      * waiting for the entire book before seeing anything
-     * ([AUDIT2 §1.3](../../AUDIT2.md)).
+     * ([AUDIT2 §1.3](../../docs/history/AUDIT2.md)).
      *
      * Taken from the ref and cleared before awaiting, so a re-render cannot
      * start a second assembly over the same archive.
@@ -774,7 +774,7 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
        * `postMessage` on Android compiles to `evaluateJavascript` with the
        * payload wrapped in `JSONObject.toString()`, so a batch is JSON-escaped
        * once here and again natively, then handed to V8 as JavaScript *source*
-       * ([AUDIT2 §2.1](../../AUDIT2.md)). `injectJavaScript` has no wrapper, and
+       * ([AUDIT2 §2.1](../../docs/history/AUDIT2.md)). `injectJavaScript` has no wrapper, and
        * base64's alphabet needs no escaping in a string literal — so the batch
        * arrives as one opaque token rather than several hundred kilobytes of
        * escaped markup for a parser to walk.
@@ -827,7 +827,7 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
            * book. A later mount then streams `rest` directly instead of
            * reaching back into the archive, the budget measures the text the
            * entry really holds, and a book with no images becomes
-           * disk-cacheable ([AUDIT4 A4](../../AUDIT4.md)). `replacePrepared`
+           * disk-cacheable ([AUDIT4 A4](../../docs/history/AUDIT4.md)). `replacePrepared`
            * does nothing if the entry was evicted or re-parsed meanwhile.
            */
           if (source) {
@@ -1117,7 +1117,7 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
   }, [file.format])
 
   /*
-   * The WebView's renderer process died ([AUDIT4 A9](../../AUDIT4.md)).
+   * The WebView's renderer process died ([AUDIT4 A9](../../docs/history/AUDIT4.md)).
    *
    * Android kills it first under memory pressure, and it can crash on its own.
    * `react-native-webview` stops that from killing the app, but the WebView
@@ -1161,7 +1161,7 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
   const handleMessage = useCallback(
     (e: WebViewMessageEvent) => {
       /*
-       * Normalised before anything reads it ([AUDIT4 D5](../../AUDIT4.md)):
+       * Normalised before anything reads it ([AUDIT4 D5](../../docs/history/AUDIT4.md)):
        * numbers finite and in range, strings capped, oversized messages
        * dropped. The checks below can then stay simple presence tests.
        */
