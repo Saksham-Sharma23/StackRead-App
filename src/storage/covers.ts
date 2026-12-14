@@ -76,6 +76,7 @@ export async function extractCover(
    */
   try {
     if (format === 'tiff') return await tiffCover(bytes)
+    if (format === 'mobi') return (await import('../renderers/webview/mobi')).mobiCover(bytes)
     if (format === 'fb2' && !isZipBytes(bytes)) return findFb2Cover(latin1(bytes))
     if (format === 'comic' && isTar(bytes)) {
       const list = listTar(bytes)
@@ -122,7 +123,7 @@ export async function extractCover(
 }
 
 /** The formats `extractCover` can take a cover from. */
-export type CoverFormat = 'epub' | 'comic' | 'fb2' | 'tiff'
+export type CoverFormat = 'epub' | 'comic' | 'fb2' | 'tiff' | 'mobi'
 
 /**
  * Largest TIFF page made into a cover, in pixels. Covers are made on the JS

@@ -26,6 +26,7 @@ const WEBVIEW_FORMATS: ReadonlySet<FileFormat> = new Set<FileFormat>([
   'notebook',
   'mime',
   'tiff',
+  'mobi',
 ])
 
 /**

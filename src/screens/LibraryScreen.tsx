@@ -729,19 +729,10 @@ export function LibraryScreen({
   /**
    * Deletes a group and everything in it, undoably.
    *
-   * The bug this replaces: the handler was `removeGroup(group.id)`, which drops
-   * the entries from the index and nothing else. The comment in the store said
-   * "callers delete the bytes"; this caller never did. So the files stayed on
-   * disk — unreferenced, invisible, and reclaimed only by `pruneOrphans`, which
-   * runs at most once a day and refuses to run on an empty library. Deleting
-   * your last group stranded them indefinitely, while the dialog said they were
-   * deleted.
-   *
-   * Routed through `pendingRemoval` rather than a `deleteFromLibrary` loop, so
-   * it inherits the three things that path already gets right: the undo window,
-   * the durable MMKV record that survives a process kill, and the id-keyed
-   * cache invalidation. Deleting a dozen files at once is where an undo matters
-   * most, and this was the only deletion in the app that had none.
+   * `removeGroup` alone drops the rows and leaves the bytes on disk, so the
+   * files go through `pendingRemoval`: the undo window, the durable MMKV
+   * record that survives a process kill, and the id-keyed cache
+   * invalidation, as for any other deletion.
    *
    * Order matters. The files are queued *first*, so they are hidden and
    * scheduled before the row disappears; `removeGroup` then takes the row. Undo

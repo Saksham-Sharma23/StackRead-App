@@ -413,15 +413,8 @@ export async function importLibraryArchive(archiveUri: string): Promise<ImportRe
   /*
    * Stage, check, copy, commit ([AUDIT4 C3](../../AUDIT4.md)).
    *
-   * The archive used to be written straight into the library directory with
-   * `create({ overwrite: true })`. "Additive" held only while no archive entry
-   * shared a name with a live file: one that did overwrote the live bytes
-   * before `replaceLibrary` committed, so a failure mid-restore left the
-   * *current* library pointing at foreign bytes — the one outcome a restore
-   * must never have.
-   *
-   * Now nothing in the library directory is touched until the whole archive
-   * has unpacked into staging and its index has parsed. Then:
+   * Nothing in the library directory is touched until the whole archive has
+   * unpacked into staging and its index has parsed. Then:
    *
    *  - a staged name that is a **live** file belonging to a *different* entry
    *    aborts the restore before anything is copied;
@@ -461,9 +454,8 @@ export async function importLibraryArchive(archiveUri: string): Promise<ImportRe
    * already has progress to draw: the cards subscribe to these keys through
    * `useMMKVNumber`, and writing them afterwards would paint 0% and then jump.
    *
-   * Tolerates their absence. An archive written before this existed carries
-   * neither field, and must still restore — it simply restores without
-   * positions, which is what it has.
+   * Tolerates their absence: an older archive carries neither field and
+   * restores without positions.
    */
   for (const file of library.files) {
     if (typeof file.lastScroll === 'number') setScroll(file.id, file.lastScroll)
@@ -497,31 +489,18 @@ export async function importLibraryArchive(archiveUri: string): Promise<ImportRe
  *
  * ## Why this does not clear the library first
  *
- * The previous version decompressed the entire archive into memory, deleted
- * `LIBRARY_DIR`, and then wrote the files. Both halves were dangerous and they
- * compounded: peak memory was `archive + whole decompressed library`, so the
- * likely failure was an OOM kill — *after* the delete and partway through the
- * writes, leaving the directory gone, the new one half-populated, and the
- * SQLite index still describing the old library
- * ([AUDIT2 §1.1](../../AUDIT2.md), [AUDIT §1.2](../../AUDIT.md)).
- *
- * So nothing is deleted here at all. Entries are streamed into
- * `RESTORE_STAGING_DIR`, outside the library: until `commitStagedFiles` and then
- * `replaceLibrary` run, the old index and every file it references are
- * untouched. (They used to stream straight into `LIBRARY_DIR`, which was
- * additive only until an entry shared a live file's name and overwrote it —
- * [AUDIT4 C3](../../AUDIT4.md).)
+ * Nothing is deleted here. Entries are streamed into `RESTORE_STAGING_DIR`,
+ * outside the library: until `commitStagedFiles` and then `replaceLibrary`
+ * run, the old index and every file it references are untouched. A kill at
+ * any point leaves the previous library whole
+ * ([AUDIT2 §1.1](../../AUDIT2.md), [AUDIT4 C3](../../AUDIT4.md)).
  *
  * ## Why staging is copied in, not renamed into place
  *
- * That was the plan ([TASKS2 R1-2](../../TASKS2.md)) and it is the textbook
- * answer, but the swap needs a directory rename onto a destination that does
- * not exist — which is precisely the operation Android's `moveSync` refuses
- * with `NoSuchFileException` naming the destination, even when it has just been
- * created ([DETAIL.md §6.3](../../DETAIL.md)). That failure is the reason
- * temp-then-rename was abandoned for the index, and building the one path that
- * protects the user's whole library on top of it would be repeating a mistake
- * this project has already paid for.
+ * A rename would need a directory moved onto a destination that does not
+ * exist, which Android's `moveSync` refuses with `NoSuchFileException` even
+ * just after `create()` ([DETAIL.md §6.3](../../DETAIL.md)). Do not build the
+ * path that protects the whole library on that operation.
  *
  * Additive-then-commit reaches the same guarantee — no window in which the
  * library is neither the old one nor the new one — using only writes and one
@@ -609,12 +588,10 @@ async function unpackArchive(archive: File): Promise<Library> {
      * Written chunk by chunk, synchronously, inside fflate's own callback
      * ([AUDIT4 D4](../../AUDIT4.md)).
      *
-     * Each entry used to be gathered whole in memory and written once, on the
-     * grounds that `expo-file-system` had no append. It has a `FileHandle`,
-     * whose `writeBytes` is synchronous and advances its own offset — so a
-     * chunk can go to disk the moment fflate emits it, and no entry is ever in
-     * memory whole. A crafted backup with one enormous entry used to be an
-     * out-of-memory kill; now it is bounded by disk space, checked below.
+     * `FileHandle.writeBytes` is synchronous and advances its own offset, so
+     * a chunk goes to disk the moment fflate emits it and no entry is ever in
+     * memory whole. A crafted backup with one enormous entry is bounded by
+     * disk space, checked below, not by memory.
      *
      * Blocking the parser on the write is still the behaviour worth having: it
      * stops a fast archive queueing decompressed data faster than the disk can

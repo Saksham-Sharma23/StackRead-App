@@ -242,13 +242,8 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
   /*
    * ## Two phases, and why
    *
-   * This used to unzip the whole archive and then parse, sanitise, anchor and
-   * character-count **every** chapter before splitting off a first paint — so a
-   * 600-page book was fully assembled before the reader saw page one. The split
-   * deferred *delivery*; it never deferred the work
-   * ([AUDIT2 §1.3](../../AUDIT2.md)).
-   *
-   * Phase 1 below decompresses only what the first screens need: the container,
+   * So the reader sees page one after the first few chapters, not after the
+   * whole book is assembled ([AUDIT2 §1.3](../../AUDIT2.md)). Phase 1 below decompresses only what the first screens need: the container,
    * the OPF, the nav or NCX, the stylesheets, and the first few spine items.
    * Everything else is named but left compressed, which also keeps it off the
    * worklet boundary entirely — and that boundary copies every byte twice in

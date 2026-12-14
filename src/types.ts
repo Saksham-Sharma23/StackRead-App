@@ -33,6 +33,8 @@ export type FileFormat =
   | 'mime'
   /** TIFF, multi-page: decoded to page images, shown like a comic. */
   | 'tiff'
+  /** Kindle and Palm e-books: MOBI, PRC, AZW, AZW3, PalmDOC `.pdb`. */
+  | 'mobi'
 
 export interface FileEntry {
   id: string

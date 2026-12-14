@@ -479,16 +479,10 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
    * Seed both refs from a warm-cache mount, matching what `apply()` does.
    *
    * The lazy `payload` initialiser above seeds the *content* from cache so a
-   * warm file paints on frame one — correct, and well documented. It did not
-   * seed these two, so a renderer mounted from cache had a document but no
-   * deferred chapters and no images queued to deliver.
-   *
-   * Today the `active` effect below re-reads the same cache and calls
-   * `apply(cached)`, which repairs it before anything notices — so this is not
-   * a live bug. It is a trap armed for whoever re-enables neighbour mounting: a
-   * renderer mounted **inactive** with a warm cache takes the initialiser path
-   * and never the effect, and would render a book's first screens with its
-   * remaining chapters silently dropped.
+   * warm file paints on frame one. Without this, a renderer mounted
+   * **inactive** from a warm cache (neighbour mounting) takes the initialiser
+   * path and never the `active` effect, and would show a book's first screens
+   * with no deferred chapters or images queued.
    *
    * Guarded on the same one-shot flag, so a re-render cannot re-seed refs the
    * delivery effects have already drained — that would append the book twice.

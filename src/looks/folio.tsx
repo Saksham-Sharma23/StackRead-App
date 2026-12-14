@@ -99,6 +99,7 @@ const LIGHT: Record<FileFormat, Tone> = {
   notebook: ['#F4EADF', '#6E3F12'],
   mime: ['#E9EEF5', '#2B4A6F'],
   tiff: ['#E8E8ED', '#3A3A3C'],
+  mobi: ['#E6E5F4', '#3C3785'],
 }
 const DARK: Record<FileFormat, Tone> = {
   pdf: ['#3A2A22', '#F1D9C9'],
@@ -119,6 +120,7 @@ const DARK: Record<FileFormat, Tone> = {
   notebook: ['#382A1C', '#F2DCC4'],
   mime: ['#1F2A3A', '#D0DEF0'],
   tiff: ['#2C2C2E', '#E5E5EA'],
+  mobi: ['#2A2848', '#D9D6FA'],
 }
 const toneOf = (theme: Theme, format: FileFormat): Tone => (theme.dark ? DARK : LIGHT)[format] ?? LIGHT.text
 /** A cover whose paper is dark gets light overlays (menu dot, progress), and the reverse. */

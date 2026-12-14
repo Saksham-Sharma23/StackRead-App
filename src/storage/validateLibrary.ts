@@ -40,7 +40,7 @@ export class InvalidBackupError extends Error {
 /** Every format the app knows. A `satisfies` check keeps it in step with the type. */
 const FORMATS = [
   'pdf', 'epub', 'image', 'text', 'markdown', 'docx', 'xlsx', 'csv', 'html', 'comic', 'archive',
-  'fb2', 'odt', 'slides', 'rtf', 'notebook', 'mime', 'tiff',
+  'fb2', 'odt', 'slides', 'rtf', 'notebook', 'mime', 'tiff', 'mobi',
 ] as const satisfies readonly FileFormat[]
 const FORMAT_SET: ReadonlySet<string> = new Set(FORMATS)
 

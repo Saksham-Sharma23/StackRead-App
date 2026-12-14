@@ -43,7 +43,7 @@ S (a day or less), M (a few days), L (a week or more).
 | ☑ | **FB2 format** | Free | S | Done 2026-12-12 with FBZ and `.fb2.zip` (AUDIT5 X3). |
 | ☑ | **ODT format** | Free | M | Done 2026-12-12, with PPTX/ODP, RTF, CBT, SVG, notebooks, MHTML/EML, multi-page TIFF and fixed-layout EPUB (AUDIT5 X3–X11). |
 | ☐ | **CBR comics** | Free | L | RAR needs a native decoder; check the licence (unrar) before choosing one. |
-| ☐ | **MOBI / AZW3 (DRM-free only)** | Free | L | Harder format; only after the rest. |
+| ☑ | **MOBI / AZW3 (DRM-free only)** | Free | L | Done 2026-12-14 with PRC, AZW and PalmDOC `.pdb` (AUDIT5 X13). KF8 files are reassembled approximately; not yet tested on a device. |
 
 ## 4. Known issues from PLAN.md — verify first
 

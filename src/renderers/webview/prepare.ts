@@ -26,6 +26,7 @@ import {
 } from './textEncoding'
 import { beginPrepare, now, type PrepareTrace } from '../../ui/perf'
 import { sanitizeHtml } from './sanitize'
+import { normalizeBookCss } from './bookCss'
 import { SHEET_LIMITS, buildWorkbookHtml, readSheet, type SheetInput } from './sheetGrid'
 import {
   CHARS_PER_PAGE,
@@ -209,13 +210,10 @@ export interface PreparedImageRef {
 }
 
 /*
- * The whole-file ceiling now lives in `storage/formats` as `MAX_PREPARE_BYTES`,
- * per format, and is enforced at the top of `prepareFile` before any read.
- *
- * It was a single 6MB constant here, checked only in the plain-text branch, so
- * the four formats that actually needed it — DOCX, XLSX, CBZ, ZIP — had no
- * limit at all. Moving it next to the format table is what makes "every format
- * has a ceiling" checkable by looking at one place.
+ * The whole-file ceiling is `MAX_PREPARE_BYTES` in `storage/formats`, per
+ * format, enforced at the top of `prepareFile` before any read. Keeping it
+ * beside the format table makes "every format has a ceiling" checkable in
+ * one place.
  */
 
 const MAX_INLINE_IMAGE_BYTES = 2_000_000
@@ -225,28 +223,19 @@ const MAX_INLINE_IMAGE_BYTES = 2_000_000
  *
  * Matches the EPUB budget in `epub.ts` and exists for the same reason: a
  * per-image cap alone lets forty individually-reasonable pages add up to
- * something that exhausts memory.
- *
- * Measured in raw bytes now that images are streamed as binary rather than
- * embedded as base64 — the old accounting had to charge ~4/3 per image to
- * reflect the string cost, and then that string was duplicated across the
- * bridge on top.
+ * something that exhausts memory. Raw bytes: images travel as binary.
  */
 const MAX_TOTAL_IMAGE_BYTES = 24_000_000
 
 /*
- * Comic limits. These are not the two above, which still bound the image
- * previews in an archive listing.
+ * Comic limits, separate from the two above, which bound the previews in an
+ * archive listing ([AUDIT5 A1](../../../AUDIT5.md)).
  *
- * A comic used to share them: pages over 2 MB were skipped and everything past
- * 24 MB dropped, with the page count shortened to match, so a 40 MB CBZ opened
- * with a third of its pages gone and nothing said ([AUDIT5 A1](../../../AUDIT5.md)).
- * Those budgets existed because every chosen page was decompressed into
- * memory at open. Pages are now fetched a few at a time as they are delivered
- * (`Prepared.streamImages`), so memory holds a batch, not the book, and the
- * limits below are only a guard against a hostile archive. No real comic
- * reaches them: `MAX_PREPARE_BYTES` caps the file at 40 MB, and page images
- * barely compress, so declared sizes add up to about the file size.
+ * Pages are fetched a few at a time as they are delivered
+ * (`Prepared.streamImages`), so memory holds a batch, not the book, and these
+ * are only a guard against a hostile archive. No real comic reaches them:
+ * `MAX_PREPARE_BYTES` caps the file at 40 MB, and page images barely
+ * compress, so declared sizes add up to about the file size.
  */
 
 /**
@@ -325,16 +314,9 @@ function yieldToUi(): Promise<void> {
  */
 async function prepareSheet(bytes: Uint8Array): Promise<Prepared> {
   /*
-   * Imported lazily, for exactly the reason `prepareDocx` imports mammoth
-   * lazily — and this was a static import for far too long while that one sat
-   * ten lines below it, correct and explained.
-   *
-   * SheetJS resolves to `xlsx.js`, which is ~975KB of JavaScript. Expo SDK 57's
-   * Metro config sets `inlineRequires: false`
-   * (`@expo/metro-config/build/ExpoMetroConfig.js`), so there is no lazy-require
-   * rescue: a static import here is evaluated during app startup, before the
-   * splash can hide, on every cold launch — for every user, whether or not they
-   * own a single spreadsheet.
+   * Imported lazily. SheetJS is ~975KB of JavaScript, and Expo SDK 57's Metro
+   * config sets `inlineRequires: false`, so a static import would be evaluated
+   * at app startup, before the splash hides, for every user.
    */
   const XLSX = await import('xlsx')
 
@@ -506,16 +488,10 @@ async function prepareComic(
 ): Promise<Prepared> {
   /*
    * List the pages and budget them from the central directory; decompress
-   * nothing yet.
-   *
-   * This used to unzip the whole archive and apply the budgets afterwards — so
-   * a 40MB archive within `MAX_PREPARE_BYTES` that declared gigabytes of
-   * content was fully expanded before anything said no
-   * ([AUDIT4 A11](../../../AUDIT4.md)). The central directory gives every
-   * page's size for free, so the limits apply before a byte is inflated, and
-   * whatever is not a page (credits, `ComicInfo.xml`, a stray PDF) is never
-   * touched. `zipRead` also refuses an entry that inflates past its declared
-   * size, so a lying directory cannot smuggle more through.
+   * nothing yet ([AUDIT4 A11](../../../AUDIT4.md)). The limits apply before a
+   * byte is inflated, and whatever is not a page is never touched. `zipRead`
+   * refuses an entry that inflates past its declared size, so a lying
+   * directory cannot smuggle more through.
    *
    * `load` reads the file from disk rather than closing over bytes already
    * read: the stream keeps the handle, and a handle reloads through `load`
@@ -961,14 +937,9 @@ export async function prepareFile(
   if (!target.exists) throw new Error('This file is missing from the library')
 
   /*
-   * Refuse oversized files *before* reading them.
-   *
-   * This check used to live inside the `default` branch only, so DOCX, XLSX,
-   * CBZ and ZIP reached `await target.bytes()` unguarded — the whole file
-   * materialised in JS, then expanded by the unzip, then copied across the
-   * worklet boundary. The per-image budgets further down cap what reaches the
-   * viewer, which is a different question and answered far too late to prevent
-   * an OOM kill.
+   * Refuse oversized files *before* reading them, for every format. The
+   * per-image budgets further down cap what reaches the viewer, which is a
+   * different question and answered too late to prevent an OOM kill.
    *
    * `entry.size` is recorded at import and never changes (the library owns its
    * copy); `target.size` covers entries written before that field existed.
@@ -998,9 +969,7 @@ export async function prepareFile(
 
 /**
  * The format switch, split out so `prepareFile` above can own the guards and
- * the timing without indenting seven branches into a wrapper.
- *
- * Behaviour is unchanged: this is the same switch, moved.
+ * the timing.
  */
 async function prepareByFormat(
   entry: FileEntry,
@@ -1107,6 +1076,14 @@ async function prepareByFormat(
     case 'tiff':
       return prepareTiff(await readBytes())
 
+    case 'mobi': {
+      const { mobiToHtml } = await import('./mobi')
+      const book = mobiToHtml(await readBytes())
+      // A KF8 book's stylesheets are untrusted like an EPUB's: same normaliser.
+      const css = book.css ? normalizeBookCss(book.css) : ''
+      return { ...documentPrepared(book, CHARS_PER_PAGE), css: css || undefined }
+    }
+
     case 'archive': {
       const bytes = await readBytes()
       refuseEncryptedZip(bytes, 'archive')
@@ -1120,8 +1097,7 @@ async function prepareByFormat(
     }
 
     default: {
-      // Size is already enforced above, for every format rather than just this
-      // branch — which is the bug that check had while it lived only here.
+      // Size is already enforced above, in `prepareFile`.
       const readStart = now()
       const decoded = await readText(target, entry.format === 'text')
       trace.read(now() - readStart)

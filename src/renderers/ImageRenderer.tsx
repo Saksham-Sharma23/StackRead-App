@@ -23,6 +23,9 @@ const MIN_SCALE = 1
  * Zoom state is reported upward so the pager can lock horizontal paging — while
  * zoomed in, a horizontal drag must pan the image, not change file.
  */
+/** How far a finger may move and still be part of a double-tap, in points. */
+const DOUBLE_TAP_SLOP = 12
+
 export function ImageRenderer({ file, active, onScaleChange }: RendererProps) {
   const { width, height } = useWindowDimensions()
 
@@ -139,8 +142,16 @@ export function ImageRenderer({ file, active, onScaleChange }: RendererProps) {
       runOnJS(persistView)(scale.value, tx.value, ty.value)
     })
 
+  /*
+   * A movement limit is what lets a zoomed image pan. The pan below waits for
+   * this to fail (`Gesture.Exclusive`), and on Android a Tap's distance limit
+   * defaults to "ignore": a drag never failed it, so the pan sat waiting out
+   * the tap's timeout and a quick drag did nothing (reported on a device).
+   * Past 12pt it is a drag, not a tap, and the pan takes over at once.
+   */
   const doubleTap = Gesture.Tap()
     .numberOfTaps(2)
+    .maxDistance(DOUBLE_TAP_SLOP)
     .onEnd((e) => {
       const from = scale.value
       const next = from > 1.05 ? 1 : 2.5

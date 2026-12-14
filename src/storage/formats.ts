@@ -175,6 +175,13 @@ const FORMATS: Record<string, FormatSpec> = {
     supported: true,
   },
   odp: { format: 'slides', mime: 'application/vnd.oasis.opendocument.presentation', badge: 'ODP', color: '#ff6b35', supported: true },
+  // Kindle and Palm e-books, DRM-free (`webview/mobi.ts`). KFX is not here:
+  // it is a different container, and nearly always DRM-protected.
+  mobi: { format: 'mobi', mime: 'application/x-mobipocket-ebook', badge: 'MOBI', color: '#bf5af2', supported: true },
+  prc: { format: 'mobi', mime: 'application/x-mobipocket-ebook', badge: 'PRC', color: '#bf5af2', supported: true },
+  azw: { format: 'mobi', mime: 'application/vnd.amazon.ebook', badge: 'AZW', color: '#bf5af2', supported: true },
+  azw3: { format: 'mobi', mime: 'application/vnd.amazon.mobi8-ebook', badge: 'AZW3', color: '#bf5af2', supported: true },
+  pdb: { format: 'mobi', mime: 'application/vnd.palm', badge: 'PDB', color: '#bf5af2', supported: true },
   ipynb: { format: 'notebook', mime: 'application/x-ipynb+json', badge: 'IPYNB', color: '#f37626', supported: true },
   mhtml: { format: 'mime', mime: 'multipart/related', badge: 'MHTML', color: '#64d2ff', supported: true },
   mht: { format: 'mime', mime: 'multipart/related', badge: 'MHT', color: '#64d2ff', supported: true },
@@ -193,14 +200,10 @@ const FALLBACK: FormatSpec = {
 /**
  * Largest file each format will attempt to open, in bytes.
  *
- * ## Why this is a table and not one constant
- *
- * `prepare.ts` had a single `MAX_BYTES` of 6MB, and it guarded only the plain
- * text branch — markdown, text and HTML. Every heavy format fell through it:
- * DOCX, XLSX, CBZ and ZIP each called `await target.bytes()` with no check at
- * all, so the whole file was materialised, then unzipped, then copied across
- * the worklet boundary. The image budgets inside those functions cap what
- * reaches the *viewer*, which is a different question and happens far too late.
+ * Checked by `prepareFile` before the file is read, for every format that
+ * loads its bytes into JS. The image budgets inside the converters cap what
+ * reaches the *viewer*, which is a different question and comes too late to
+ * prevent an OOM kill.
  *
  * The limits differ because the formats do. A ZIP or CBZ expands to more than
  * it occupies and is mostly already-compressed images, so its ceiling is the
@@ -213,13 +216,10 @@ const FALLBACK: FormatSpec = {
  * backstop against being killed by the OOM reaper — not a policy about what is
  * reasonable to read. Anything that fits should open.
  *
- * EPUB used to be absent here, on the grounds that `loadEpubAsHtml` streams
- * chapter by chapter and budgets its own images. That bounded what reaches the
- * *viewer*, not what reaches memory: the whole archive is still read into JS
- * before a single chapter is chosen, and a 300MB textbook went straight onto
- * the heap ([AUDIT4 A1](../../AUDIT4.md)). It has a ceiling now like every other
- * format that loads its bytes. Formats rendered by native views from disk (PDF,
- * image) never load their bytes into JS at all.
+ * EPUB is here too, though it streams chapters: the whole archive is still
+ * read into JS before a chapter is chosen ([AUDIT4 A1](../../AUDIT4.md)).
+ * Formats drawn by native views from disk (PDF, image) never load their bytes
+ * into JS, so they have no entry.
  */
 export const MAX_PREPARE_BYTES: Partial<Record<FileFormat, number>> = {
   text: 6_000_000,
@@ -229,23 +229,16 @@ export const MAX_PREPARE_BYTES: Partial<Record<FileFormat, number>> = {
   xlsx: 40_000_000,
   csv: 40_000_000,
   /*
-   * 40MB, not 300MB — a ceiling that can actually be reached.
-   *
-   * 300MB was not a ceiling, it was a comment. An archive is read whole into
-   * JS, handed across the worklet boundary (which copies it twice), expanded by
-   * the unzip, and copied twice more on the way back
-   * ([AUDIT2 §1.2](../../AUDIT2.md)) — so a 300MB comic needs well over a
-   * gigabyte of transient heap and the process is killed long before this check
-   * would ever fire. A refusal the user can read is strictly better than an OOM
-   * kill they cannot.
-   *
-   * **Raise these once R4-1 and R4-2 land**, when a larger number means
-   * something, and verify the new figure on a device rather than assuming it.
+   * 40MB: a ceiling the process survives. The archive is read whole into JS
+   * and copied across the worklet boundary ([AUDIT2 §1.2](../../AUDIT2.md)),
+   * so a much larger file is killed before this check could help. A refusal
+   * the user can read beats an OOM kill they cannot. Raise it only after a
+   * device test shows headroom.
    */
   comic: 40_000_000,
   archive: 40_000_000,
   /*
-   * 100MB, above comics because an EPUB is no longer unzipped whole.
+   * 100MB, above comics because an EPUB is never unzipped whole.
    *
    * The archive is read once and parked on the worker; only first-paint
    * chapters, then the rest of the text, then budgeted images
@@ -273,6 +266,8 @@ export const MAX_PREPARE_BYTES: Partial<Record<FileFormat, number>> = {
   notebook: 20_000_000,
   mime: 40_000_000,
   tiff: 60_000_000,
+  // Read whole and decompressed in JS, like an FB2.
+  mobi: 60_000_000,
 }
 
 /** Lowercased extension without the dot, or '' when there isn't one. */

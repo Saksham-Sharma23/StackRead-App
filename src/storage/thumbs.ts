@@ -146,6 +146,7 @@ function release(): void {
  *  - `comic`  — page one (a CBZ or a CBT).
  *  - `fb2`    — the book's declared cover image.
  *  - `tiff`   — page one, decoded, when small enough to decode on the spot.
+ *  - `mobi`   — the cover a Kindle book declares (EXTH 201).
  *
  * **PDF is absent here on purpose, and is still covered.** A PDF page is
  * *rendered*, not stored, so there is no image to extract — it has to be
@@ -165,7 +166,8 @@ export function canThumbnail(entry: FileEntry): boolean {
     entry.format === 'comic' ||
     // AUDIT5 X3: an FB2's declared cover, a TIFF's first page.
     entry.format === 'fb2' ||
-    entry.format === 'tiff'
+    entry.format === 'tiff' ||
+    entry.format === 'mobi'
   )
 }
 

@@ -74,10 +74,11 @@ Line links are to the tree at commit `4a73486`.
 | E2 | Medium | structure | Visible order and stored order live in two stores and are joined by index | **Fixed** |
 | E3 | Medium | structure | Every look duplicates Classic's components | **Fixed** |
 | E4 | Low | structure | The 2,100-line viewer is a template literal | **Fixed** (script is viewer/viewer.js) |
-| E5 | Low | structure | Large files whose comments are mostly incident history | **Partly**: LibraryScreen split; comments not trimmed |
+| E5 | Low | structure | Large files whose comments are mostly incident history | **Fixed** for the worst blocks (prepare, formats, backup, epub, WebViewRenderer, LibraryScreen); LibraryScreen split |
 | E6 | Low | docs | Drift: test count, an orphaned docstring, ZIP-preview types | **Fixed** |
 | F5 | — | feature | Last-opened time per file, for a continue-reading shelf | **Done**, with the shelf |
 | X3–X11 | — | formats | FB2, CBT, ODT, PPTX/ODP, RTF, SVG, notebooks, MHTML/EML, multi-page TIFF | **Done**; fixed-layout EPUB too; needs a native rebuild |
+| X13 | — | formats | MOBI / PRC / AZW / AZW3 / PalmDOC (DRM-free) | **Done**; KF8 reassembly approximate |
 
 ### What was done (A1–A6, A15)
 
@@ -1116,6 +1117,41 @@ LibraryScreen's import, backup and restore handlers into a hook.
   `.json`, `.xml`, `.js`, `.ts` and `.css` inside ZIPs, but none of those can
   be imported on their own. Adding them as text formats (§4) removes the
   inconsistency. Keep `escapeHtml` on that path (CLAUDE.md §5.4).
+
+### What was done (zoomed images pan; Kindle and Palm e-books)
+
+`npm run check`: typecheck clean, **817 tests pass**. Not yet run on a device.
+
+- **A zoomed image can be dragged (D9 follow-up, reported on a device).**
+  The pan waits for the double-tap to fail, and on Android a Tap has no
+  distance limit unless one is set, so a drag never failed it and a quick drag
+  did nothing. The double-tap now fails past 12pt of movement
+  ([ImageRenderer.tsx](src/renderers/ImageRenderer.tsx)).
+- **MOBI, PRC, AZW, AZW3 and PalmDOC `.pdb` (X13)**, DRM-free, in
+  [mobi.ts](src/renderers/webview/mobi.ts):
+  - PalmDOC LZ77 and trailing record entries handled.
+  - MOBI 6: `filepos` links become anchors; `recindex` images resolve.
+  - KF8 (AZW3, and the KF8 half of joint files): stylesheets come from FDST
+    flows and go through the book-CSS normaliser. `kindle:embed` images
+    resolve.
+  - Headings give a chapter list; the declared cover goes on the card.
+  - DRM and HUFF/CDIC compression are refused with a reason. KFX is not
+    supported.
+  - **Approximate:** KF8 fragments are placed where the skeleton's closing tags
+    start, not at their FRAG-index offsets. Text order is kept; some wrapping
+    styles can be lost. `kindle:pos` links are dropped.
+  - Fixtures are generated to the published layouts. Check a real store book
+    on a device.
+
+### What was done (E5)
+
+The longest comment blocks that told the story of a fix ("this used to…",
+"the previous version…") were rewritten as the present-tense reason, with a
+link to the audit entry that keeps the history. Cut in prepare.ts, formats.ts,
+backup.ts, epub.ts, WebViewRenderer.tsx and LibraryScreen.tsx. The warnings
+that stop a fix being undone stay: why staging is not renamed into place, why
+SheetJS is lazy-imported, why size limits are checked before any read. Code is
+unchanged; 808 tests pass. Shorter history blocks elsewhere were left alone.
 
 ### What was done (Office unlock, continue reading, PDF highlights, formats)
 
