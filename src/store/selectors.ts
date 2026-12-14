@@ -265,11 +265,17 @@ const EMPTY_SHELF: readonly string[] = []
  * not hand the board a new array (CLAUDE.md §5.1).
  */
 export function useContinueReading(): readonly string[] {
-  const filesById = useLibrary((s) => s.filesById)
+  /*
+   * Watches a version, not `filesById` (AUDIT6 P2): the shelf can only change
+   * when a reader closes or files come and go, and recomputing it on every
+   * cover landing or rename walked the whole library each time. The files are
+   * read from the store when it does change.
+   */
+  const shelfVersion = useLibrary((s) => s.shelfVersion)
   const hiddenIds = usePendingRemoval((s) => s.hiddenIds)
   const ref = useRef<readonly string[]>(EMPTY_SHELF)
   return useMemo(() => {
-    const next = Object.values(filesById)
+    const next = Object.values(useLibrary.getState().filesById)
       .filter((f) => f.lastOpened !== undefined && !hiddenIds.has(f.id))
       .filter((f) => {
         const p = getProgress(f.id)
@@ -282,5 +288,6 @@ export function useContinueReading(): readonly string[] {
     if (next.length === prev.length && next.every((id, i) => id === prev[i])) return prev
     ref.current = next.length ? next : EMPTY_SHELF
     return ref.current
-  }, [filesById, hiddenIds])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shelfVersion, hiddenIds])
 }

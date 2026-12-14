@@ -92,8 +92,11 @@ test('the viewer keeps its own font, link and code colours unless a look sets th
   )
   // Each look-only variable falls back to exactly what Classic had before.
   assert.ok(html.includes('font-family: var(--sr-font, -apple-system, "Segoe UI", Roboto, sans-serif);'))
-  assert.ok(html.includes('a { color: var(--sr-link, #09f); }'))
-  assert.equal((html.match(/background: var\(--sr-code, #111\);/g) ?? []).length, 2)
+  // Through the theme's own variables since AUDIT6 A1, which hold exactly the
+  // values Classic had, so a theme change can restyle the page in place.
+  assert.ok(html.includes('a { color: var(--sr-link, var(--sr-accent)); }'))
+  assert.equal((html.match(/background: var\(--sr-code, var\(--sr-alt\)\);/g) ?? []).length, 2)
+  assert.ok(html.includes('--sr-accent: #09f;') && html.includes('--sr-alt: #111;'))
   // The font arrives by message and is installed as a style element.
   assert.ok(html.includes("msg.type === 'font'"))
   assert.ok(html.includes('function installFont(css)'))

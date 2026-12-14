@@ -5,7 +5,7 @@ import type { FileEntry, Group, Library } from '../types'
 import { loadLibrary, scheduleSave } from '../storage/library'
 import { schedulePruneOrphans, scheduleSizeBackfill } from '../storage/files'
 import { resetAllCaches } from '../storage/lifecycle'
-import { dropIds, oneId } from './derived'
+import { adoptOrphans, dropIds, oneId } from './derived'
 import { moveToTarget } from './reorder'
 import { naturalCompare } from '../storage/bulkImportRules'
 import { noteHydrate, now } from '../ui/perf'
@@ -74,6 +74,15 @@ interface LibraryState {
    * re-driven by its own `setThumb` calls.
    */
   pdfsNeedingCovers: string[]
+  /**
+   * Bumped by the writes that can change the Continue reading shelf: a reader
+   * closing (`markOpened`), files added or removed, a load (AUDIT6 P2).
+   *
+   * The shelf used to recompute from `filesById`, so every cover landing,
+   * rename and size backfill walked the whole library on the board's render
+   * path. A number it can watch instead changes only when the shelf can.
+   */
+  shelfVersion: number
   loaded: boolean
 
   load: () => Promise<void>
@@ -213,6 +222,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
   groupOrder: {},
   fileCount: 0,
   pdfsNeedingCovers: [],
+  shelfVersion: 0,
   loaded: false,
 
   load: async () => {
@@ -226,17 +236,14 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       const hydrateStart = now()
       const lib = await loadLibrary()
 
-      // Desktop guarantees a fresh launch always shows at least one usable row.
-      const groups = lib.groups.length
-        ? [...lib.groups].sort((a, b) => a.order - b.order)
-        : [{ id: nanoid(10), title: 'New group', order: 0 }]
+      const { groups, files, invented } = adoptOrphans(lib, () => nanoid(10))
 
       const { filesById, groupOrder, fileCount, pdfsNeedingCovers } = normalize({
         groups,
-        files: lib.files,
+        files,
       })
       noteHydrate(now() - hydrateStart)
-      set({ groups, filesById, groupOrder, fileCount, pdfsNeedingCovers, loaded: true })
+      set((s) => ({ groups, filesById, groupOrder, fileCount, pdfsNeedingCovers, loaded: true, shelfVersion: s.shelfVersion + 1 }))
 
       /*
        * Deferred and throttled, not run inline.
@@ -266,8 +273,8 @@ export const useLibrary = create<LibraryState>((set, get) => ({
         (sizes) => useLibrary.getState().recordSizes(sizes),
       )
 
-      // Persist only if we invented the starter group, so a plain read is not a write.
-      if (!lib.groups.length) persist({ groups, filesById, groupOrder })
+      // Persist only if a group was invented, so a plain read is not a write.
+      if (invented) persist({ groups, filesById, groupOrder })
     })()
 
     return loadPromise
@@ -403,6 +410,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
         filesById,
         groupOrder,
         fileCount: s.fileCount - gone.size,
+        shelfVersion: s.shelfVersion + 1,
         // Filtered rather than rebuilt: the array is short (PDFs without a
         // cover) and this keeps its identity stable when the removed group
         // contained none, so the factory is not re-driven for nothing.
@@ -448,26 +456,37 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       let added = 0
 
       for (const entry of entries) {
-        if (!(entry.id in filesById)) added += 1
+        const previous = filesById[entry.id]
+        if (!previous) added += 1
         filesById[entry.id] = entry
-        if (entry.format === 'pdf' && !entry.thumb) covers.push(entry.id)
+        if (entry.format === 'pdf' && !entry.thumb && !covers.includes(entry.id)) covers.push(entry.id)
+        /*
+         * An id already present is not listed twice (AUDIT6 A6): that showed
+         * the card twice under one React key. If it arrives in another group,
+         * it leaves the old one, as a move would.
+         */
+        if (previous && previous.groupId !== entry.groupId) {
+          groupOrder[previous.groupId] = (groupOrder[previous.groupId] ?? []).filter((id) => id !== entry.id)
+        }
         // Appended, so an import lands at the end of the row it went into.
         // Copied per touched group only — untouched rows keep their array
         // identity and never re-render.
         const current = groupOrder[entry.groupId] ?? []
-        groupOrder[entry.groupId] = [...current, entry.id]
+        if (!current.includes(entry.id)) groupOrder[entry.groupId] = [...current, entry.id]
       }
+
+      // Not queued twice: the factory would capture the same cover again.
+      const newCovers = covers.filter((id) => !s.pdfsNeedingCovers.includes(id))
 
       persist({ groups: s.groups, filesById, groupOrder })
       return {
         filesById,
         groupOrder,
         fileCount: s.fileCount + added,
+        shelfVersion: s.shelfVersion + 1,
         // Identity preserved when the import held no coverless PDFs, so an
         // import of images does not re-drive the cover factory.
-        pdfsNeedingCovers: covers.length
-          ? [...s.pdfsNeedingCovers, ...covers]
-          : s.pdfsNeedingCovers,
+        pdfsNeedingCovers: newCovers.length ? [...s.pdfsNeedingCovers, ...newCovers] : s.pdfsNeedingCovers,
       }
     }),
 
@@ -489,6 +508,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
         filesById,
         groupOrder,
         fileCount: s.fileCount - 1,
+        shelfVersion: s.shelfVersion + 1,
         pdfsNeedingCovers: dropIds(s.pdfsNeedingCovers, oneId(fileId)),
       }
     }),
@@ -541,7 +561,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       if (!filesById) return {}
       // Debounced and diffed like every write: only these rows are written.
       persist({ groups: s.groups, filesById, groupOrder: s.groupOrder })
-      return { filesById }
+      return { filesById, shelfVersion: s.shelfVersion + 1 }
     }),
 
   recordSizes: (sizes) =>

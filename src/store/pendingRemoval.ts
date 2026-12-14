@@ -6,6 +6,7 @@ import { forgetFileEverywhere } from '../storage/lifecycle'
 import { flushLibrarySave, onSaveHealthChange } from '../storage/library'
 import { storage, PENDING_REMOVAL_KEY } from '../storage/mmkv'
 import { useLibrary } from './library'
+import { forgetLastInGroup } from './lastInGroup'
 
 /**
  * Files inside their 5-second undo window.
@@ -315,6 +316,11 @@ export const usePendingRemoval = create<PendingRemovalState>((set, get) => ({
       for (const item of items) {
         if (item.batchId && !pending.some((p) => p.batchId === item.batchId)) {
           undoHandlers.delete(item.batchId)
+          // A group deleted for good, past undo, takes its reader bookmark with
+          // it (AUDIT6 C7). Only if the group is gone: a multi-select removal is
+          // a batch too, and leaves its groups in place.
+          const groupId = item.entry.groupId
+          if (!useLibrary.getState().groups.some((g) => g.id === groupId)) forgetLastInGroup(groupId)
         }
       }
 

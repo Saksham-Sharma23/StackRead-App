@@ -153,7 +153,10 @@ const s = StyleSheet.create({
   dotsText: { ...FONTS.metaStrong, fontSize: 12, fontVariant: ['tabular-nums'] },
 })
 
-/** Translucent page-coloured surface for floating chrome (there is no blur in the build). */
+/**
+ * Translucent page-coloured surface for the reader's floating chrome. A tint,
+ * not Glass: nothing in the reader blurs (ui/Glass.tsx, NoGlassBlur).
+ */
 const glass = (theme: Theme) => ({
   backgroundColor: theme.dark ? 'rgba(28,28,30,0.92)' : 'rgba(255,255,255,0.92)',
   boxShadow: theme.dark ? undefined : FLOAT,
@@ -380,7 +383,10 @@ function Dot({ i, swipe, theme }: { i: number; swipe: SharedValue<number>; theme
 }
 
 function ReaderBottom({ theme, insetBottom, files, index, fileId, swipe }: ReaderBottomProps) {
-  const pos = usePageNav((st) => st.byFile[fileId])
+  const reported = usePageNav((st) => st.byFile[fileId])
+  // A one-page document (an image, a short PDF) says nothing with "1 / 1":
+  // the capsule shows where the file is in its group instead.
+  const pos = reported && reported.total > 1 ? reported : undefined
   const next = files[index + 1]
   const pct = pos && pos.total > 0 ? Math.min(1, Math.max(0, pos.current / pos.total)) : null
   const many = files.length > MAX_DOTS

@@ -551,7 +551,9 @@ test('the chunked prune re-reads live entries at every slice boundary', () => {
 test('the prune is scheduled only after the store holds the loaded files', () => {
   const store = source('store/library.ts')
 
-  const setAt = store.indexOf('loaded: true })')
+  // The `set` that publishes the loaded library, whatever else it carries
+  // (AUDIT6 P2 added a shelf version to it): what matters is the order.
+  const setAt = store.search(/loaded: true[^\n]*\)/)
   const scheduleAt = store.indexOf('schedulePruneOrphans(')
   assert.ok(setAt > 0 && scheduleAt > 0, 'both call sites must exist')
   assert.ok(

@@ -22,6 +22,8 @@
  * the wrapper was providing.
  */
 
+import type { FileEntry, Group, Library } from '../types.ts'
+
 /**
  * Removes ids from a list, returning **the same array** when none matched.
  *
@@ -64,4 +66,39 @@ export function oneId(id: string): ReadonlySet<string> {
   scratch.clear()
   scratch.add(id)
   return scratch
+}
+
+/**
+ * The groups to show, with every file in one of them.
+ *
+ * A file whose group row is missing used to be loaded and never shown, and the
+ * next save — which writes files group by group (`toLibrary`) — deleted its row
+ * (AUDIT6 A5). At worst, a groups table that was empty while files were not
+ * made `load()` invent a starter group and save at once, deleting every file
+ * row. Such files now go to a "Recovered files" group, which is saved, so the
+ * library heals instead of shrinking.
+ *
+ * Desktop guarantees a fresh launch always shows at least one usable row, so a
+ * library with no groups and no files still gets an empty "New group".
+ *
+ * `newId` mints a group id, so this module stays import-free.
+ */
+export function adoptOrphans(
+  lib: Library,
+  newId: () => string,
+): { groups: Group[]; files: FileEntry[]; invented: boolean } {
+  const groups = [...lib.groups].sort((a, b) => a.order - b.order)
+  const known = new Set(groups.map((g) => g.id))
+  const orphans = lib.files.filter((f) => !known.has(f.groupId))
+
+  if (orphans.length) {
+    const id = newId()
+    groups.push({ id, title: 'Recovered files', order: groups.length })
+    const files = lib.files.map((f) => (known.has(f.groupId) ? f : { ...f, groupId: id }))
+    return { groups, files, invented: true }
+  }
+  if (!groups.length) {
+    return { groups: [{ id: newId(), title: 'New group', order: 0 }], files: lib.files, invented: true }
+  }
+  return { groups, files: lib.files, invented: false }
 }

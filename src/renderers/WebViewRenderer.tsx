@@ -16,7 +16,7 @@ import { lookPageColors, readingFontFamily } from '../looks/readingFonts'
 import { loadReadingFontCss } from '../looks/readingFontLoader'
 import { Spring } from '../ui/motion'
 import { LoadingCover } from '../components/LoadingCover'
-import { buildViewerHtml } from './webview/viewerHtml'
+import { buildViewerHtml, type ViewerTheme } from './webview/viewerHtml'
 import type { Prepared, PreparedImage } from './webview/prepare'
 import { prepareAndCache } from './webview/prepareOnce'
 import { strToU8 } from 'fflate'
@@ -125,6 +125,24 @@ function viewerSettings(s: ReaderSettings, theme: Theme, lookFont: string | null
           : theme.fg
 
   return { fontSize: s.fontSize, lineHeight: s.lineHeight, margin: s.margin, paper, ink, fontFamily: '', link: '', code: '' }
+}
+
+/** The colours the viewer page takes from the app theme. */
+function viewerTheme(theme: Theme): ViewerTheme {
+  return {
+    bg: theme.bg,
+    fg: theme.fg,
+    fgDim: theme.fgDim,
+    accent: theme.accent,
+    border: theme.border,
+    surfaceAlt: theme.surfaceAlt,
+    surface: theme.surface,
+    gutter: theme.gutter,
+  }
+}
+
+function sameViewerTheme(a: ViewerTheme, b: ViewerTheme): boolean {
+  return (Object.keys(a) as (keyof ViewerTheme)[]).every((k) => a[k] === b[k])
 }
 
 /**
@@ -322,6 +340,14 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
   const [locked, setLocked] = useState<'open' | 'ask' | 'wrong'>('open')
   const retryOpen = useCallback(() => {
     rendererDeaths.current = 0
+    /*
+     * A fresh WebView must boot before anything is pushed to it (AUDIT6 A4).
+     * Left true from the old one, a payload that was ready first was posted to
+     * a page not yet listening, and its `boot` then changed nothing.
+     */
+    viewerCurrentRef.current = false
+    setBooted(false)
+    setRendered(false)
     setError(null)
     setWebKey((k) => k + 1)
     setRetry((n) => n + 1)
@@ -387,19 +413,22 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
   // later would fight the reader's own scrolling.
   const initialAnchor = useRef(getAnchor(file.id)).current
 
+  /*
+   * The page is built from the theme this renderer mounted with, and never
+   * rebuilt for a theme change (AUDIT6 A1).
+   *
+   * A new `html` is a new `source`, which reloads the WebView. The fresh page
+   * then said `boot` and `ready` to a component whose `booted` and `rendered`
+   * were already true, so nothing re-ran: the document was never sent again
+   * and the page came back blank, or as its first chapters only. Switching the
+   * phone to dark mode, or changing look from the reader's ⋯ menu, did it.
+   * Later themes travel as a `theme` message instead (the effect below).
+   */
+  const mountTheme = useRef(viewerTheme(theme)).current
   const html = useMemo(
     () =>
       buildViewerHtml(
-        {
-          bg: theme.bg,
-          fg: theme.fg,
-          fgDim: theme.fgDim,
-          accent: theme.accent,
-          border: theme.border,
-          surfaceAlt: theme.surfaceAlt,
-          surface: theme.surface,
-          gutter: theme.gutter,
-        },
+        mountTheme,
         initialScroll,
         // Not a dependency: PERF is a module-level constant, so it cannot
         // change for the life of the process.
@@ -415,8 +444,27 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
          */
         inlinedPayload ?? undefined,
       ),
-    [theme, initialScroll, inlinedPayload],
+    [mountTheme, initialScroll, inlinedPayload],
   )
+
+  /*
+   * A theme change restyles the page in place: its colours are CSS variables
+   * (`applyTheme` in viewer.js). Sent once the page has booted, and only for a
+   * theme other than the one the page was built with.
+   */
+  const pageTheme = useMemo(() => viewerTheme(theme), [theme])
+  const sentTheme = useRef(mountTheme)
+  useEffect(() => {
+    // A fresh WebView (a restart or a retry) is built from `html`, so it starts
+    // in the mount theme again.
+    if (!booted) {
+      sentTheme.current = mountTheme
+      return
+    }
+    if (!webRef.current || sameViewerTheme(sentTheme.current, pageTheme)) return
+    webRef.current.postMessage(JSON.stringify({ type: 'theme', theme: pageTheme }))
+    sentTheme.current = pageTheme
+  }, [booted, pageTheme])
 
   /*
    * Latest settings without making them a load dependency.
@@ -1293,8 +1341,9 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
         allowFileAccess={false}
         allowFileAccessFromFileURLs={false}
         allowUniversalAccessFromFileURLs={false}
-        // Only the active file is mounted (see HorizontalPager), so this is
-        // really about the brief overlap while a swipe hands over.
+        // A hardware layer for the file on screen only: the pager keeps a
+        // WebView neighbour mounted either side (HorizontalPager), and those
+        // need no GPU layer of their own until they become the current file.
         androidLayerType={active ? 'hardware' : 'none'}
         overScrollMode="never"
         showsVerticalScrollIndicator={false}

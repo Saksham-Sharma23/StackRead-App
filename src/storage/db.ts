@@ -197,7 +197,7 @@ export function getDb(): SQLiteDatabase {
       INSERT INTO files_fts (files_fts, rowid, name) VALUES ('delete', old.rowid, old.name);
     END;
 
-    CREATE TRIGGER IF NOT EXISTS files_fts_update AFTER UPDATE ON files BEGIN
+    CREATE TRIGGER IF NOT EXISTS files_fts_update AFTER UPDATE OF name ON files BEGIN
       INSERT INTO files_fts (files_fts, rowid, name) VALUES ('delete', old.rowid, old.name);
       INSERT INTO files_fts (rowid, name) VALUES (new.rowid, new.name);
     END;
@@ -221,17 +221,18 @@ export function getDb(): SQLiteDatabase {
    * upgrade — and it is wrapped because "duplicate column name" is the expected
    * result of running it twice, not an error worth surfacing.
    */
-  try {
-    const cols = opened.getAllSync<{ name: string }>('PRAGMA table_info(files)')
-    if (!cols.some((c) => c.name === 'lastProgress')) {
-      opened.execSync('ALTER TABLE files ADD COLUMN lastProgress REAL')
+  // `lastOpened` is for the Continue reading shelf (AUDIT5); same pattern.
+  // One at a time, so a failure names its column (AUDIT6 C8).
+  for (const [column, type] of [
+    ['lastProgress', 'REAL'],
+    ['lastOpened', 'INTEGER'],
+  ] as const) {
+    try {
+      const cols = opened.getAllSync<{ name: string }>('PRAGMA table_info(files)')
+      if (!cols.some((c) => c.name === column)) opened.execSync(`ALTER TABLE files ADD COLUMN ${column} ${type}`)
+    } catch (err) {
+      console.warn(`[stackread] could not add the ${column} column`, err)
     }
-    // `lastOpened`, for the Continue reading shelf (AUDIT5); same pattern.
-    if (!cols.some((c) => c.name === 'lastOpened')) {
-      opened.execSync('ALTER TABLE files ADD COLUMN lastOpened INTEGER')
-    }
-  } catch (err) {
-    console.warn('[stackread] could not add lastProgress column', err)
   }
 
   /*
@@ -295,7 +296,7 @@ export function getDb(): SQLiteDatabase {
         CREATE TRIGGER IF NOT EXISTS files_tri_delete AFTER DELETE ON files BEGIN
           INSERT INTO files_tri (files_tri, rowid, name) VALUES ('delete', old.rowid, old.name);
         END;
-        CREATE TRIGGER IF NOT EXISTS files_tri_update AFTER UPDATE ON files BEGIN
+        CREATE TRIGGER IF NOT EXISTS files_tri_update AFTER UPDATE OF name ON files BEGIN
           INSERT INTO files_tri (files_tri, rowid, name) VALUES ('delete', old.rowid, old.name);
           INSERT INTO files_tri (rowid, name) VALUES (new.rowid, new.name);
         END;
@@ -310,6 +311,40 @@ export function getDb(): SQLiteDatabase {
     } catch (err) {
       if (tokenize === 'trigram') console.warn('[stackread] no trigram index; substring search is off', err)
     }
+  }
+
+  /*
+   * The update triggers fire on a change of name only (AUDIT6 P1).
+   *
+   * They were `AFTER UPDATE ON files`, so every row write — reading progress,
+   * `lastOpened` on each reader close, a cover landing, the size backfill
+   * touching every old row — deleted and re-inserted the file's name in both
+   * search indexes. Only the name is indexed. Databases made before this keep
+   * their old triggers (`IF NOT EXISTS`), so they are replaced once.
+   */
+  try {
+    if (getMetaFrom(opened, 'nameTriggers') !== '1') {
+      opened.execSync(`
+        DROP TRIGGER IF EXISTS files_fts_update;
+        CREATE TRIGGER files_fts_update AFTER UPDATE OF name ON files BEGIN
+          INSERT INTO files_fts (files_fts, rowid, name) VALUES ('delete', old.rowid, old.name);
+          INSERT INTO files_fts (rowid, name) VALUES (new.rowid, new.name);
+        END;
+      `)
+      if (trigramReady) {
+        opened.execSync(`
+          DROP TRIGGER IF EXISTS files_tri_update;
+          CREATE TRIGGER files_tri_update AFTER UPDATE OF name ON files BEGIN
+            INSERT INTO files_tri (files_tri, rowid, name) VALUES ('delete', old.rowid, old.name);
+            INSERT INTO files_tri (rowid, name) VALUES (new.rowid, new.name);
+          END;
+        `)
+      }
+      opened.runSync('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', ['nameTriggers', '1'])
+    }
+  } catch (err) {
+    // The old triggers are correct, only wasteful: keep them and carry on.
+    console.warn('[stackread] could not narrow the search triggers', err)
   }
 
   opened.runSync('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', [
@@ -477,10 +512,7 @@ export function searchFiles(query: string, limit = 50): SearchPage {
         `SELECT ${COLUMNS} FROM files f WHERE f.name LIKE ? ESCAPE '\\' ORDER BY f.name LIMIT ?`,
         [plan.pattern, limit],
       )
-      total =
-        database.getFirstSync<{ n: number }>("SELECT count(*) AS n FROM files WHERE name LIKE ? ESCAPE '\\'", [
-          plan.pattern,
-        ])?.n ?? rows.length
+      total = countMatches(database, "f.name LIKE ? ESCAPE '\\'", plan.pattern, query) ?? rows.length
     } else {
       const table = plan.kind === 'trigram' ? 'files_tri' : 'files_fts'
       rows = database.getAllSync<FileRow>(
@@ -497,8 +529,8 @@ export function searchFiles(query: string, limit = 50): SearchPage {
        * `count(*)` over the same MATCH answers from the index without ranking.
        */
       total =
-        database.getFirstSync<{ n: number }>(`SELECT count(*) AS n FROM ${table} WHERE ${table} MATCH ?`, [plan.match])
-          ?.n ?? rows.length
+        countMatches(database, `f.rowid IN (SELECT rowid FROM ${table} WHERE ${table} MATCH ?)`, plan.match, query) ??
+        rows.length
     }
 
     /*
@@ -516,7 +548,6 @@ export function searchFiles(query: string, limit = 50): SearchPage {
       for (const row of byGroup) {
         if (seen.has(row.id)) continue
         seen.add(row.id)
-        total += 1
         if (rows.length < limit) rows.push(row)
       }
     }
@@ -535,6 +566,19 @@ export function searchFiles(query: string, limit = 50): SearchPage {
     noteError(err, 'db:search')
     return EMPTY_PAGE
   }
+}
+
+/**
+ * How many files a search finds: by name, or by their group's title, each
+ * counted once (AUDIT6 A10). Counting only the group matches fetched under
+ * `LIMIT` reported too few whenever a matching group held more than a page.
+ */
+function countMatches(database: SQLiteDatabase, nameClause: string, nameArg: string, query: string): number | undefined {
+  return database.getFirstSync<{ n: number }>(
+    `SELECT count(*) AS n FROM files f WHERE ${nameClause}` +
+      ` OR f.groupId IN (SELECT id FROM groups WHERE title LIKE ? ESCAPE '\\')`,
+    [nameArg, containsPattern(query)],
+  )?.n
 }
 
 /**

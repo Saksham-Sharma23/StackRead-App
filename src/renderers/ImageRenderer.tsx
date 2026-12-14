@@ -11,7 +11,8 @@ import Animated, {
 
 import { fileUri } from '../storage/paths'
 import { Spring } from '../ui/motion'
-import { getPan, getZoom, setPan, setZoom } from '../store/scroll'
+import { getPan, getZoom, setPan, setProgress, setZoom } from '../store/scroll'
+import { usePageNav } from '../store/pageNav'
 import type { RendererProps } from './types'
 
 const MAX_SCALE = 5
@@ -35,6 +36,27 @@ export function ImageRenderer({ file, active, onScaleChange }: RendererProps) {
   const ty = useSharedValue(0)
   const savedTx = useSharedValue(0)
   const savedTy = useSharedValue(0)
+  /** The image's own pixel size once it has loaded; 0 until then. */
+  const imgW = useSharedValue(0)
+  const imgH = useSharedValue(0)
+
+  /**
+   * How far the image may move at scale `s`: half of how far its *displayed*
+   * size exceeds the window (AUDIT6 A8). `contain` letterboxes it, and limits
+   * taken from the window let a zoomed portrait photo be dragged out into its
+   * empty side bands. The window stands in until the image has loaded.
+   */
+  const maxPan = (s: number) => {
+    'worklet'
+    let w = width
+    let h = height
+    if (imgW.value > 0 && imgH.value > 0) {
+      const fit = Math.min(width / imgW.value, height / imgH.value)
+      w = imgW.value * fit
+      h = imgH.value * fit
+    }
+    return { x: Math.max(0, (w * s - width) / 2), y: Math.max(0, (h * s - height) / 2) }
+  }
 
   // Restore the remembered zoom for this file, and where it was panned to
   // (AUDIT5 D9), clamped to this window, which may not be the one it was left in.
@@ -43,14 +65,28 @@ export function ImageRenderer({ file, active, onScaleChange }: RendererProps) {
     const pan = getPan(file.id)
     scale.value = remembered
     savedScale.value = remembered
-    const maxX = Math.max(0, (width * remembered - width) / 2)
-    const maxY = Math.max(0, (height * remembered - height) / 2)
-    tx.value = remembered > 1 ? Math.min(maxX, Math.max(-maxX, pan.x * width)) : 0
-    ty.value = remembered > 1 ? Math.min(maxY, Math.max(-maxY, pan.y * height)) : 0
+    const max = maxPan(remembered)
+    tx.value = remembered > 1 ? Math.min(max.x, Math.max(-max.x, pan.x * width)) : 0
+    ty.value = remembered > 1 ? Math.min(max.y, Math.max(-max.y, pan.y * height)) : 0
     onScaleChange?.(remembered)
-    // Once per file: a rotation re-clamps through `clampPan`, not a restore.
+    // Once per file: a rotation or the image loading re-clamps (below), not a restore.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [file.id, scale, savedScale, onScaleChange])
+
+  /*
+   * An image is one page, and reports it like any document (AUDIT6 A2). The
+   * reader keys its chrome auto-hide on a reported position, so without this
+   * the bars never hid on an image; and the card showed "New" forever, since
+   * nothing set its progress. Progress only for the file on screen: a
+   * neighbour being mounted is not the user looking at it.
+   */
+  useEffect(() => {
+    usePageNav.getState().report(file.id, 1, 1, { percent: 100 })
+    return () => usePageNav.getState().forget(file.id)
+  }, [file.id])
+  useEffect(() => {
+    if (active) setProgress(file.id, 100)
+  }, [active, file.id])
 
   const persistView = useCallback(
     (s: number, x: number, y: number) => {
@@ -65,12 +101,30 @@ export function ImageRenderer({ file, active, onScaleChange }: RendererProps) {
   const clampPan = useCallback(
     (s: number) => {
       'worklet'
-      const maxX = Math.max(0, (width * s - width) / 2)
-      const maxY = Math.max(0, (height * s - height) / 2)
-      tx.value = Math.min(maxX, Math.max(-maxX, tx.value))
-      ty.value = Math.min(maxY, Math.max(-maxY, ty.value))
+      const max = maxPan(s)
+      tx.value = Math.min(max.x, Math.max(-max.x, tx.value))
+      ty.value = Math.min(max.y, Math.max(-max.y, ty.value))
     },
-    [width, height, tx, ty],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [width, height, tx, ty, imgW, imgH],
+  )
+
+  /*
+   * Re-clamped when the window changes — a rotation, a split screen — so a
+   * zoomed image is never left past its edges in the new size. Effects run
+   * after render, so this sees the new limits.
+   */
+  useEffect(() => {
+    clampPan(scale.value)
+  }, [clampPan, scale])
+
+  const handleLoad = useCallback(
+    (e: { source: { width: number; height: number } }) => {
+      imgW.value = e.source.width
+      imgH.value = e.source.height
+      clampPan(scale.value)
+    },
+    [imgW, imgH, clampPan, scale],
   )
 
   /*
@@ -131,11 +185,9 @@ export function ImageRenderer({ file, active, onScaleChange }: RendererProps) {
     .onUpdate((e) => {
       // Clamp live rather than only on release, so the image cannot be dragged
       // into empty space and then snap back.
-      const s = scale.value
-      const maxX = Math.max(0, (width * s - width) / 2)
-      const maxY = Math.max(0, (height * s - height) / 2)
-      tx.value = Math.min(maxX, Math.max(-maxX, savedTx.value + e.translationX))
-      ty.value = Math.min(maxY, Math.max(-maxY, savedTy.value + e.translationY))
+      const max = maxPan(scale.value)
+      tx.value = Math.min(max.x, Math.max(-max.x, savedTx.value + e.translationX))
+      ty.value = Math.min(max.y, Math.max(-max.y, savedTy.value + e.translationY))
     })
     .onEnd(() => {
       clampPan(scale.value)
@@ -166,10 +218,9 @@ export function ImageRenderer({ file, active, onScaleChange }: RendererProps) {
         // Zoom into the point tapped, clamped to the image's edges.
         const fx = e.x - width / 2
         const fy = e.y - height / 2
-        const maxX = Math.max(0, (width * next - width) / 2)
-        const maxY = Math.max(0, (height * next - height) / 2)
-        nextX = Math.min(maxX, Math.max(-maxX, fx - (next / from) * (fx - tx.value)))
-        nextY = Math.min(maxY, Math.max(-maxY, fy - (next / from) * (fy - ty.value)))
+        const max = maxPan(next)
+        nextX = Math.min(max.x, Math.max(-max.x, fx - (next / from) * (fx - tx.value)))
+        nextY = Math.min(max.y, Math.max(-max.y, fy - (next / from) * (fy - ty.value)))
       }
       scale.value = withSpring(next, Spring.smooth)
       tx.value = withSpring(nextX, Spring.smooth)
@@ -194,6 +245,7 @@ export function ImageRenderer({ file, active, onScaleChange }: RendererProps) {
             style={styles.fill}
             contentFit="contain"
             recyclingKey={file.id}
+            onLoad={handleLoad}
             // Only the active file is mounted (see HorizontalPager); this still
             // matters during the brief overlap while a swipe hands over.
             priority={active ? 'high' : 'low'}

@@ -52,6 +52,48 @@ export function parseCrashRecord(raw: string | null | undefined): CrashReportRec
   }
 }
 
+/** What the system recorded about the previous process's end (modules/exit-info). */
+export interface NativeExit {
+  reason: 'crash' | 'native-crash' | 'anr'
+  at: number
+  description: string
+}
+
+/** A first launch with this feature reports only an exit this recent. */
+const FIRST_LOOK_MS = 24 * 60 * 60 * 1000
+
+const EXIT_NAMES: Record<NativeExit['reason'], string> = {
+  crash: 'Crash',
+  'native-crash': 'NativeCrash',
+  anr: 'NotResponding',
+}
+
+/**
+ * A report for a crash JavaScript never saw (AUDIT6 C6), or null.
+ *
+ * Only an exit newer than the last one considered (`lastSeen`), so each is
+ * offered once. With no record yet — the first launch of a build that has
+ * this — only a recent exit, not whatever the system still remembers from
+ * last month. `scrub` removes paths, as for every other record.
+ */
+export function nativeExitRecord(
+  exit: NativeExit | null,
+  lastSeen: number | undefined,
+  now: number,
+  scrub: (text: string) => string,
+): CrashReportRecord | null {
+  if (!exit || !Number.isFinite(exit.at)) return null
+  if (lastSeen !== undefined ? exit.at <= lastSeen : now - exit.at > FIRST_LOOK_MS) return null
+  const description = scrub(exit.description ?? '').slice(0, 500)
+  return {
+    at: exit.at,
+    where: 'native',
+    name: EXIT_NAMES[exit.reason] ?? 'Crash',
+    message: description || 'The app closed without a JavaScript error (a crash in native code).',
+    stack: '',
+  }
+}
+
 /** The report as plain text: what the user reads before sending it. */
 export function crashReportText(record: CrashReportRecord, platform: string, problems: CrashReportRecord[] = []): string {
   const when = record.at ? new Date(record.at).toISOString() : 'unknown'

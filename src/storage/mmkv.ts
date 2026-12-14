@@ -72,6 +72,11 @@ export const thumbBusyKey = (fileId: string) => `thumbbusy:${fileId}`
 export const LAST_CRASH_KEY = 'lastCrash'
 /** Handled failures, newest last, for a problem report (ui/crashLog.ts, AUDIT5). */
 export const RECENT_PROBLEMS_KEY = 'recentProblems'
+/**
+ * The time of the newest native exit already considered for a report
+ * (modules/exit-info, AUDIT6 C6), so each crash is offered once.
+ */
+export const LAST_EXIT_SEEN_KEY = 'lastExitSeen'
 
 /**
  * The group files from "Open with" and "Share" go into (`storage/incoming`).

@@ -185,8 +185,14 @@ export function HorizontalPager({
         const fast = Math.abs(e.velocityX) > COMMIT_VELOCITY
         const far = Math.abs(moved) > width * COMMIT_RATIO
 
+        /*
+         * A fling turns the way it was flung; a slow drag, the way it moved.
+         * Taking both from the distance turned a drag-left-then-flick-right
+         * forward, against the finger (AUDIT6 A9).
+         */
         let next = index
-        if (fast || far) next = moved < 0 ? index + 1 : index - 1
+        if (fast) next = e.velocityX < 0 ? index + 1 : index - 1
+        else if (far) next = moved < 0 ? index + 1 : index - 1
 
         // Group isolation, enforced here: never leave this group's range.
         next = Math.max(0, Math.min(count - 1, next))
@@ -394,10 +400,10 @@ export function HorizontalPager({
                * transform already expects, so the gesture arbitration and the
                * group-isolation clamp are untouched.
                *
-               * `pageSettle` remains one shared style across the mounted slots.
-               * The original note said that was correct "only because exactly
-               * one of them has a child" — still true: the two neighbours are
-               * rendered empty, and scaling an empty slot by 2% scales nothing.
+               * `pageSettle` is one shared style across the mounted slots. A
+               * WebView neighbour has content, so it is scaled too — by the
+               * same amount as the current page, as one row, which reads as
+               * the turn settling rather than as the neighbour moving.
                */
               <Animated.View
                 key={file.id}

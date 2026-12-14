@@ -6,7 +6,7 @@ React Native port of a desktop (Electron) file reader. Full project history in
 [DETAIL.md](DETAIL.md) · usage and build in [README.md](README.md) · platform
 setup in [docs/setup/android-setup.md](docs/setup/android-setup.md) · audits 1–4
 merged in [docs/AUDITS.md](docs/AUDITS.md) (open items first; originals in
-`docs/history/`), the current one in [AUDIT5.md](AUDIT5.md) · the work
+`docs/history/`), then [AUDIT5.md](AUDIT5.md) and the current one, [AUDIT6.md](AUDIT6.md) · the work
 queue in [TASKS.md](TASKS.md), [TASKS2.md](TASKS2.md) and [TASKS3.md](TASKS3.md) (optional
 looks and themes, Pro).
 
@@ -66,6 +66,7 @@ Expo SDK 57.0.18 · RN 0.86.3 (New Architecture, cannot be disabled) · React
 | `@noble/hashes`, `@noble/ciphers` | unlocking protected Word/Excel/PowerPoint | pure JS (Hermes has no WebCrypto); reached only through a lazy import of `officeCrypto.ts` |
 | `utif2` | multi-page TIFF | lazy-imported; pages decoded one at a time and re-encoded as PNG (`png.ts`) |
 | `expo-keep-awake`, `expo-screen-orientation` | screen on, rotation lock in the reader | lazy-imported, so an older binary loses the feature, not the reader |
+| `expo-blur` | Folio's frosted glass, over the board only | loaded optionally through `ui/Glass.tsx`; never blurs the reader (AUDIT6 F1) |
 | `modules/pdf-text` | local Expo module | pdfium text + search |
 
 **Expo Go cannot run this app** — five native modules are absent from it.
@@ -386,9 +387,10 @@ src/
                      library · libraryDiff · lifecycle · formats
   store/             Zustand stores; scroll is MMKV, not React
   ui/                theme · motion · perf · openTransition
-  __tests__/         pure logic, Node's own runner — 817 tests
+  __tests__/         pure logic, Node's own runner — 840 tests
 modules/pdf-text/    Expo module bridging pdfium text + search
 modules/incoming-files/  Expo module: files from "Open with" and "Share"
+modules/exit-info/   Expo module: why the last process ended (native crash reports)
 scripts/             tune-gradle · setup-signing · release-check · dev tools
 .github/workflows/   android-release.yml — CI release build
 ```
@@ -444,10 +446,12 @@ lines:
 R0–R6 of [TASKS2.md](TASKS2.md) are complete. [docs/history/AUDIT4.md](docs/history/AUDIT4.md) — crash
 paths, data integrity, security, release — has every A–E finding fixed and
 recorded in its status table; **none of it is yet verified on a device**, and
-its device checklist is the next step. 817 tests pass.
+its device checklist is the next step. 840 tests pass.
 
 TASKS2 **R7 (ship readiness)**: crash and error reporting is local and
-opt-in. A fatal crash offers to email a report on the next launch; handled
+opt-in. A fatal crash offers to email a report on the next launch — a native
+one too, read from Android's exit record by `modules/exit-info` (Android 11+,
+AUDIT6 C6); handled
 failures (library save and open, a file that will not open, search-index
 problems, failed imports) are kept, path-scrubbed, in `ui/crashLog.ts`
 (`noteError`), and travel with that email or from Settings > Send a problem
@@ -474,7 +478,12 @@ optional skin slots: `Fab` (the board's Add button → the Add sheet) and
 and the default, then retiring the switch — a decision the user has not made.
 Folio's frosted glass is `expo-blur`, reached only through
 [ui/Glass.tsx](src/ui/Glass.tsx): Android blurs a `BlurTargetView`, so
-App.tsx wraps the board and reader in `BlurRoot`, and the module is loaded via
+App.tsx wraps **the board only** in `BlurRoot`. The reader sits beside it and
+renders under `NoGlassBlur`, so its sheets and menu are tint only: a blur
+re-recording the live WebView or PDF view was the likely cause of Folio's
+crash on opening a file (AUDIT6 F1). Never put a `Glass` in the board's own
+tree outside a Modal — it would be inside the target it blurs (AUDIT6 F2).
+The module is loaded via
 `requireOptionalNativeModule('ExpoBlur')` so a dev client built before it was
 added still launches (plain views, tint only). A static `expo-blur` import is
 pinned against by `folio.test.ts`. `SheetShell`, `CardPreview` and

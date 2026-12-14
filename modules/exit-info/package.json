@@ -1,0 +1,7 @@
+{
+  "name": "exit-info",
+  "version": "1.0.0",
+  "description": "Why StackRead's previous process ended, so a native crash can be reported too",
+  "main": "src/index.ts",
+  "private": true
+}

@@ -395,8 +395,9 @@
         'repeating-linear-gradient(to bottom,' +
         'transparent 0px,' +
         'transparent ' + (pageHeight - 2) + 'px,' +
-        SR_CONFIG.border + ' ' + (pageHeight - 2) + 'px,' +
-        SR_CONFIG.border + ' ' + pageHeight + 'px)';
+        // The variable, so a theme change recolours the lines (applyTheme).
+        'var(--sr-border, ' + SR_CONFIG.border + ') ' + (pageHeight - 2) + 'px,' +
+        'var(--sr-border, ' + SR_CONFIG.border + ') ' + pageHeight + 'px)';
       el.style.backgroundSize = '100% ' + pageHeight + 'px';
     } else if (mode === 'items') {
       // Real pages: record where each one starts.
@@ -1206,6 +1207,29 @@
     requestAnimationFrame(function () { measure(); reportPosition(true); });
   }
 
+  /**
+   * The app's theme changed while this page is open (AUDIT6 A1).
+   *
+   * The page's own colours are CSS variables, so this restyles in place. The
+   * host used to rebuild the page instead, which reloaded the WebView and lost
+   * the document: nothing sent it again to the fresh page.
+   *
+   * Only colour literals are accepted, so a value cannot smuggle anything else
+   * into the stylesheet.
+   */
+  var THEME_VARS = {
+    bg: '--sr-bg', fg: '--sr-fg', fgDim: '--sr-dim', accent: '--sr-accent',
+    border: '--sr-border', surfaceAlt: '--sr-alt', surface: '--sr-surface', gutter: '--sr-gutter'
+  };
+  var COLOR_RE = /^(#[0-9a-fA-F]{3,8}|rgba?\([0-9., ]+\))$/;
+  function applyTheme(t) {
+    if (!t || typeof t !== 'object') return;
+    var root = document.documentElement.style;
+    for (var key in THEME_VARS) {
+      if (typeof t[key] === 'string' && COLOR_RE.test(t[key])) root.setProperty(THEME_VARS[key], t[key]);
+    }
+  }
+
   // ------------------------------------------------- two-finger table pan --
 
   /**
@@ -1482,6 +1506,7 @@
       if (msg.type === 'seek') seekToPage(msg.page);
       else if (msg.type === 'seekHref') seekToHref(msg.href);
       else if (msg.type === 'settings') applySettings(msg.settings);
+      else if (msg.type === 'theme') applyTheme(msg.theme);
       else if (msg.type === 'font') installFont(msg.css);
       else if (msg.type === 'tap') noteHostTap();
       else if (msg.type === 'image') attachImage(msg.token, msg.mime, msg.data);

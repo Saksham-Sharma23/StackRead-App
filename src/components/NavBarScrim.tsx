@@ -13,12 +13,12 @@ import type { Theme } from '../ui/theme'
  *
  * ## Why a stack of alphas rather than a real blur
  *
- * `expo-blur` would be the obvious answer and is deliberately not used. It is a
- * native module, so it costs a `prebuild` and a full rebuild; and on Android
- * under SDK 57 a real blur additionally requires wrapping the content to be
- * blurred in a `BlurTargetView` and handing its ref to the `BlurView`, which
- * means a per-frame render capture over a scrolling list. Against a near-black
- * board the visible difference is very small, and the cost is not.
+ * `expo-blur` is in the build now (Folio's glass, ui/Glass.tsx) and is still
+ * not used here. This strip is on screen all the time, in every look, over a
+ * scrolling list: a live blur would be a per-frame capture of the board for
+ * the life of the session, and it would sit inside the very target it blurs.
+ * Against a near-black board the visible difference is very small, and the
+ * cost is not.
  *
  * A gradient would be the next answer, and `expo-linear-gradient` is also not a
  * dependency. Four absolutely-positioned bands of increasing alpha give the same

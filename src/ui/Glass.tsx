@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { createContext, useContext, type ReactNode } from 'react'
 import { StyleSheet, View, type StyleProp, type View as RNView, type ViewStyle } from 'react-native'
 import { requireOptionalNativeModule } from 'expo'
 
@@ -9,9 +9,10 @@ import { requireOptionalNativeModule } from 'expo'
  * ## How Android blurs (expo-blur, SDK 57)
  *
  * A `BlurView` on Android blurs a `BlurTargetView` it is pointed at, not
- * "whatever is behind it". App.tsx wraps the board and the reader in one
- * target (`BlurRoot`) and every glass surface — sheets, the long-press
- * preview, the reader's menu — samples it through `blurTargetRef`.
+ * "whatever is behind it". App.tsx wraps the board in one target
+ * (`BlurRoot`), and every glass surface over the board — sheets, the
+ * long-press preview — samples it through `blurTargetRef`. The reader's glass
+ * is tint only (`NoGlassBlur`).
  *
  * `dimezisBlurViewSdk31Plus`: the RenderNode path, which is cheap, on Android
  * 12+; older phones get the tint alone (the docs call RenderScript, the only
@@ -40,7 +41,32 @@ export const blurAvailable = FOLIO_BLUR && blur !== null
 /** The one blur target. A plain ref object: it never re-renders anything. */
 export const blurTargetRef: { current: RNView | null } = { current: null }
 
-/** The view Glass surfaces blur: the app's content goes inside it (App.tsx). */
+/*
+ * Whether a Glass here may blur at all (AUDIT6 F1).
+ *
+ * The reader turns it off for everything under it, its sheets and ⋯ menu
+ * included (React context reaches into a Modal). Those surfaces would
+ * otherwise re-record the open document every frame — a live Chromium
+ * WebView or the pdfium view — through a second RenderNode. That is the
+ * likely cause of the Folio-only crash on opening a file, and a per-frame
+ * cost even where it does not crash. They keep their tint, which is opaque
+ * enough to stand alone.
+ */
+const BlurAllowed = createContext(true)
+
+/** Everything inside draws Glass as tint only. The reader wraps itself in this. */
+export function NoGlassBlur({ children }: { children?: ReactNode }) {
+  return <BlurAllowed.Provider value={false}>{children}</BlurAllowed.Provider>
+}
+
+/**
+ * The view Glass surfaces blur: the board goes inside it (App.tsx).
+ *
+ * The board only. The reader sits beside it, never inside: a BlurView may not
+ * be inside the target it blurs (Dimezis BlurView's README), and the target
+ * records every frame of what it holds, so holding the reader's WebView and
+ * PDF view cost every look a re-record of the document (AUDIT6 F1, F4).
+ */
 export function BlurRoot({ style, children }: { style?: StyleProp<ViewStyle>; children?: ReactNode }) {
   if (!blur) return <View style={style}>{children}</View>
   const Target = blur.BlurTargetView
@@ -65,7 +91,8 @@ export function Glass({
   dark?: boolean
   children?: ReactNode
 }) {
-  if (!blurAvailable || !blur) {
+  const allowed = useContext(BlurAllowed)
+  if (!allowed || !blurAvailable || !blur) {
     return <View style={[style, { backgroundColor: tint }]}>{children}</View>
   }
   const Blur = blur.BlurView

@@ -26,7 +26,7 @@ import { useSkin } from '../looks/registry'
 import { AppearanceScreen } from './AppearanceScreen'
 import { useLastRead } from '../store/lastRead'
 import { useReadingPrefs } from '../store/readingPrefs'
-import { storage } from '../storage/mmkv'
+import { getLastInGroup, setLastInGroup } from '../store/lastInGroup'
 import { TextPromptSheet } from '../components/TextPromptSheet'
 import { useReaderTap } from '../store/readerTap'
 import { Spring } from '../ui/motion'
@@ -55,7 +55,7 @@ interface Props {
  * value gets all three correct by construction, where a second boolean beside
  * this one would have had to be added to each of them by hand.
  */
-type Sheet = 'none' | 'file' | 'group' | 'toc' | 'display' | 'menu' | 'look' | 'text'
+type Sheet = 'none' | 'file' | 'group' | 'toc' | 'display' | 'menu' | 'look' | 'text' | 'goto'
 
 /**
  * Height of the top bar's content, below the status-bar inset.
@@ -74,6 +74,9 @@ const TOP_BAR_H = 52
  */
 loadIconsNow()
 
+/** Formats that are pictures only, with no text for find-in-document. */
+const PICTURE_FORMATS: ReadonlySet<FileEntry['format']> = new Set(['image', 'comic', 'tiff'])
+
 /** Shared empty list, so "no chapters" is always the same reference. */
 const EMPTY_TOC: TocEntry[] = []
 
@@ -91,11 +94,6 @@ const CHROME_IDLE_MS = 2500
 
 /** The keep-awake lock this screen holds while open (AUDIT5 D5). */
 const KEEP_AWAKE_TAG = 'stackread-reader'
-
-/** MMKV key: the file of a group last read, for switching back to it (AUDIT5 D8). */
-function lastInGroupKey(groupId: string): string {
-  return `lastInGroup.${groupId}`
-}
 
 export function ReaderScreen({ initialFile, onClose }: Props) {
   const theme = useTheme()
@@ -217,7 +215,7 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
      * group lands on it rather than on its first file (AUDIT5 D8). Keyed by
      * group, in MMKV so it survives a restart; a stale id simply is not found.
      */
-    if (current) storage.set(lastInGroupKey(current.groupId), current.id)
+    if (current) setLastInGroup(current.groupId, current.id)
     // When it was read, for the board's Continue reading shelf: kept here and
     // written when the reader closes (see `markOpened` for why not now).
     if (current) openedAt.current[current.id] = Date.now()
@@ -308,6 +306,8 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
 
   /** Select text in a PDF: the page's text in a sheet (see `PdfTextSheet`). */
   const pdfTextAvailable = current?.format === 'pdf' && pdfSearchAvailable
+  /** Whether the document has text to search: pictures do not. */
+  const searchable = current !== undefined && !PICTURE_FORMATS.has(current.format)
 
   // A group can shrink under us (a file removed elsewhere); never index past it.
   useEffect(() => {
@@ -355,8 +355,6 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
     setChromeVisible((v) => !v)
   }, [])
 
-  /** "Go to page…" (AUDIT5 D8); null when closed. */
-  const [goTo, setGoTo] = useState(false)
 
   /*
    * Chrome hides itself once the reader has been left alone.
@@ -446,7 +444,7 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
        * which leaves out those in their undo window, as `useGroupFiles` does.
        */
       const visible = visibleGroupIds(nextGroupId)
-      const last = storage.getString(lastInGroupKey(nextGroupId))
+      const last = getLastInGroup(nextGroupId)
       const at = last ? visible.indexOf(last) : -1
       setGroupId(nextGroupId)
       setIndex(at >= 0 ? at : 0)
@@ -469,15 +467,19 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
   pageRef.current = { current: currentPage, total: pageTotal }
 
   const menuItems = useMemo<MenuItem[]>(() => {
-    const items: MenuItem[] = [
-      {
+    const items: MenuItem[] = []
+
+    // Not for pictures: an image, a comic or a TIFF has no text to find
+    // (AUDIT6 A2), so the item would always answer "no matches".
+    if (searchable) {
+      items.push({
         key: 'search',
         glyph: '⌕',
         icon: 'search',
         label: 'Find in document',
         onPress: () => setSearchOpen(true),
-      },
-    ]
+      })
+    }
 
     if (toc.length > 0) {
       items.push({ key: 'toc', glyph: '☰', icon: 'toc', label: 'Chapters', onPress: () => setSheet('toc') })
@@ -490,7 +492,7 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
 
     // A document with pages can be jumped to one by number (AUDIT5 D8).
     if (pageTotal > 1) {
-      items.push({ key: 'goto', glyph: '#', icon: 'right', label: 'Go to page…', onPress: () => setGoTo(true) })
+      items.push({ key: 'goto', glyph: '#', icon: 'right', label: 'Go to page…', onPress: () => setSheet('goto') })
     }
 
     items.push({ key: 'display', glyph: 'Aa', icon: 'type', label: 'Display', onPress: () => setSheet('display') })
@@ -530,7 +532,7 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
       },
     )
     return items
-  }, [toc.length, pdfTextAvailable, setSearchOpen, setSheet, pageTotal, keepAwakeOn, tapZonesOn, rotationLockOn])
+  }, [searchable, toc.length, pdfTextAvailable, setSearchOpen, setSheet, pageTotal, keepAwakeOn, tapZonesOn, rotationLockOn])
 
   const chromeStyle = useAnimatedStyle(() => ({
     opacity: chrome.value,
@@ -668,7 +670,7 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
       />
 
       <TextPromptSheet
-        visible={goTo}
+        visible={sheet === 'goto'}
         theme={theme}
         title={`Go to page (1–${pageTotal})`}
         initial={String(currentPage)}
@@ -681,7 +683,7 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
         onSubmit={(value) => {
           if (current) usePageNav.getState().requestJump(current.id, Number(value))
         }}
-        onClose={() => setGoTo(false)}
+        onClose={() => setSheet('none')}
       />
 
       <slots.DisplaySheet visible={sheet === 'display'} theme={theme} onClose={() => setSheet('none')} />

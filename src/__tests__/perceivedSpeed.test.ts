@@ -1283,8 +1283,14 @@ test('search reports the database total, not the size of the page it holds', () 
    * so the count is matched as "a count over the same table and MATCH" rather
    * than by the literal table name.
    */
+  /*
+   * Since AUDIT6 A10 the count also takes in files found by their group's
+   * title (`countMatches`), so it is matched as a count whose name clause is
+   * the same MATCH over the same table.
+   */
   assert.ok(
-    body.includes('count(*) AS n FROM ${table} WHERE ${table} MATCH ?') &&
+    body.includes('SELECT count(*) AS n FROM files f WHERE ${nameClause}') &&
+      body.includes('`f.rowid IN (SELECT rowid FROM ${table} WHERE ${table} MATCH ?)`, plan.match') &&
       body.includes("const table = plan.kind === 'trigram' ? 'files_tri' : 'files_fts'"),
     'the total must come from a count over the same MATCH, or it just re-reports the LIMIT',
   )

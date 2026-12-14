@@ -1,6 +1,7 @@
-import { storage, LAST_CRASH_KEY, RECENT_PROBLEMS_KEY } from '../storage/mmkv'
+import { storage, LAST_CRASH_KEY, LAST_EXIT_SEEN_KEY, RECENT_PROBLEMS_KEY } from '../storage/mmkv'
+import { lastAbnormalExit } from '../../modules/exit-info/src'
 import { scrubPaths } from './scrub'
-import { parseCrashRecord, type CrashReportRecord } from './crashReport'
+import { nativeExitRecord, parseCrashRecord, type CrashReportRecord } from './crashReport'
 
 /**
  * A minimal record of the errors that take the app down.
@@ -102,9 +103,30 @@ let pendingReport: CrashReportRecord | null = null
  * itself failed could never be shown on every launch after.
  */
 function reportPreviousCrash(): void {
+  /*
+   * A native crash too (AUDIT6 C6). The system's record of the last exit is
+   * read every launch and marked seen, so it is offered once — and not at all
+   * when a JS record below already describes the same crash.
+   */
+  let native: CrashReportRecord | null = null
+  try {
+    const exit = lastAbnormalExit()
+    const seen = storage.getNumber(LAST_EXIT_SEEN_KEY)
+    native = nativeExitRecord(exit, seen, Date.now(), scrubPaths)
+    if (exit && Number.isFinite(exit.at)) storage.set(LAST_EXIT_SEEN_KEY, Math.max(seen ?? 0, exit.at))
+  } catch {
+    // Reporting must never be what breaks a launch.
+  }
+
   try {
     const raw = storage.getString(LAST_CRASH_KEY)
-    if (!raw) return
+    if (!raw) {
+      if (native) {
+        console.warn(`[stackread] the previous session ended in a native crash: ${native.name}: ${native.message}`)
+        pendingReport = native
+      }
+      return
+    }
     storage.remove(LAST_CRASH_KEY)
     console.warn(`[stackread] the previous session ended with a fatal error:\n${raw}`)
     pendingReport = parseCrashRecord(raw)

@@ -173,11 +173,21 @@ ${
     --sr-margin: 22px;
     --sr-paper: ${theme.surface};
     --sr-ink: ${theme.fg};
+    /* The app theme, as variables so a theme change restyles the page in
+       place (applyTheme in viewer.js) instead of reloading it (AUDIT6 A1). */
+    --sr-bg: ${theme.bg};
+    --sr-fg: ${theme.fg};
+    --sr-dim: ${theme.fgDim};
+    --sr-accent: ${theme.accent};
+    --sr-border: ${theme.border};
+    --sr-alt: ${theme.surfaceAlt};
+    --sr-surface: ${theme.surface};
+    --sr-gutter: ${theme.gutter};
   }
   * { box-sizing: border-box; }
   html, body {
     margin: 0; padding: 0;
-    background: ${theme.gutter};
+    background: var(--sr-gutter);
     color: var(--sr-ink);
   }
   body {
@@ -209,25 +219,25 @@ ${
   }
 
   /* ---- flow / items modes fill the screen instead ---- */
-  #paper.flow-mode  { background: ${theme.bg}; box-shadow: none; padding: 14px 14px 60px; max-width: none; }
-  #paper.items-mode { background: ${theme.gutter}; box-shadow: none; padding: 0 0 60px; max-width: none; }
+  #paper.flow-mode  { background: var(--sr-bg); box-shadow: none; padding: 14px 14px 60px; max-width: none; }
+  #paper.items-mode { background: var(--sr-gutter); box-shadow: none; padding: 0 0 60px; max-width: none; }
 
   h1, h2, h3, h4 { line-height: 1.28; margin: 1.6em 0 .6em; font-weight: 650; }
   h1 { font-size: 1.7em; } h2 { font-size: 1.4em; } h3 { font-size: 1.18em; }
   p { margin: 0 0 1em; }
-  a { color: var(--sr-link, ${theme.accent}); }
-  hr { border: 0; border-top: 1px solid ${theme.border}; margin: 1.8em 0; }
+  a { color: var(--sr-link, var(--sr-accent)); }
+  hr { border: 0; border-top: 1px solid var(--sr-border); margin: 1.8em 0; }
   blockquote {
     margin: 1em 0; padding: .2em 0 .2em 1em;
-    border-left: 3px solid ${theme.border}; color: ${theme.fgDim};
+    border-left: 3px solid var(--sr-border); color: var(--sr-dim);
   }
   code {
-    background: var(--sr-code, ${theme.surfaceAlt});
+    background: var(--sr-code, var(--sr-alt));
     padding: .15em .38em; border-radius: 4px;
     font: .88em/1.5 ui-monospace, Menlo, Consolas, monospace;
   }
   pre {
-    background: var(--sr-code, ${theme.surfaceAlt});
+    background: var(--sr-code, var(--sr-alt));
     padding: 12px 14px; border-radius: 9px;
     overflow-x: auto;
   }
@@ -260,7 +270,7 @@ ${
     font-size: 14px;
   }
   th, td {
-    border: 1px solid ${theme.border};
+    border: 1px solid var(--sr-border);
     padding: 7px 10px;
     text-align: left;
     white-space: nowrap;
@@ -291,12 +301,12 @@ ${
   table.sr-md { width: auto; min-width: 0; font-size: 0.9em; }
   table.sr-md th, table.sr-md td { white-space: normal; }
   li.sr-task { list-style: none; margin-left: -1.2em; }
-  .sr-md-img { font-style: italic; color: ${theme.fgDim}; }
+  .sr-md-img { font-style: italic; color: var(--sr-dim); }
   thead th {
     position: sticky;
     top: 0;
     z-index: 2;
-    background: ${theme.surfaceAlt};
+    background: var(--sr-alt);
     font-weight: 600;
   }
 
@@ -306,7 +316,7 @@ ${
   .sr-grid .sr-colhead {
     text-align: center;
     min-width: 72px;
-    color: ${theme.fgDim};
+    color: var(--sr-dim);
     font-weight: 600;
   }
   .sr-grid .sr-rowhead {
@@ -315,8 +325,8 @@ ${
     z-index: 2;
     min-width: 44px;
     text-align: right;
-    background: ${theme.surfaceAlt};
-    color: ${theme.fgDim};
+    background: var(--sr-alt);
+    color: var(--sr-dim);
     font-weight: 500;
     font-variant-numeric: tabular-nums;
   }
@@ -326,27 +336,27 @@ ${
     top: 0;
     z-index: 4;
     min-width: 44px;
-    background: ${theme.surfaceAlt};
+    background: var(--sr-alt);
   }
   .sr-grid thead th { z-index: 3; }
-  .sr-grid td { background: ${theme.surface}; }
+  .sr-grid td { background: var(--sr-surface); }
 
   /* ---- sheet tabs ---- */
   .sr-tabs {
     position: sticky; top: 0; z-index: 3;
     display: flex; gap: 6px; overflow-x: auto;
     padding: 8px 2px; margin-bottom: 4px;
-    background: ${theme.bg};
-    border-bottom: 1px solid ${theme.border};
+    background: var(--sr-bg);
+    border-bottom: 1px solid var(--sr-border);
   }
   .sr-tab {
     flex: 0 0 auto;
     padding: 6px 13px; border-radius: 7px;
-    border: 1px solid ${theme.border};
-    background: ${theme.surfaceAlt}; color: ${theme.fgDim};
+    border: 1px solid var(--sr-border);
+    background: var(--sr-alt); color: var(--sr-dim);
     font-size: 13px; font-weight: 500;
   }
-  .sr-tab.active { background: ${theme.accent}; border-color: ${theme.accent}; color: #fff; }
+  .sr-tab.active { background: var(--sr-accent); border-color: var(--sr-accent); color: #fff; }
   .sr-sheet { display: none; }
   .sr-sheet.active { display: block; }
   /* A book keeps its own typefaces (bookCss.ts) until the reader picks one in
@@ -360,7 +370,7 @@ ${
   /* Shown above a grid cut to the sheetGrid.ts limits. */
   .sr-sheet-note {
     margin: 6px 2px 8px; font-size: 13px; line-height: 1.4;
-    color: ${theme.fgDim};
+    color: var(--sr-dim);
   }
 
   /* ---- find-in-document highlights ----
@@ -394,7 +404,7 @@ ${
   }
 
   /* EPUB chapters are concatenated; give each a visible break. */
-  .sr-chapter + .sr-chapter { border-top: 1px solid ${theme.border}; margin-top: 2.4em; padding-top: 2.4em; }
+  .sr-chapter + .sr-chapter { border-top: 1px solid var(--sr-border); margin-top: 2.4em; padding-top: 2.4em; }
 
   /* Comic pages are real pages: full-bleed, separated by the gutter. */
   .sr-comic img { display: block; width: 100%; margin: 0 auto 10px; background: #fff; }
@@ -407,7 +417,7 @@ ${
   .sr-comic .sr-missing {
     display: flex; align-items: center; justify-content: center;
     aspect-ratio: 2 / 3; margin: 0 auto 10px; padding: 24px;
-    background: ${theme.surfaceAlt}; color: ${theme.fgDim};
+    background: var(--sr-alt); color: var(--sr-dim);
     font-size: 14px; text-align: center;
   }
 
@@ -433,10 +443,10 @@ ${
   }
   .sr-slide > h2 { margin-top: 0.2em; }
   .sr-slide img { display: block; max-width: 100%; height: auto; margin: 0.6em auto; }
-  .sr-slide-num { font-size: 12px; color: ${theme.fgDim}; letter-spacing: 0.04em; text-transform: uppercase; }
+  .sr-slide-num { font-size: 12px; color: var(--sr-dim); letter-spacing: 0.04em; text-transform: uppercase; }
   .sr-slide-notes {
-    margin-top: 1em; padding: 0.6em 0.8em; border-left: 3px solid ${theme.border};
-    color: ${theme.fgDim}; font-size: 0.92em;
+    margin-top: 1em; padding: 0.6em 0.8em; border-left: 3px solid var(--sr-border);
+    color: var(--sr-dim); font-size: 0.92em;
   }
   .sr-slide-notes-label { font-size: 12px; font-weight: 600; margin-bottom: 0.2em; }
 
@@ -445,22 +455,22 @@ ${
 
   /* Notebooks (AUDIT5 X3): cells, their prompts and outputs. */
   .sr-nb-cell { margin: 1em 0; }
-  .sr-nb-label { font-size: 12px; color: ${theme.fgDim}; font-family: ui-monospace, Menlo, Consolas, monospace; }
-  .sr-nb-out { margin-top: 0.4em; padding-left: 0.6em; border-left: 3px solid ${theme.border}; }
+  .sr-nb-label { font-size: 12px; color: var(--sr-dim); font-family: ui-monospace, Menlo, Consolas, monospace; }
+  .sr-nb-out { margin-top: 0.4em; padding-left: 0.6em; border-left: 3px solid var(--sr-border); }
   .sr-nb-out pre { margin: 0.3em 0; }
   .sr-nb-out img { display: block; max-width: 100%; height: auto; background: #fff; }
   .sr-nb-error, .sr-nb-stderr { color: #d9443a; }
-  .sr-nb-note { font-size: 13px; color: ${theme.fgDim}; }
+  .sr-nb-note { font-size: 13px; color: var(--sr-dim); }
 
   /* E-mail (AUDIT5 X3): the header block, attachments, forwarded mail. */
-  .sr-mail-head { padding-bottom: 0.8em; margin-bottom: 1em; border-bottom: 1px solid ${theme.border}; font-size: 0.92em; }
+  .sr-mail-head { padding-bottom: 0.8em; margin-bottom: 1em; border-bottom: 1px solid var(--sr-border); font-size: 0.92em; }
   .sr-mail-head h2 { margin: 0 0 0.4em; }
-  .sr-mail-key { color: ${theme.fgDim}; display: inline-block; min-width: 3.2em; }
-  .sr-mail-attachments { margin-top: 1.4em; padding-top: 0.8em; border-top: 1px solid ${theme.border}; font-size: 0.92em; }
-  .sr-mail-size { color: ${theme.fgDim}; }
-  .sr-mail-forward { margin: 1.4em 0 0; padding-left: 0.8em; border-left: 3px solid ${theme.border}; }
+  .sr-mail-key { color: var(--sr-dim); display: inline-block; min-width: 3.2em; }
+  .sr-mail-attachments { margin-top: 1.4em; padding-top: 0.8em; border-top: 1px solid var(--sr-border); font-size: 0.92em; }
+  .sr-mail-size { color: var(--sr-dim); }
+  .sr-mail-forward { margin: 1.4em 0 0; padding-left: 0.8em; border-left: 3px solid var(--sr-border); }
 
-  #err { padding: 24px; color: ${theme.fgDim}; text-align: center; font-size: 14px; }
+  #err { padding: 24px; color: var(--sr-dim); text-align: center; font-size: 14px; }
 </style>
 </head>
 <body>

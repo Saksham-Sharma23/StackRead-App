@@ -130,7 +130,9 @@ test('D5, D8: keep-awake and rotation lock are held only while the reader is ope
 test('D8: group switch returns to the last file read there; tap zones and go-to-page jump by page', () => {
   const reader = source('screens/ReaderScreen.tsx')
   const sw = reader.slice(reader.indexOf('const switchGroup'), reader.indexOf('const fileActions'))
-  assert.ok(sw.includes('storage.getString(lastInGroupKey(nextGroupId))'))
+  // Read through the shared bookmark module since AUDIT6 C7, which also lets a
+  // deleted group's key be cleared; what matters is that the switch reads it.
+  assert.ok(sw.includes('getLastInGroup(nextGroupId)'))
   assert.ok(sw.includes('setIndex(at >= 0 ? at : 0)'))
   assert.ok(reader.includes('usePageNav.getState().requestJump(t.current.id, target)'))
   assert.ok(reader.includes("key: 'goto'"))

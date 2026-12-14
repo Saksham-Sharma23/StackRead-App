@@ -24,7 +24,7 @@ import { usePdfsNeedingCovers } from './src/store/selectors'
 import { getVisibleGroups, useBoardActivity } from './src/store/boardActivity'
 import { whenPdfiumSettled } from './src/storage/pdfiumLease'
 import { useIncomingFiles } from './src/ui/useIncomingFiles'
-import { BlurRoot } from './src/ui/Glass'
+import { BlurRoot, NoGlassBlur } from './src/ui/Glass'
 
 /*
  * Record fatal JS errors before React Native's default handler ends the
@@ -341,16 +341,21 @@ function Root() {
         it, so the board keeps its slot (and its state) when the reader goes.
       */}
       {/*
-        The content the Folio look's frosted glass blurs (ui/Glass.tsx). On
-        Android a BlurView only blurs a BlurTargetView it is pointed at, so the
-        board and the reader sit inside this one (a plain View in a build
-        without expo-blur's native code). Always mounted rather than
-        only while Folio is on: swapping the wrapper would remount the whole
-        app on every toggle, and on Android 12+ the target only records what
-        it draws anyway.
+        The content the Folio look's frosted glass blurs (ui/Glass.tsx): the
+        board, and only the board (AUDIT6 F1, F4). On Android a BlurView only
+        blurs a BlurTargetView it is pointed at (a plain View in a build
+        without expo-blur's native code). Always mounted, so toggling Folio
+        does not remount the board.
+
+        The reader is beside it, not inside. Inside, every frame of the open
+        WebView or PDF view was re-recorded through the target in every look,
+        and a Folio sheet over the document blurred it live — the likely cause
+        of the crash on opening a file in Folio. The reader is drawn after the
+        target, so it still covers the board.
       */}
       <BlurRoot style={styles.fill}>
-      {(!reading || closing) && <LibraryScreen onOpenFile={handleOpenFile} />}
+        {(!reading || closing) && <LibraryScreen onOpenFile={handleOpenFile} />}
+      </BlurRoot>
       {reading ? (
         <ReaderTransition
           key={transitionKey}
@@ -393,12 +398,14 @@ function Root() {
             fallback={() => <View style={[styles.fill, { backgroundColor: theme.bg }]} />}
           >
             <Suspense fallback={null}>
-              <ReaderScreen key={reading.id} initialFile={reading} onClose={handleClose} />
+              {/* Its sheets and menu draw glass as tint only: see NoGlassBlur. */}
+              <NoGlassBlur>
+                <ReaderScreen key={reading.id} initialFile={reading} onClose={handleClose} />
+              </NoGlassBlur>
             </Suspense>
           </ErrorBoundary>
         </ReaderTransition>
       ) : null}
-      </BlurRoot>
 
       <CoverFactoryHost reading={reading !== null} />
 

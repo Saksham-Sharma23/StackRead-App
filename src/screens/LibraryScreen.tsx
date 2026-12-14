@@ -44,7 +44,6 @@ import { MoveSheetContainer } from '../components/MoveSheet'
 import { CardPreview } from '../components/CardPreview'
 import { useTheme } from '../ui/theme'
 import { LOOK_CHOICES, setFolio, useSkin } from '../looks/registry'
-import { Glass } from '../ui/Glass'
 import { CLASSIC_BOARD } from '../looks/classicBoard'
 
 /** Appearance (look, colours, reading font), loaded on first open — see its header. */
@@ -450,22 +449,28 @@ export function LibraryScreen({
   const queryRef = useRef(searchQuery)
   queryRef.current = searchQuery
 
+  /*
+   * Read through a ref, like the query, and outside any state updater: an
+   * updater must be pure, and React may run one twice (AUDIT6 A7). This one
+   * ran a SQLite query and set other state from inside `setPages`.
+   */
+  const pagesRef = useRef(pages)
+  pagesRef.current = pages
+
   const showMore = useCallback(() => {
-    setPages((n) => {
-      const next = n + 1
-      const want = next * SEARCH_PAGE
-      const text = queryRef.current
-      /*
-       * Only re-query when the page runs past the rows already in hand.
-       *
-       * The first query fetches `searchFiles`' default limit, which is several
-       * pages' worth — so the early presses are pure state changes and cost
-       * nothing. Querying on every press would put a synchronous SQLite read
-       * on a tap that already has the answer.
-       */
-      if (want > results.files.length && text.trim()) setResults(searchFiles(text, want))
-      return next
-    })
+    const next = pagesRef.current + 1
+    const want = next * SEARCH_PAGE
+    const text = queryRef.current
+    /*
+     * Only re-query when the page runs past the rows already in hand.
+     *
+     * The first query fetches `searchFiles`' default limit, which is several
+     * pages' worth — so the early presses are pure state changes and cost
+     * nothing. Querying on every press would put a synchronous SQLite read
+     * on a tap that already has the answer.
+     */
+    if (want > results.files.length && text.trim()) setResults(searchFiles(text, want))
+    setPages(next)
   }, [results.files.length])
 
   /*
@@ -1110,13 +1115,19 @@ export function LibraryScreen({
           accessibilityLiveRegion="polite"
         >
           {folioOn ? (
-            // Folio: frosted board behind a small card (design: "Restoring a backup").
+            // Folio: the board dimmed behind a small card (design: "Restoring a backup").
             <>
-              <Glass
-                style={StyleSheet.absoluteFill}
-                intensity={55}
-                dark={theme.dark}
-                tint={theme.dark ? 'rgba(0,0,0,0.42)' : 'rgba(240,240,244,0.45)'}
+              {/*
+                A tint, not Glass (AUDIT6 F2). This overlay is part of the
+                board, which is the blur target itself, and a BlurView inside
+                the target it blurs makes the target's drawing contain itself.
+                It showed during a restore, the worst moment to risk a crash.
+              */}
+              <View
+                style={[
+                  StyleSheet.absoluteFill,
+                  { backgroundColor: theme.dark ? 'rgba(0,0,0,0.55)' : 'rgba(240,240,244,0.72)' },
+                ]}
               />
               <View style={[styles.folioFloat, styles.folioHud, { backgroundColor: theme.surface }]}>
                 <ActivityIndicator color={theme.accent} size="large" />
