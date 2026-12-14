@@ -33,6 +33,7 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
+      "./plugins/withDialogAccent",
       "expo-dev-client",
       "expo-image",
       [

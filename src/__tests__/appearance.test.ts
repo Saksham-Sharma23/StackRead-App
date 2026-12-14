@@ -4,6 +4,9 @@ import { test } from 'node:test'
 import {
   CLASSIC,
   DEFAULT_APPEARANCE,
+  FOLIO_DARK,
+  FOLIO_LIGHT,
+  FREE_LOOKS,
   LOOKS,
   groupColorIndex,
   luminance,
@@ -15,23 +18,29 @@ import {
 import { ON_GROUP, PALETTES, READING_PALETTES, READING_THEME_NAMES, THEME_NAMES } from '../looks/palettes.ts'
 
 /**
- * TASKS3 L0: looks and colour themes are optional, and Classic — the app as it
- * was — must stay what everyone without Pro sees. The guard is one function,
- * `resolveAppearance`; these pin its rules, and that the stored choice survives
- * losing Pro so buying again restores it.
+ * TASKS3 L0: the Pro looks and colour themes are optional. Folio (the default)
+ * and Classic are free; a Pro look without Pro draws the default instead. The
+ * guard is one function, `resolveAppearance`; these pin its rules, and that
+ * the stored choice survives losing Pro so buying again restores it.
  */
 
 const chose = (over: Partial<StoredAppearance>): StoredAppearance => ({ ...DEFAULT_APPEARANCE, ...over })
 
-test('the default is Classic, Pro or not', () => {
-  assert.equal(DEFAULT_APPEARANCE.look, 'classic')
-  assert.equal(resolveAppearance(DEFAULT_APPEARANCE, false, true), CLASSIC)
-  assert.equal(resolveAppearance(DEFAULT_APPEARANCE, true, true), CLASSIC)
+test('the default is Folio, Pro or not', () => {
+  assert.equal(DEFAULT_APPEARANCE.look, 'folio')
+  assert.equal(resolveAppearance(DEFAULT_APPEARANCE, false, true), FOLIO_DARK)
+  assert.equal(resolveAppearance(DEFAULT_APPEARANCE, true, true), FOLIO_DARK)
 })
 
-test('without Pro every stored look resolves to Classic', () => {
+test('Classic, once chosen, is drawn for everyone', () => {
+  assert.equal(resolveAppearance(chose({ look: 'classic' }), false, false), CLASSIC)
+  assert.equal(resolveAppearance(chose({ look: 'classic' }), true, true), CLASSIC)
+})
+
+test('without Pro every Pro look resolves to the default, Folio', () => {
   for (const look of LOOKS) {
-    assert.equal(resolveAppearance(chose({ look, followSystem: false, theme: 'Paper' }), false, false), CLASSIC, look)
+    if (FREE_LOOKS.includes(look)) continue
+    assert.equal(resolveAppearance(chose({ look, followSystem: false, theme: 'Paper' }), false, false), FOLIO_LIGHT, look)
   }
 })
 
@@ -40,7 +49,7 @@ test('losing Pro does not change what was stored', () => {
   // as soon as Pro is back.
   const stored = chose({ look: 'notebook', followSystem: false, theme: 'Paper' })
   const snapshot = JSON.stringify(stored)
-  assert.equal(resolveAppearance(stored, false, false), CLASSIC)
+  assert.equal(resolveAppearance(stored, false, false), FOLIO_LIGHT)
   assert.equal(JSON.stringify(stored), snapshot)
   assert.deepEqual(resolveAppearance(stored, true, false), { look: 'notebook', theme: 'Paper' })
 })
@@ -60,7 +69,7 @@ test('sanitize keeps valid fields and replaces only the invalid ones', () => {
   assert.deepEqual(sanitizeAppearance(null), DEFAULT_APPEARANCE)
   assert.deepEqual(sanitizeAppearance('nonsense'), DEFAULT_APPEARANCE)
   const s = sanitizeAppearance({ look: 'gothic', theme: 'Paper', followSystem: 'yes', darkTheme: 'Forest', readingFont: 'comic' })
-  assert.equal(s.look, 'classic')
+  assert.equal(s.look, 'folio')
   assert.equal(s.theme, 'Paper')
   assert.equal(s.followSystem, DEFAULT_APPEARANCE.followSystem)
   assert.equal(s.darkTheme, 'Forest')

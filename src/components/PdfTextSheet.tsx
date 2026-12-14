@@ -4,6 +4,7 @@ import { ActivityIndicator, Pressable, ScrollView, Share, StyleSheet, Text, View
 import { pageText } from '../../modules/pdf-text/src'
 import { tidyPdfText } from '../renderers/pdfPageText'
 import type { Theme } from '../ui/theme'
+import { useKit } from '../looks/kit'
 import { SheetShell } from './SheetShell'
 
 /**
@@ -44,6 +45,7 @@ export function PdfTextSheet({
   theme: Theme
   onClose: () => void
 }) {
+  const { fonts, kit } = useKit()
   const [shown, setShown] = useState(page)
   const [text, setText] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
@@ -77,7 +79,7 @@ export function PdfTextSheet({
   return (
     <SheetShell visible={visible} theme={theme} onClose={onClose}>
       <View style={styles.head}>
-        <Text style={[styles.title, { color: theme.fg }]}>Text on this page</Text>
+        <Text style={[styles.title, { color: theme.fg }, fonts?.title, kit?.sheetTitle]}>Text on this page</Text>
         <View style={styles.pager}>
           <Pressable
             onPress={() => setShown((p) => p - 1)}
@@ -88,7 +90,7 @@ export function PdfTextSheet({
           >
             <Text style={[styles.step, { color: canPrev ? theme.accent : theme.fgFaint }]}>‹</Text>
           </Pressable>
-          <Text style={[styles.count, { color: theme.fgDim }]}>
+          <Text style={[styles.count, { color: theme.fgDim }, fonts?.meta]}>
             {total > 0 ? `${shown} / ${total}` : `${shown}`}
           </Text>
           <Pressable
@@ -104,27 +106,31 @@ export function PdfTextSheet({
       </View>
 
       {failed ? (
-        <Text style={[styles.note, { color: theme.fgDim }]}>The text on this page couldn’t be read.</Text>
+        <Text style={[styles.note, { color: theme.fgDim }, fonts?.body]}>The text on this page couldn’t be read.</Text>
       ) : text === null ? (
         <ActivityIndicator style={styles.loading} color={theme.accent} />
       ) : text === '' ? (
-        <Text style={[styles.note, { color: theme.fgDim }]}>
+        <Text style={[styles.note, { color: theme.fgDim }, fonts?.body]}>
           This page has no text to select — it’s probably a scanned image.
         </Text>
       ) : (
         <>
-          <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent}>
+          <ScrollView style={[styles.body, kit && [kit.panel(theme), styles.kitBody]]} contentContainerStyle={[styles.bodyContent, kit && styles.kitBodyContent]}>
             {/* `selectable` gives the system's own Copy / Select all toolbar. */}
-            <Text selectable style={[styles.text, { color: theme.fg }]}>
+            <Text selectable style={[styles.text, { color: theme.fg }, fonts?.body]}>
               {text}
             </Text>
           </ScrollView>
           <Pressable
             onPress={() => void Share.share({ message: text }).catch(() => {})}
-            style={[styles.share, { borderColor: theme.border }]}
+            style={[
+              styles.share,
+              { borderColor: theme.border },
+              kit && [kit.button, styles.kitShare, { backgroundColor: kit.secondary(theme).fill }],
+            ]}
             accessibilityRole="button"
           >
-            <Text style={[styles.shareText, { color: theme.accent }]}>Share page text</Text>
+            <Text style={[styles.shareText, { color: kit ? kit.secondary(theme).ink : theme.accent }, fonts?.strong]}>Share page text</Text>
           </Pressable>
         </>
       )}
@@ -159,4 +165,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   shareText: { fontSize: 14, fontWeight: '600' },
+  kitBody: { marginHorizontal: 14 },
+  kitBodyContent: { paddingHorizontal: 16, paddingTop: 12 },
+  kitShare: { marginHorizontal: 14, marginTop: 10, paddingVertical: 0, justifyContent: 'center' },
 })

@@ -3,6 +3,7 @@ import Animated from 'react-native-reanimated'
 
 import { CARD, type Theme } from '../ui/theme'
 import { usePressAnimation } from '../ui/usePressAnimation'
+import { useKit } from '../looks/kit'
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
 
@@ -39,20 +40,21 @@ export function MoreTile({
   onPress: () => void
 }) {
   const press = usePressAnimation()
+  const { fonts, kit } = useKit()
 
   return (
     <AnimatedPressable
       onPress={onPress}
       {...press.pressProps}
       android_ripple={{ color: theme.border }}
-      style={[styles.tile, { borderColor: theme.border }, press.animatedStyle]}
+      style={[styles.tile, { borderColor: theme.border }, kit && { borderRadius: kit.tileRadius }, press.animatedStyle]}
       accessibilityLabel={`Show ${count} more file${count === 1 ? '' : 's'} in this group`}
     >
       <View style={styles.inner}>
-        <Text style={[styles.count, { color: theme.fgDim }]} numberOfLines={1}>
+        <Text style={[styles.count, { color: theme.fgDim }, fonts?.title]} numberOfLines={1}>
           +{count}
         </Text>
-        <Text style={[styles.label, { color: theme.fgFaint }]}>more</Text>
+        <Text style={[styles.label, { color: theme.fgFaint }, fonts?.medium]}>more</Text>
       </View>
     </AnimatedPressable>
   )

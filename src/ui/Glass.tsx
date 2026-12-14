@@ -49,8 +49,9 @@ export const blurTargetRef: { current: RNView | null } = { current: null }
  * otherwise re-record the open document every frame — a live Chromium
  * WebView or the pdfium view — through a second RenderNode. That is the
  * likely cause of the Folio-only crash on opening a file, and a per-frame
- * cost even where it does not crash. They keep their tint, which is opaque
- * enough to stand alone.
+ * cost even where it does not crash. They keep their tint, made nearly opaque
+ * (`solidTint`): a tint chosen to sit over a blur lets a page of text show
+ * through when there is no blur under it.
  */
 const BlurAllowed = createContext(true)
 
@@ -93,7 +94,7 @@ export function Glass({
 }) {
   const allowed = useContext(BlurAllowed)
   if (!allowed || !blurAvailable || !blur) {
-    return <View style={[style, { backgroundColor: tint }]}>{children}</View>
+    return <View style={[style, { backgroundColor: solidTint(tint) }]}>{children}</View>
   }
   const Blur = blur.BlurView
   return (
@@ -111,6 +112,20 @@ export function Glass({
       {children}
     </View>
   )
+}
+
+/** Below this a tint without blur lets the text behind it read through. */
+export const SOLID_ALPHA = 0.97
+
+/**
+ * A glass tint for use without blur: the same colour, nearly opaque. The tints
+ * are chosen to sit over a blur (0.8–0.86), which hides what is behind; on
+ * their own, over a page of text, they let the text show through the sheet.
+ */
+export function solidTint(tint: string): string {
+  const m = /^rgba\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*\)$/.exec(tint)
+  if (!m || Number(m[4]) >= SOLID_ALPHA) return tint
+  return `rgba(${m[1]},${m[2]},${m[3]},${SOLID_ALPHA})`
 }
 
 const styles = StyleSheet.create({ clip: { overflow: 'hidden' } })

@@ -5,7 +5,9 @@ import {
   DEFAULT_APPEARANCE,
   FOLIO_DARK,
   FOLIO_LIGHT,
+  folioIsDark,
   folioTheme,
+  isLookLocked,
   luminance,
   resolveAppearance,
   sanitizeAppearance,
@@ -14,54 +16,69 @@ import {
 import { FOLIO_PALETTES, THEME_NAMES } from '../looks/palettes.ts'
 
 /**
- * The Folio look is a trial behind its own switch (Library ⋯ → Folio look).
- * The promise to the user is that it can be turned off and everything is as it
- * was — so the switch must never touch the stored look or its colours, and it
- * must work for everyone, Pro or not. These pin that.
+ * Folio is the default look (it began as a trial behind its own switch). It
+ * is free, it follows the phone between light and dark unless the user pins
+ * one, and a switch saved by an older build carries over as the choice it was.
  */
 
 const chose = (over: Partial<StoredAppearance>): StoredAppearance => ({ ...DEFAULT_APPEARANCE, ...over })
 
-test('Folio is off by default', () => {
-  assert.equal(DEFAULT_APPEARANCE.folio, false)
-  assert.equal(sanitizeAppearance(null).folio, false)
+test('Folio is the default look, following the phone', () => {
+  assert.equal(DEFAULT_APPEARANCE.look, 'folio')
+  assert.equal(DEFAULT_APPEARANCE.folioMode, 'system')
+  assert.equal(sanitizeAppearance(null).look, 'folio')
+  assert.equal(resolveAppearance(DEFAULT_APPEARANCE, false, false), FOLIO_LIGHT)
+  assert.equal(resolveAppearance(DEFAULT_APPEARANCE, false, true), FOLIO_DARK)
 })
 
-test('a stored appearance from before Folio existed loads with Folio off', () => {
-  const old = { look: 'notebook', theme: 'Paper', followSystem: false, lightTheme: 'Daylight', darkTheme: 'Midnight', readingFont: 'literata' }
-  const s = sanitizeAppearance(old)
-  assert.equal(s.folio, false)
-  assert.equal(s.look, 'notebook')
-  assert.equal(s.readingFont, 'literata')
-})
-
-test('sanitize keeps a boolean and rejects anything else', () => {
-  assert.equal(sanitizeAppearance({ folio: true }).folio, true)
-  assert.equal(sanitizeAppearance({ folio: 'yes' }).folio, false)
-  assert.equal(sanitizeAppearance({ folio: 1 }).folio, false)
-})
-
-test('Folio on wins over any stored look, with or without Pro', () => {
+test('Folio is free: drawn with or without Pro, never locked', () => {
   for (const isPro of [false, true]) {
-    for (const look of ['classic', 'modern', 'notebook', 'shelf', 'terminal'] as const) {
-      assert.equal(resolveAppearance(chose({ look, folio: true }), isPro, false), FOLIO_LIGHT, `${look} pro=${isPro}`)
-      assert.equal(resolveAppearance(chose({ look, folio: true }), isPro, true), FOLIO_DARK, `${look} pro=${isPro}`)
-    }
+    assert.equal(resolveAppearance(chose({ look: 'folio' }), isPro, false), FOLIO_LIGHT)
+    assert.equal(isLookLocked('folio', isPro), false)
   }
 })
 
-test('turning Folio off restores exactly the previous look and colours', () => {
-  const before = chose({ look: 'shelf', followSystem: false, theme: 'Ember' })
-  const on = { ...before, folio: true }
-  const off = { ...on, folio: false }
-  assert.deepEqual(resolveAppearance(off, true, false), resolveAppearance(before, true, false))
-  // Only the flag differs between on and off.
-  assert.deepEqual({ ...on, folio: false }, before)
+test('a pinned mode wins over the phone; Automatic follows it', () => {
+  for (const systemDark of [false, true]) {
+    assert.equal(resolveAppearance(chose({ folioMode: 'light' }), false, systemDark), FOLIO_LIGHT)
+    assert.equal(resolveAppearance(chose({ folioMode: 'dark' }), false, systemDark), FOLIO_DARK)
+    assert.equal(resolveAppearance(chose({ folioMode: 'system' }), false, systemDark), systemDark ? FOLIO_DARK : FOLIO_LIGHT)
+    assert.equal(folioIsDark('system', systemDark), systemDark)
+  }
 })
 
-test('Folio follows the phone: one shared object per mode', () => {
-  assert.equal(resolveAppearance(chose({ folio: true }), false, false), resolveAppearance(chose({ folio: true }), true, false))
+test('the mode is kept apart from the palette looks’ themes', () => {
+  // Pinning Folio dark must not touch what Modern or Shelf would draw.
+  const stored = chose({ look: 'shelf', followSystem: false, theme: 'Ember', folioMode: 'dark' })
+  assert.deepEqual(resolveAppearance(stored, true, false), { look: 'shelf', theme: 'Ember' })
+})
+
+test('an old Folio switch that was on loads as the Folio look', () => {
+  assert.equal(sanitizeAppearance({ look: 'classic', folio: true }).look, 'folio')
+  assert.equal(sanitizeAppearance({ look: 'notebook', folio: true }).look, 'folio')
+  // Off, or not a boolean: the stored look stands.
+  assert.equal(sanitizeAppearance({ look: 'notebook', folio: false }).look, 'notebook')
+  assert.equal(sanitizeAppearance({ look: 'classic', folio: 'yes' }).look, 'classic')
+  // And nothing of the old field is written back.
+  assert.ok(!('folio' in sanitizeAppearance({ folio: true })))
+})
+
+test('sanitize keeps a valid mode and replaces anything else', () => {
+  assert.equal(sanitizeAppearance({ folioMode: 'dark' }).folioMode, 'dark')
+  assert.equal(sanitizeAppearance({ folioMode: 'dim' }).folioMode, 'system')
+  assert.equal(sanitizeAppearance({ folioMode: 1 }).folioMode, 'system')
+})
+
+test('Folio resolves to one shared object per mode', () => {
+  assert.equal(resolveAppearance(chose({}), false, false), resolveAppearance(chose({}), true, false))
   assert.notEqual(FOLIO_LIGHT, FOLIO_DARK)
+})
+
+test('the Library menu has no Folio switch any more', async () => {
+  const { readFileSync } = await import('node:fs')
+  const board = readFileSync('src/screens/LibraryScreen.tsx', 'utf8')
+  assert.doesNotMatch(board, /key: 'folio'/)
+  assert.doesNotMatch(board, /setFolio\(/)
 })
 
 test('Folio palettes are not offered as Appearance colour themes', () => {
@@ -103,4 +120,29 @@ test('expo-blur is reached only through the optional-module guard', async () => 
     const src = readFileSync(file, 'utf8')
     assert.ok(!/from ['"]expo-blur['"]/.test(src), `${file} imports expo-blur directly; use ui/Glass`)
   }
+})
+
+test('Android’s own dialogs take Folio’s accent, not AppCompat’s teal', async () => {
+  const { readFileSync } = await import('node:fs')
+  const plugin = readFileSync('plugins/withDialogAccent.js', 'utf8')
+  const light = /const LIGHT = '(#[0-9A-Fa-f]{6})'/.exec(plugin)?.[1]
+  const dark = /const DARK = '(#[0-9A-Fa-f]{6})'/.exec(plugin)?.[1]
+  assert.equal(light?.toLowerCase(), FOLIO_PALETTES.light.accent)
+  assert.equal(dark?.toLowerCase(), FOLIO_PALETTES.dark.accent)
+  const app = JSON.parse(readFileSync('app.json', 'utf8'))
+  assert.ok(app.expo.plugins.includes('./plugins/withDialogAccent'), 'the plugin is registered')
+})
+
+test('glass without blur is nearly opaque, so page text cannot read through a sheet', async () => {
+  const { readFileSync } = await import('node:fs')
+  const glass = readFileSync('src/ui/Glass.tsx', 'utf8')
+  assert.match(glass, /backgroundColor: solidTint\(tint\)/, 'the no-blur branch uses the solid tint')
+  // The helper, rebuilt from source: Glass.tsx imports react-native and cannot load here.
+  const body = /export function solidTint[\s\S]*?\n\}/.exec(glass)?.[0]
+  assert.ok(body)
+  const solidTint = new Function(`const SOLID_ALPHA = 0.97; ${body.replace('export ', '').replace(/: string/g, '')}; return solidTint`)()
+  assert.equal(solidTint('rgba(28,28,30,0.80)'), 'rgba(28,28,30,0.97)')
+  assert.equal(solidTint('rgba(246, 246, 248, 0.84)'), 'rgba(246,246,248,0.97)')
+  assert.equal(solidTint('rgba(0,0,0,0.99)'), 'rgba(0,0,0,0.99)')
+  assert.equal(solidTint('#ffffff'), '#ffffff')
 })

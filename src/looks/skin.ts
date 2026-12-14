@@ -104,8 +104,44 @@ export interface LookFonts {
   metaStrong: TextStyle
 }
 
+/**
+ * A look's styling for the app's shared parts — the sheets, prompts, toasts,
+ * the busy card, the error and password screens, selection — so they match its
+ * own chrome instead of falling back to the system's.
+ *
+ * Optional, and style values only: each shared component renders one
+ * structure and takes these where it would otherwise use its own defaults, so
+ * a look without a kit (Classic, the palette looks) draws them exactly as
+ * before. Reached through `useKit()` (looks/kit.ts).
+ */
+export interface LookKit {
+  /** Sheet and prompt titles. */
+  sheetTitle: TextStyle
+  /** The rounded panel a sheet's rows sit in. */
+  panel: (theme: Theme) => ViewStyle
+  /** The hairline between rows in a panel. */
+  rule: (theme: Theme) => string
+  /** Filled buttons: the one primary action, and the quieter ones beside it. */
+  primary: (theme: Theme) => { fill: string; ink: string }
+  secondary: (theme: Theme) => { fill: string; ink: string }
+  /** Height and corners of every filled button. */
+  button: ViewStyle
+  /** A text field. Its border colour is replaced by the danger colour on error. */
+  field: (theme: Theme) => ViewStyle
+  /** A floating surface over the board or the page: toasts, bars, the busy card. */
+  float: (theme: Theme) => ViewStyle
+  /** What dims the screen behind a busy card. */
+  scrim: (theme: Theme) => string
+  /** Corner of a cover-sized tile (the "+N more" tile), to match the look's covers. */
+  tileRadius: number
+  /** Overrides for the selection frame, so it outlines the cover rather than the whole slot. */
+  selectFrame: ViewStyle
+}
+
 export interface Skin {
   fonts: LookFonts
+  /** Optional styling for the shared parts; see `LookKit`. */
+  kit?: LookKit
   /** Wraps the board header (title, empty state, search). */
   headerStyle: ViewStyle
   BoardHeader: ComponentType<BoardHeaderProps>

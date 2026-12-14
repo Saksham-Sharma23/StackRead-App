@@ -18,6 +18,7 @@ import { Duration, Ease, Scale, Spring, layoutTransition, useReducedMotion } fro
 import { FileCard } from './FileCard'
 import type { LookCardProps } from '../looks/skin'
 import { useSelection } from '../store/selection'
+import { useKit } from '../looks/kit'
 
 /**
  * A card that can be long-pressed and dragged to reorder — **within its own row
@@ -84,6 +85,7 @@ export function DraggableCard({
    * interaction, and a drag mid-selection would reorder by accident.
    */
   const selecting = useSelection((s) => s.active)
+  const { fonts, kit } = useKit()
   const selected = useSelection((s) => s.ids.has(fileId))
 
   const offsetX = useSharedValue(0)
@@ -265,6 +267,7 @@ export function DraggableCard({
               style={[
                 styles.selectFrame,
                 { borderColor: selected ? theme.accent : 'transparent' },
+                kit?.selectFrame,
               ]}
             >
               <View
@@ -275,7 +278,7 @@ export function DraggableCard({
                     : { backgroundColor: theme.overlay, borderColor: '#fff' },
                 ]}
               >
-                {selected && <Text style={styles.selectCheck}>✓</Text>}
+                {selected && <Text style={[styles.selectCheck, fonts?.strong]}>✓</Text>}
               </View>
             </View>
           )}

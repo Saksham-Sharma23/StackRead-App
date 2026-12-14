@@ -28,8 +28,9 @@ test('a look tile previews exactly what choosing it would give', () => {
   assert.equal(previewTheme('modern', stored, true, MODERN), 'Midnight')
   // …a single-theme look opens in its home theme.
   assert.equal(previewTheme('notebook', { ...stored, look: 'modern' }, true, NOTEBOOK), 'Paper')
-  // Classic draws its own colours.
+  // Classic and Folio draw their own colours.
   assert.equal(previewTheme('classic', stored, true, {}), null)
+  assert.equal(previewTheme('folio', stored, true, {}), null)
 })
 
 test('the look in use follows the phone when the user asked it to', () => {
@@ -38,8 +39,9 @@ test('the look in use follows the phone when the user asked it to', () => {
   assert.equal(previewTheme('shelf', stored, true, { home: 'Ember' }), 'Ember')
 })
 
-test('only a non-Classic look without Pro is locked', () => {
+test('only a Pro look without Pro is locked', () => {
   assert.equal(isLookLocked('classic', false), false)
+  assert.equal(isLookLocked('folio', false), false)
   assert.equal(isLookLocked('modern', false), true)
   assert.equal(isLookLocked('modern', true), false)
 })

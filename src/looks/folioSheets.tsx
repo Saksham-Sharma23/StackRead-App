@@ -7,6 +7,7 @@ import type { Theme } from '../ui/theme'
 import { Duration, Ease } from '../ui/motion'
 import { Icon } from './Icon'
 import { face } from './skin'
+import { FOLIO_KIT, panelFill, ruleColor } from './folioKit'
 
 /**
  * Folio's action sheet — the card ⋯, group ⋯, library ⋯, Add and New group
@@ -63,7 +64,7 @@ function Row({ a, first, primary, index, theme, onClose }: { a: SheetAction; fir
         style={[
           s.row,
           a.detail ? s.rowTall : null,
-          !first && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.dark ? 'rgba(84,84,88,0.6)' : 'rgba(60,60,67,0.18)' },
+          !first && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ruleColor(theme) },
           a.disabled && s.disabled,
         ]}
       >
@@ -103,7 +104,7 @@ export function FolioActionSheet({ visible, title, subtitle, actions, theme, onC
       ) : null}
       <ScrollView style={s.list} contentContainerStyle={s.panels} bounces={false}>
         {panels.map((panel, p) => (
-          <View key={p} style={[s.panel, { backgroundColor: theme.dark ? 'rgba(44,44,46,0.92)' : 'rgba(255,255,255,0.94)' }]}>
+          <View key={p} style={[s.panel, { backgroundColor: panelFill(theme) }]}>
             {panel.map((a, i) => (
               <Row key={a.key} a={a} first={i === 0} primary={a.key === 'open'} index={index++} theme={theme} onClose={onClose} />
             ))}
@@ -116,7 +117,7 @@ export function FolioActionSheet({ visible, title, subtitle, actions, theme, onC
 
 const s = StyleSheet.create({
   head: { paddingHorizontal: 20, paddingTop: 2, paddingBottom: 12, gap: 2 },
-  title: { ...F.title, fontSize: 17, letterSpacing: -0.3 },
+  title: FOLIO_KIT.sheetTitle,
   subtitle: { ...F.body, fontSize: 13, lineHeight: 18 },
   list: { flexGrow: 0 },
   panels: { paddingHorizontal: 14, gap: 10, paddingBottom: 4 },

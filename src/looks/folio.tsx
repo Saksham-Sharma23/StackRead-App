@@ -19,7 +19,10 @@ import { CARD, type Theme } from '../ui/theme'
 import { usePressAnimation } from '../ui/usePressAnimation'
 import { Duration, Ease, Timing } from '../ui/motion'
 import type { FileFormat } from '../types'
-import { luminance } from './appearance'
+import { folioTheme, luminance } from './appearance'
+import { useReaderSettings } from '../store/readerSettings'
+import { isWebViewFormat } from '../renderers/types'
+import { lookPageColors } from './readingFonts'
 import { Icon } from './Icon'
 import { makeLayout } from './layout'
 import { getShownProgress, setShownProgress } from './shownProgress'
@@ -38,10 +41,11 @@ import { cleanTitle } from './text'
 import { useCard } from './useCard'
 import { toneOf as tone, type Tone } from './folioTones'
 import { FolioActionSheet } from './folioSheets'
+import { FOLIO_KIT } from './folioKit'
 
 /**
- * FOLIO — the Apple-style look, trialled behind its own switch
- * (Library ⋯ → Folio look). Design: the "StackRead — new look" canvas.
+ * FOLIO — the default look, Apple-style, in light and dark (Appearance →
+ * Automatic / Light / Dark). Design: the "StackRead — new look" canvas.
  *
  * Built on the shared layout (layout.tsx) for everything it does not redraw —
  * the sheets, search, empty board — so every menu, sheet and action the other
@@ -277,8 +281,20 @@ function FolioCardImpl({ fileId, theme, onOpen, onMenu }: LookCardProps) {
           </>
         )}
         {p > 0 && (
-          <View style={[s.track, { backgroundColor: darkCover ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.07)' }]}>
-            <Animated.View style={[s.fill, { backgroundColor: darkCover ? '#FFFFFF' : theme.accent }, fillStyle]} />
+          /*
+           * A real cover can be any colour — most PDF first pages are white — so
+           * its line is the accent on a dark track, readable on either. A cover
+           * set in type knows its own paper and picks the contrast from that.
+           */
+          <View
+            style={[
+              s.track,
+              { backgroundColor: hasCover ? 'rgba(0,0,0,0.28)' : darkCover ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.07)' },
+            ]}
+          >
+            <Animated.View
+              style={[s.fill, { backgroundColor: hasCover || !darkCover ? theme.accent : '#FFFFFF' }, fillStyle]}
+            />
           </View>
         )}
       </AnimatedPressable>
@@ -335,6 +351,20 @@ function Fab({ theme, bottomInset, onPress }: FabProps) {
 
 // ------------------------------------------------------------------ reader
 
+/**
+ * The theme the reader's floating bars draw in: the app's, unless the page
+ * under them is the other way round. A Night page in light mode would
+ * otherwise sit under white bars, and a Paper page in dark mode under black
+ * ones. Only documents take the reader's page colour; a PDF or an image sits
+ * on the app's own gutter, so its bars keep the app's theme.
+ */
+function useChromeTheme(theme: Theme, format: FileFormat | undefined): Theme {
+  const page = useReaderSettings((st) => st.theme)
+  if (!format || !isWebViewFormat(format)) return theme
+  const pageDark = luminance(lookPageColors(page, theme.dark).page) < 0.2
+  return pageDark === theme.dark ? theme : folioTheme(pageDark)
+}
+
 /*
  * The reader's top bar: Back · File ▾ · Group ▾ · ⋯ — the same four controls,
  * callbacks and sheets as every look, drawn as floating pills over the page.
@@ -354,7 +384,7 @@ function Picker({ theme, label, value, onPress, a11y }: { theme: Theme; label: s
 }
 
 function ReaderTop(p: ReaderTopProps) {
-  const { theme } = p
+  const theme = useChromeTheme(p.theme, p.file.format)
   return (
     <View pointerEvents="box-none" style={[s.rTop, { paddingTop: p.insetTop + 8 }]}>
       <Pressable onPress={p.onBack} style={[s.pill, s.side, glass(theme)]} accessibilityLabel="Back to library">
@@ -382,7 +412,8 @@ function Dot({ i, swipe, theme }: { i: number; swipe: SharedValue<number>; theme
   return <Animated.View style={[s.dot, { backgroundColor: theme.fg }, style]} />
 }
 
-function ReaderBottom({ theme, insetBottom, files, index, fileId, swipe }: ReaderBottomProps) {
+function ReaderBottom({ theme: appTheme, insetBottom, files, index, fileId, swipe }: ReaderBottomProps) {
+  const theme = useChromeTheme(appTheme, files[index]?.format)
   const reported = usePageNav((st) => st.byFile[fileId])
   // A one-page document (an image, a short PDF) says nothing with "1 / 1":
   // the capsule shows where the file is in its group instead.
@@ -436,6 +467,7 @@ function ReaderBottom({ theme, insetBottom, files, index, fileId, swipe }: Reade
 
 export const folioSkin: Skin = {
   ...base,
+  kit: FOLIO_KIT,
   headerStyle: { paddingHorizontal: 20, marginBottom: 10 },
   BoardHeader,
   GroupHeader,

@@ -4,35 +4,40 @@ import { FOLIO_PALETTES, PALETTES, THEME_NAMES, type Palette, type ThemeName } f
 /**
  * Which look and colour theme the app draws with — the pure half.
  *
- * Classic is the app as it was before looks existed, and it is what anyone
- * without Pro sees. The rule that keeps it that way lives in one place,
- * `resolveAppearance`: the *stored* choice is kept exactly as the user made it,
- * and resolution returns Classic whenever Pro is off. So a refund or a lapsed
- * entitlement falls back to Classic without deleting anything, and buying again
- * brings the choice straight back. Nothing else in the app asks whether the user
- * is Pro in order to pick colours.
+ * Folio is the default look and, with Classic, always free. The rule that
+ * keeps the Pro looks optional lives in one place, `resolveAppearance`: the
+ * *stored* choice is kept exactly as the user made it, and resolution draws
+ * the default (Folio) whenever a Pro look is chosen without Pro. So a refund
+ * or a lapsed entitlement falls back without deleting anything, and buying
+ * again brings the choice straight back. Nothing else in the app asks whether
+ * the user is Pro in order to pick colours.
  *
  * No React or React Native here, so the tests run it directly.
  */
 
-export const LOOKS = ['classic', 'modern', 'notebook', 'shelf', 'terminal'] as const
+export const LOOKS = ['folio', 'classic', 'modern', 'notebook', 'shelf', 'terminal'] as const
 export type Look = (typeof LOOKS)[number]
 
 /**
- * The look actually drawn. Folio is not one of the stored `LOOKS`: it is
- * switched on by its own setting (`folio`) and, while on, wins over the stored
- * look without changing it — so turning Folio off puts back exactly the look
- * that was there before. If Folio becomes the default, it moves into `LOOKS`.
+ * The look actually drawn. Since Folio became a stored look this is simply
+ * `Look`; the alias stays so the skin registry keeps one name for "drawn".
  */
-export type ActiveLook = Look | 'folio'
+export type ActiveLook = Look
+
+/** The looks no one pays for. */
+export const FREE_LOOKS: readonly Look[] = ['folio', 'classic']
 
 export const READING_FONTS = ['default', 'literata', 'sourceSerif', 'atkinson', 'geist', 'mono'] as const
 export type ReadingFont = (typeof READING_FONTS)[number]
 
+/** Folio's light or dark: follow the phone, or pin one. */
+export const FOLIO_MODES = ['system', 'light', 'dark'] as const
+export type FolioMode = (typeof FOLIO_MODES)[number]
+
 /** What is saved. Every field is the user's own choice, Pro or not. */
 export interface StoredAppearance {
   look: Look
-  /** The theme used when `followSystem` is off. */
+  /** The theme used when `followSystem` is off (the palette looks). */
   theme: ThemeName
   /** Switch between `lightTheme` and `darkTheme` with the phone's setting. */
   followSystem: boolean
@@ -40,25 +45,25 @@ export interface StoredAppearance {
   darkTheme: ThemeName
   /** `default` keeps the reader's current typeface. */
   readingFont: ReadingFont
-  /** The Folio look is on. Overrides `look` while true; `look` is kept as it was. */
-  folio: boolean
+  /** Folio's light/dark. Its own field, so it never disturbs a palette look's themes. */
+  folioMode: FolioMode
 }
 
 export const DEFAULT_APPEARANCE: StoredAppearance = {
-  look: 'classic',
+  look: 'folio',
   theme: 'Midnight',
   followSystem: true,
   lightTheme: 'Daylight',
   darkTheme: 'Midnight',
   readingFont: 'default',
-  folio: false,
+  folioMode: 'system',
 }
 
 /** What to draw with. Classic carries no theme: it keeps its own colours. */
 export type ResolvedAppearance =
   | { look: 'classic' }
   | { look: 'folio'; dark: boolean }
-  | { look: Exclude<Look, 'classic'>; theme: ThemeName }
+  | { look: Exclude<Look, 'classic' | 'folio'>; theme: ThemeName }
 
 /** One shared object, so React sees the same value every time Classic resolves. */
 export const CLASSIC: ResolvedAppearance = Object.freeze({ look: 'classic' as const })
@@ -66,20 +71,26 @@ export const CLASSIC: ResolvedAppearance = Object.freeze({ look: 'classic' as co
 export const FOLIO_LIGHT: ResolvedAppearance = Object.freeze({ look: 'folio' as const, dark: false })
 export const FOLIO_DARK: ResolvedAppearance = Object.freeze({ look: 'folio' as const, dark: true })
 
+/** Whether Folio draws dark: its pinned mode, or the phone's. */
+export function folioIsDark(mode: FolioMode, systemDark: boolean): boolean {
+  return mode === 'system' ? systemDark : mode === 'dark'
+}
+
 /**
- * Folio is checked first and is not behind Pro: it is a trial of what may
- * become the default look, so everyone who turns it on must see it.
+ * Folio and Classic draw for everyone. A Pro look draws only with Pro, and
+ * otherwise falls back to the default — Folio — rather than to Classic, so
+ * the fallback is the app as it ships.
  */
 export function resolveAppearance(stored: StoredAppearance, isPro: boolean, systemDark: boolean): ResolvedAppearance {
-  if (stored.folio) return systemDark ? FOLIO_DARK : FOLIO_LIGHT
-  if (!isPro || stored.look === 'classic') return CLASSIC
+  if (stored.look === 'classic') return CLASSIC
+  if (stored.look === 'folio' || !isPro) return folioIsDark(stored.folioMode, systemDark) ? FOLIO_DARK : FOLIO_LIGHT
   const theme = stored.followSystem ? (systemDark ? stored.darkTheme : stored.lightTheme) : stored.theme
   return { look: stored.look, theme }
 }
 
 /**
  * The colour theme a look's tile on the Appearance screen previews, or null
- * for Classic (which draws with its own light/dark colours).
+ * for Classic and Folio (which draw with their own light/dark colours).
  *
  * The look in use previews exactly what it would draw — the stored theme, or
  * the light/dark pair following the phone. Any other look previews what
@@ -92,7 +103,7 @@ export function previewTheme(
   systemDark: boolean,
   choice: { home?: ThemeName; follow?: readonly [ThemeName, ThemeName] },
 ): ThemeName | null {
-  if (look === 'classic') return null
+  if (look === 'classic' || look === 'folio') return null
   if (look === stored.look) {
     return stored.followSystem ? (systemDark ? stored.darkTheme : stored.lightTheme) : stored.theme
   }
@@ -100,9 +111,9 @@ export function previewTheme(
   return choice.home ?? stored.theme
 }
 
-/** Whether a look is behind the paywall for this user. Classic never is. */
+/** Whether a look is behind the paywall for this user. Folio and Classic never are. */
 export function isLookLocked(look: Look, isPro: boolean): boolean {
-  return look !== 'classic' && !isPro
+  return !FREE_LOOKS.includes(look) && !isPro
 }
 
 /**
@@ -111,19 +122,23 @@ export function isLookLocked(look: Look, isPro: boolean): boolean {
  * Storage outlives code: a value written by a newer build, or a look that was
  * later renamed, must fall back to the default for that field rather than throw
  * on launch or leave a hole the UI cannot render.
+ *
+ * Before Folio was a look it was a switch (`folio: true`) over the stored look.
+ * A saved switch that was on means the user chose Folio, so it loads as the
+ * look; one that was off leaves their look as it was.
  */
 export function sanitizeAppearance(raw: unknown): StoredAppearance {
   const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   const pick = <T extends string>(v: unknown, allowed: readonly T[], fallback: T): T =>
     typeof v === 'string' && (allowed as readonly string[]).includes(v) ? (v as T) : fallback
   return {
-    look: pick(r.look, LOOKS, DEFAULT_APPEARANCE.look),
+    look: r.folio === true ? 'folio' : pick(r.look, LOOKS, DEFAULT_APPEARANCE.look),
     theme: pick(r.theme, THEME_NAMES, DEFAULT_APPEARANCE.theme),
     followSystem: typeof r.followSystem === 'boolean' ? r.followSystem : DEFAULT_APPEARANCE.followSystem,
     lightTheme: pick(r.lightTheme, THEME_NAMES, DEFAULT_APPEARANCE.lightTheme),
     darkTheme: pick(r.darkTheme, THEME_NAMES, DEFAULT_APPEARANCE.darkTheme),
     readingFont: pick(r.readingFont, READING_FONTS, DEFAULT_APPEARANCE.readingFont),
-    folio: typeof r.folio === 'boolean' ? r.folio : DEFAULT_APPEARANCE.folio,
+    folioMode: pick(r.folioMode, FOLIO_MODES, DEFAULT_APPEARANCE.folioMode),
   }
 }
 

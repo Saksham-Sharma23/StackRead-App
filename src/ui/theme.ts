@@ -11,9 +11,9 @@ import { useResolvedAppearance } from '../store/appearance'
  * system setting. Every colour used anywhere in the app comes from here — no
  * literal hex outside this file, so dark mode can't drift out of sync.
  *
- * These two are the **Classic** look. The optional looks (TASKS3) draw from
- * looks/palettes.ts instead, and `useTheme()` only reaches for those when the
- * user has Pro and has picked one — so Classic stays exactly as it is here.
+ * These two are the **Classic** look. Folio (the default) and the optional
+ * looks (TASKS3) draw from looks/palettes.ts instead, so Classic stays exactly
+ * as it is here for anyone who picks it.
  */
 
 export interface Theme {
@@ -142,10 +142,11 @@ export const CLASSIC_THEMES: { light: Theme; dark: Theme } = { light, dark }
 /**
  * The palette to draw with.
  *
- * Classic — the default, and the only look without Pro — returns the same
- * `light` / `dark` objects as always, so nothing about it changes. Any other
- * look returns a theme built from its palette (looks/appearance.ts), which has
- * the same shape, so existing components draw with it unchanged.
+ * Classic returns the same `light` / `dark` objects as always, so nothing
+ * about it changes. Folio and the other looks return a theme built from their
+ * palette (looks/appearance.ts), which has the same shape, so existing
+ * components draw with it unchanged. Folio's light or dark comes from its own
+ * mode (Automatic follows the phone), already settled by the resolver.
  */
 export function useTheme(): Theme {
   const scheme = useColorScheme()
@@ -166,7 +167,7 @@ export function useTheme(): Theme {
   )
 }
 
-/** The look in effect: Folio when its switch is on; else Classic unless the user has Pro and chose another. */
+/** The look in effect: the stored one, or Folio for a Pro look without Pro. */
 export function useLook(): ActiveLook {
   const scheme = useColorScheme()
   return useResolvedAppearance(scheme === 'dark').look

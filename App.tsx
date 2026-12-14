@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native'
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
 import { StatusBar } from 'expo-status-bar'
 import * as SplashScreen from 'expo-splash-screen'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
@@ -20,6 +20,7 @@ import { installCrashLog, takePendingCrashReport } from './src/ui/crashLog'
 import { offerCrashReport } from './src/ui/crashPrompt'
 import { ErrorBoundary } from './src/components/ErrorBoundary'
 import { PdfCoverFactory } from './src/components/PdfCoverFactory'
+import { BusyOverlay } from './src/components/BusyOverlay'
 import { usePdfsNeedingCovers } from './src/store/selectors'
 import { getVisibleGroups, useBoardActivity } from './src/store/boardActivity'
 import { whenPdfiumSettled } from './src/storage/pdfiumLease'
@@ -413,18 +414,9 @@ function Root() {
       <ThemeVeil theme={theme} />
 
       {receiving !== null && (
-        // Takes every touch while a received file is copied in, like the
-        // board's own busy overlay (AUDIT5 A7).
-        <View
-          style={[styles.receiving, { backgroundColor: theme.overlay }]}
-          onStartShouldSetResponder={() => true}
-          accessible
-          accessibilityLabel={receiving}
-          accessibilityLiveRegion="polite"
-        >
-          <ActivityIndicator color="#fff" />
-          <Text style={styles.receivingText}>{receiving}</Text>
-        </View>
+        // Takes every touch while a received file is copied in — the same
+        // overlay as the board's own busy state (AUDIT5 A7).
+        <BusyOverlay theme={theme} label={receiving} />
       )}
     </>
   )
@@ -501,18 +493,6 @@ export default function App() {
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  // Matches the board's own import overlay.
-  receiving: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-  },
-  receivingText: { color: '#fff', fontSize: 14 },
   // The splash navy: the one colour guaranteed to match whatever was on screen.
   crash: {
     flex: 1,

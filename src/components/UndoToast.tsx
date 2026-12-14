@@ -5,6 +5,7 @@ import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated'
 import { usePendingRemoval } from '../store/pendingRemoval'
 import type { Theme } from '../ui/theme'
 import { Duration, Ease, layoutTransition } from '../ui/motion'
+import { useKit } from '../looks/kit'
 
 /**
  * Undo affordance for a file inside its 5-second removal window.
@@ -32,6 +33,7 @@ function Toast({
   bottomInset: number
 }) {
   const undo = usePendingRemoval((s) => s.undo)
+  const { fonts, kit } = useKit()
 
   return (
     <Animated.View
@@ -59,13 +61,17 @@ function Toast({
            */
           bottom: bottomInset + TOAST_GAP + index * TOAST_PITCH,
         },
+        // A kit look floats it like its other bars: its surface, its corners.
+        kit && [kit.float(theme), styles.kitToast],
       ]}
     >
-      <Text numberOfLines={1} style={styles.text}>
+      <Text numberOfLines={1} style={[styles.text, fonts?.medium, kit && { color: theme.fg }]}>
         {label}
       </Text>
-      <Pressable onPress={() => undo(id)} hitSlop={8}>
-        <Text style={[styles.action, { color: theme.dark ? '#7fb0ff' : '#8fbaff' }]}>UNDO</Text>
+      <Pressable onPress={() => undo(id)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Undo">
+        <Text style={[styles.action, { color: kit ? theme.accent : theme.dark ? '#7fb0ff' : '#8fbaff' }, fonts?.strong, kit && styles.kitAction]}>
+          {kit ? 'Undo' : 'UNDO'}
+        </Text>
       </Pressable>
     </Animated.View>
   )
@@ -120,4 +126,6 @@ const styles = StyleSheet.create({
   },
   text: { color: '#fff', flex: 1, fontSize: 14 },
   action: { fontWeight: '700', fontSize: 13, letterSpacing: 0.6 },
+  kitToast: { left: 12, right: 12, paddingVertical: 16, paddingHorizontal: 20 },
+  kitAction: { fontSize: 15, letterSpacing: 0 },
 })

@@ -6,6 +6,7 @@ import { useSearch } from '../store/search'
 import type { Theme } from '../ui/theme'
 import { Duration, Ease } from '../ui/motion'
 import { ToolButton } from './ToolButton'
+import { useKit } from '../looks/kit'
 
 /**
  * Find-in-document bar, shown under the reader's top bar.
@@ -50,6 +51,10 @@ export function SearchBar({ fileId, theme, topOffset, unsupportedReason }: Props
   const stepMatch = useSearch((s) => s.stepMatch)
   const close = useSearch((s) => s.close)
   const status = useSearch((s) => s.byFile[fileId])
+  const { fonts, kit } = useKit()
+  /** A kit look floats the bar in its own surface; Classic keeps the dark strip. */
+  const ink = kit ? theme.fg : '#fff'
+  const stepOff = kit ? theme.fgFaint : STEP_DISABLED
 
   const inputRef = useRef<TextInput>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -106,7 +111,7 @@ export function SearchBar({ fileId, theme, topOffset, unsupportedReason }: Props
     <Animated.View
       entering={FadeInUp.duration(Duration.fast).easing(Ease.enter)}
       exiting={FadeOutUp.duration(Duration.fast).easing(Ease.exit)}
-      style={[styles.bar, { top: topOffset, backgroundColor: 'rgba(0,0,0,0.9)' }]}
+      style={[styles.bar, { top: topOffset, backgroundColor: 'rgba(0,0,0,0.9)' }, kit && [kit.float(theme), styles.kitBar]]}
     >
       <TextInput
         ref={inputRef}
@@ -114,9 +119,14 @@ export function SearchBar({ fileId, theme, topOffset, unsupportedReason }: Props
         onChangeText={handleChange}
         onSubmitEditing={handleSubmit}
         placeholder={unsupportedReason ?? 'Find in document'}
-        placeholderTextColor="rgba(255,255,255,0.45)"
+        placeholderTextColor={kit ? theme.fgFaint : 'rgba(255,255,255,0.45)'}
         editable={!unsupportedReason}
-        style={[styles.input, unsupportedReason ? styles.inputDisabled : null]}
+        style={[
+          styles.input,
+          kit && [kit.field(theme), styles.kitInput, { color: theme.fg }],
+          fonts?.body,
+          unsupportedReason ? (kit ? { color: theme.fgFaint } : styles.inputDisabled) : null,
+        ]}
         autoCorrect={false}
         autoCapitalize="none"
         returnKeyType="search"
@@ -131,14 +141,14 @@ export function SearchBar({ fileId, theme, topOffset, unsupportedReason }: Props
         shift the buttons beside it — a control that moves under the finger
         while being tapped repeatedly is the one thing this bar must not do.
       */}
-      <Text style={styles.count} numberOfLines={1}>
+      <Text style={[styles.count, fonts?.metaStrong, kit && { color: theme.fgDim }]} numberOfLines={1}>
         {countLabel}
       </Text>
 
       <ToolButton
         glyph="‹"
         icon="back"
-        color={total === 0 ? STEP_DISABLED : '#fff'}
+        color={total === 0 ? stepOff : ink}
         onPress={() => stepMatch(fileId, -1)}
         accessibilityLabel="Previous match"
         style={styles.stepBtn}
@@ -147,7 +157,7 @@ export function SearchBar({ fileId, theme, topOffset, unsupportedReason }: Props
       <ToolButton
         glyph="›"
         icon="right"
-        color={total === 0 ? STEP_DISABLED : '#fff'}
+        color={total === 0 ? stepOff : ink}
         onPress={() => stepMatch(fileId, 1)}
         accessibilityLabel="Next match"
         style={styles.stepBtn}
@@ -157,6 +167,7 @@ export function SearchBar({ fileId, theme, topOffset, unsupportedReason }: Props
         glyph="✕"
         icon="x"
         iconSize={20}
+        color={kit ? ink : undefined}
         onPress={() => close(fileId)}
         accessibilityLabel="Close search"
         style={styles.stepBtn}
@@ -187,6 +198,8 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255,255,255,0.1)',
   },
   inputDisabled: { color: 'rgba(255,255,255,0.5)' },
+  kitBar: { left: 12, right: 12, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 18 },
+  kitInput: { borderWidth: 0, paddingVertical: 8, borderRadius: 12 },
   count: {
     color: 'rgba(255,255,255,0.7)',
     fontSize: 13,

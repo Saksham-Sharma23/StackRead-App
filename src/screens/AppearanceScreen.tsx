@@ -21,8 +21,18 @@ import { Duration, Ease } from '../ui/motion'
 import { usePressAnimation } from '../ui/usePressAnimation'
 import { loadIconsNow } from '../ui/icons'
 import { GlyphIcon } from '../components/GlyphIcon'
-import { LOOK_CHOICES, chooseLook, skinFor, useLookFonts } from '../looks/registry'
-import { isLookLocked, paletteTheme, previewTheme, type Look, type LookTheme, type ReadingFont } from '../looks/appearance'
+import { LOOK_CHOICES, chooseLook, setFolioMode, skinFor, useLookFonts, useSkin } from '../looks/registry'
+import {
+  folioIsDark,
+  folioTheme,
+  isLookLocked,
+  paletteTheme,
+  previewTheme,
+  type FolioMode,
+  type Look,
+  type LookTheme,
+  type ReadingFont,
+} from '../looks/appearance'
 import { PALETTES, THEME_NAMES, type ThemeName } from '../looks/palettes'
 import { READING_FONT_CHOICES } from '../looks/readingFonts'
 import { face, type LookFonts } from '../looks/skin'
@@ -40,14 +50,15 @@ import { face, type LookFonts } from '../looks/skin'
  *    one; every one of the eight app themes is offered as a swatch.
  *  - **Reading font** — the five reading faces, each named in its own type.
  *
- * Both apply only to the optional looks: Classic keeps its own light/dark
+ * Folio (the default) has its own colours in light and dark, so its Colours
+ * section is just Automatic / Light / Dark. Classic keeps its own light/dark
  * colours and the reader's own font, and the screen says so instead of
  * offering controls that would do nothing.
  *
  * ## Pro
  *
  * The paywall is off (`PAYWALL_ENABLED`), so nothing is locked today. When it
- * is on, a look without Pro shows a lock, and tapping it explains instead of
+ * is on, a Pro look without Pro shows a lock (Folio and Classic never do), and tapping it explains instead of
  * applying — with an "Unlock (dev)" escape in development builds. The stored
  * choice is never what decides this; `resolveAppearance` is (looks/appearance).
  *
@@ -64,6 +75,7 @@ const FONT_SAMPLE = 'The quick brown fox jumps over the lazy dog.'
 export function AppearanceScreen({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const theme = useTheme()
   const fonts = useLookFonts()
+  const corner = useSkin()?.corner ?? 12
   const insets = useSafeAreaInsets()
   const systemDark = useColorScheme() === 'dark'
 
@@ -77,7 +89,7 @@ export function AppearanceScreen({ visible, onClose }: { visible: boolean; onClo
     if (isLookLocked(look, isPro)) {
       Alert.alert(
         'Part of StackRead Pro',
-        'The looks are coming with StackRead Pro, which isn’t available yet. Classic is always free.',
+        'The other looks are coming with StackRead Pro, which isn’t available yet. Folio and Classic are always free.',
         [
           { text: 'OK', style: 'cancel' },
           ...(__DEV__
@@ -87,9 +99,7 @@ export function AppearanceScreen({ visible, onClose }: { visible: boolean; onClo
       )
       return
     }
-    // With Folio on, the stored look is not what is drawn, so picking it again
-    // is a real change: it turns Folio off (chooseLook clears the flag).
-    if (look === stored.look && !stored.folio) return
+    if (look === stored.look) return
     void Haptics.selectionAsync()
     chooseLook(look)
   }
@@ -106,7 +116,14 @@ export function AppearanceScreen({ visible, onClose }: { visible: boolean; onClo
     set('readingFont', font)
   }
 
+  const pickMode = (mode: FolioMode) => {
+    if (mode === stored.folioMode) return
+    void Haptics.selectionAsync()
+    setFolioMode(mode)
+  }
+
   const classic = stored.look === 'classic'
+  const folio = stored.look === 'folio'
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent>
@@ -127,11 +144,6 @@ export function AppearanceScreen({ visible, onClose }: { visible: boolean; onClo
         <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}>
           {/* ---------------------------------------------------------- looks */}
           <SectionTitle theme={theme} fonts={fonts} title="Look" detail="Restyles the board and the reader" />
-          {stored.folio ? (
-            <Note theme={theme} fonts={fonts}>
-              The Folio look is on. Choosing a look here turns it off; so does Library ⋯ → Folio look.
-            </Note>
-          ) : null}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tiles}>
             {LOOK_CHOICES.map((choice) => (
               <LookTile
@@ -140,6 +152,8 @@ export function AppearanceScreen({ visible, onClose }: { visible: boolean; onClo
                 label={choice.label}
                 themeName={previewTheme(choice.look, stored, systemDark, choice)}
                 systemDark={systemDark}
+                folioDark={folioIsDark(stored.folioMode, systemDark)}
+                fonts={fonts}
                 selected={choice.look === stored.look}
                 locked={isLookLocked(choice.look, isPro)}
                 theme={theme}
@@ -154,6 +168,10 @@ export function AppearanceScreen({ visible, onClose }: { visible: boolean; onClo
             <Note theme={theme} fonts={fonts}>
               Classic follows your phone’s light and dark setting. Pick another look to choose its colours.
             </Note>
+          ) : folio ? (
+            <Animated.View entering={FadeIn.duration(Duration.medium).easing(Ease.enter)}>
+              <ModeRow theme={theme} fonts={fonts} corner={corner} mode={stored.folioMode} systemDark={systemDark} onPick={pickMode} />
+            </Animated.View>
           ) : (
             <Animated.View entering={FadeIn.duration(Duration.medium).easing(Ease.enter)}>
               <View style={[styles.toggleRow, { borderColor: theme.border }]}>
@@ -281,6 +299,8 @@ const LookTile = memo(function LookTile({
   label,
   themeName,
   systemDark,
+  folioDark,
+  fonts,
   selected,
   locked,
   theme,
@@ -290,6 +310,10 @@ const LookTile = memo(function LookTile({
   label: string
   themeName: ThemeName | null
   systemDark: boolean
+  /** What Folio draws in its current mode, so its tile shows exactly that. */
+  folioDark: boolean
+  /** The screen's type (the look in use), for the label under the tile. */
+  fonts: LookFonts | null
   selected: boolean
   locked: boolean
   theme: Theme
@@ -297,7 +321,13 @@ const LookTile = memo(function LookTile({
 }) {
   const press = usePressAnimation()
   const skin = skinFor(look)
-  const tileTheme = themeName ? paletteTheme(themeName) : systemDark ? CLASSIC_THEMES.dark : CLASSIC_THEMES.light
+  const tileTheme = themeName
+    ? paletteTheme(themeName)
+    : look === 'folio'
+      ? folioTheme(folioDark)
+      : systemDark
+        ? CLASSIC_THEMES.dark
+        : CLASSIC_THEMES.light
 
   return (
     <AnimatedPressable
@@ -317,17 +347,15 @@ const LookTile = memo(function LookTile({
         <MiniBoard theme={tileTheme} fonts={skin?.fonts ?? null} corner={skin?.corner ?? 14} />
         {locked ? (
           <View style={[styles.lock, { backgroundColor: theme.overlay }]}>
-            <Text style={styles.lockText}>PRO</Text>
+            <Text style={[styles.lockText, fonts?.metaStrong]}>PRO</Text>
           </View>
         ) : null}
       </View>
       <View style={styles.tileLabelRow}>
         {selected ? <GlyphIcon name="check" color={theme.accent} size={16} /> : null}
-        <Text style={[styles.tileLabel, { color: selected ? theme.fg : theme.fgDim }]}>{label}</Text>
+        <Text style={[styles.tileLabel, { color: selected ? theme.fg : theme.fgDim }, fonts?.strong]}>{label}</Text>
       </View>
-      {themeName ? <Text style={[styles.tileTheme, { color: theme.fgFaint }]}>{themeName}</Text> : (
-        <Text style={[styles.tileTheme, { color: theme.fgFaint }]}>Light & dark</Text>
-      )}
+      <Text style={[styles.tileTheme, { color: theme.fgFaint }, fonts?.meta]}>{themeName ?? 'Light & dark'}</Text>
     </AnimatedPressable>
   )
 })
@@ -411,11 +439,62 @@ function SwatchRow({
                   <View style={[styles.swatchDot, { backgroundColor: p.accent }]} />
                 </View>
               </View>
-              <Text style={[styles.swatchName, { color: selected ? theme.fg : theme.fgFaint }]}>{name}</Text>
+              <Text style={[styles.swatchName, { color: selected ? theme.fg : theme.fgFaint }, fonts?.meta]}>{name}</Text>
             </Pressable>
           )
         })}
       </ScrollView>
+    </View>
+  )
+}
+
+/** Folio's Automatic / Light / Dark, as one segmented control. */
+const MODES: { mode: FolioMode; label: string }[] = [
+  { mode: 'system', label: 'Automatic' },
+  { mode: 'light', label: 'Light' },
+  { mode: 'dark', label: 'Dark' },
+]
+
+function ModeRow({
+  theme,
+  fonts,
+  corner,
+  mode,
+  systemDark,
+  onPick,
+}: {
+  theme: Theme
+  fonts: LookFonts | null
+  corner: number
+  mode: FolioMode
+  systemDark: boolean
+  onPick: (mode: FolioMode) => void
+}) {
+  return (
+    <View style={styles.modeBlock}>
+      <View style={[styles.segment, { backgroundColor: theme.surfaceAlt, borderRadius: corner }]} accessibilityRole="radiogroup">
+        {MODES.map((m) => {
+          const sel = m.mode === mode
+          return (
+            <Pressable
+              key={m.mode}
+              onPress={() => onPick(m.mode)}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: sel }}
+              style={[
+                styles.segmentItem,
+                { borderRadius: Math.max(4, corner - 3) },
+                sel && { backgroundColor: theme.surface, boxShadow: theme.dark ? undefined : '0px 1px 3px rgba(0,0,0,0.12)' },
+              ]}
+            >
+              <Text style={[styles.segmentText, { color: sel ? theme.fg : theme.fgDim }, sel ? fonts?.strong : fonts?.medium]}>{m.label}</Text>
+            </Pressable>
+          )
+        })}
+      </View>
+      <Text style={[styles.rowDetail, styles.modeDetail, { color: theme.fgFaint }, fonts?.meta]}>
+        {mode === 'system' ? `Follows your phone — ${systemDark ? 'dark' : 'light'} now` : `Always ${mode}, whatever the phone is set to`}
+      </Text>
     </View>
   )
 }
@@ -513,6 +592,11 @@ const styles = StyleSheet.create({
   },
   toggleText: { flex: 1 },
   rowLabel: { fontSize: 15 },
+  modeBlock: { marginHorizontal: 16 },
+  segment: { flexDirection: 'row', padding: 3, gap: 3 },
+  segmentItem: { flex: 1, height: 36, alignItems: 'center', justifyContent: 'center' },
+  segmentText: { fontSize: 14 },
+  modeDetail: { marginTop: 8, marginHorizontal: 4 },
   rowDetail: { fontSize: 12, marginTop: 2 },
 
   swatchBlock: { marginTop: 14 },

@@ -9,6 +9,7 @@ import { thumbUri } from '../storage/paths'
 import { badgeOf } from '../storage/formats'
 import { CARD, type Theme } from '../ui/theme'
 import { usePressAnimation } from '../ui/usePressAnimation'
+import { useKit } from '../looks/kit'
 import { SheetShell } from './SheetShell'
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
@@ -67,6 +68,7 @@ function Destination({
   count,
   preview,
   current,
+  first,
   theme,
   onPress,
 }: {
@@ -74,9 +76,12 @@ function Destination({
   count: number
   preview: FileEntry[]
   current: boolean
+  /** First row of the list: no rule above it in a kit look's panel. */
+  first: boolean
   theme: Theme
   onPress: () => void
 }) {
+  const { fonts, kit } = useKit()
   // Tint rather than scale, matching `ActionSheet`: a full-width row that
   // shrinks on touch looks like it is detaching from the sheet.
   const press = usePressAnimation({ scale: 1 })
@@ -95,7 +100,13 @@ function Destination({
       onPress={onPress}
       {...press.pressProps}
       android_ripple={current ? undefined : { color: theme.surfaceAlt }}
-      style={[styles.row, tint, current && styles.rowDisabled]}
+      style={[
+        styles.row,
+        tint,
+        current && styles.rowDisabled,
+        kit && styles.kitRow,
+        kit && !first && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: kit.rule(theme) },
+      ]}
       accessibilityRole="button"
       accessibilityLabel={
         current
@@ -150,10 +161,10 @@ function Destination({
       </View>
 
       <View style={styles.text}>
-        <Text numberOfLines={1} style={[styles.title, { color: current ? theme.fgFaint : theme.fg }]}>
+        <Text numberOfLines={1} style={[styles.title, { color: current ? theme.fgFaint : theme.fg }, fonts?.strong]}>
           {group.title}
         </Text>
-        <Text numberOfLines={1} style={[styles.meta, { color: theme.fgFaint }]}>
+        <Text numberOfLines={1} style={[styles.meta, { color: theme.fgFaint }, fonts?.meta]}>
           {current ? 'Current group' : count === 0 ? 'Empty' : `${count} file${count === 1 ? '' : 's'}`}
         </Text>
       </View>
@@ -243,23 +254,26 @@ export function MoveSheet({
   onMove,
   onClose,
 }: Props) {
+  const { fonts, kit } = useKit()
   return (
     <SheetShell visible={visible} theme={theme} onClose={onClose}>
-      <Text style={[styles.sheetTitle, { color: theme.fg }]}>Move to group</Text>
+      <Text style={[styles.sheetTitle, { color: theme.fg }, fonts?.title, kit?.sheetTitle]}>Move to group</Text>
       {file && (
-        <Text numberOfLines={1} style={[styles.sheetSub, { color: theme.fgDim }]}>
+        <Text numberOfLines={1} style={[styles.sheetSub, { color: theme.fgDim }, fonts?.body]}>
           {subtitle ?? file.name}
         </Text>
       )}
 
-      <ScrollView style={styles.list} bounces={false}>
-        {groups.map((group) => (
+      <ScrollView style={styles.list} contentContainerStyle={kit && styles.kitList} bounces={false}>
+        <View style={kit?.panel(theme)}>
+        {groups.map((group, i) => (
           <Destination
             key={group.id}
             group={group}
             count={counts[group.id] ?? 0}
             preview={(previews[group.id] ?? []).slice(0, PREVIEW_COUNT)}
             current={group.id === file?.groupId}
+            first={i === 0}
             theme={theme}
             onPress={() => {
               onClose()
@@ -269,6 +283,7 @@ export function MoveSheet({
             }}
           />
         ))}
+        </View>
       </ScrollView>
     </SheetShell>
   )
@@ -290,6 +305,8 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
   },
   rowDisabled: { opacity: 0.55 },
+  kitList: { paddingHorizontal: 14, paddingBottom: 4 },
+  kitRow: { paddingHorizontal: 14 },
   strip: { flexDirection: 'row', alignItems: 'center', width: CHIP_W * 2 },
   chip: {
     width: CHIP_W,

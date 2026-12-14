@@ -42,8 +42,9 @@ import { UndoToasts } from '../components/UndoToast'
 import { NavBarScrim } from '../components/NavBarScrim'
 import { MoveSheetContainer } from '../components/MoveSheet'
 import { CardPreview } from '../components/CardPreview'
-import { useTheme } from '../ui/theme'
-import { LOOK_CHOICES, setFolio, useSkin } from '../looks/registry'
+import { useLook, useTheme } from '../ui/theme'
+import { BusyOverlay } from '../components/BusyOverlay'
+import { LOOK_CHOICES, useSkin } from '../looks/registry'
 import { CLASSIC_BOARD } from '../looks/classicBoard'
 
 /** Appearance (look, colours, reading font), loaded on first open — see its header. */
@@ -182,8 +183,8 @@ export function LibraryScreen({
   const Sheet = slots.Sheet
   const Search = slots.Search
   const storedLook = useAppearance((s) => s.look)
-  /** The Folio look's switch (Library ⋯ → Folio look); see looks/folio.tsx. */
-  const folioOn = useAppearance((s) => s.folio)
+  /** Folio draws the board's floating surfaces (select bar, import, busy) its own way. */
+  const folioOn = useLook() === 'folio'
   /** A boolean, not the array, so this selector is stable (CLAUDE.md §5.1). */
   const toastShowing = usePendingRemoval((s) => s.pending.length > 0)
 
@@ -621,32 +622,18 @@ export function LibraryScreen({
         key: 'look',
         label: 'Appearance…',
         icon: 'palette',
-        meta: folioOn ? 'Folio' : LOOK_CHOICES.find((c) => c.look === storedLook)?.label,
+        meta: LOOK_CHOICES.find((c) => c.look === storedLook)?.label,
         onPress: () => {
           setAppearanceMounted(true)
           setSheet({ kind: 'look' })
         },
-      },
-      /*
-       * The Folio trial. Its own switch rather than a row in the look picker,
-       * so turning it off restores exactly the look that was there: only the
-       * flag changes (looks/registry.ts setFolio).
-       */
-      {
-        key: 'folio',
-        label: 'Folio look',
-        icon: 'board',
-        meta: folioOn ? 'On' : 'Off',
-        toggle: folioOn,
-        detail: folioOn ? 'Turn off to go back to your previous look.' : 'Try the new look. Turn it off any time.',
-        onPress: () => setFolio(!folioOn),
       },
       { key: 'export', label: 'Back up library…', icon: 'upload', onPress: () => void handleExport() },
       { key: 'restore', label: 'Restore from backup…', icon: 'restore', onPress: () => void handleRestore() },
       // Recent handled failures, by email, only when the user sends it (AUDIT5, TASKS2 R7-1).
       { key: 'report', label: 'Send a problem report…', icon: 'info', onPress: offerProblemReport },
     ],
-    [handleExport, handleRestore, storedLook, folioOn],
+    [handleExport, handleRestore, storedLook],
   )
 
 
@@ -1106,41 +1093,9 @@ export function LibraryScreen({
          * a file added during "Restoring…" was then deleted by the restore,
          * which keeps only what the backup lists, and a removal during
          * "Building backup…" deleted bytes the archive was about to read.
+         * BusyOverlay takes the touches now, for here and for App.tsx alike.
          */
-        <View
-          style={[styles.importing, { backgroundColor: folioOn ? 'transparent' : theme.overlay }]}
-          onStartShouldSetResponder={() => true}
-          accessible
-          accessibilityLabel={busy ?? 'Importing…'}
-          accessibilityLiveRegion="polite"
-        >
-          {folioOn ? (
-            // Folio: the board dimmed behind a small card (design: "Restoring a backup").
-            <>
-              {/*
-                A tint, not Glass (AUDIT6 F2). This overlay is part of the
-                board, which is the blur target itself, and a BlurView inside
-                the target it blurs makes the target's drawing contain itself.
-                It showed during a restore, the worst moment to risk a crash.
-              */}
-              <View
-                style={[
-                  StyleSheet.absoluteFill,
-                  { backgroundColor: theme.dark ? 'rgba(0,0,0,0.55)' : 'rgba(240,240,244,0.72)' },
-                ]}
-              />
-              <View style={[styles.folioFloat, styles.folioHud, { backgroundColor: theme.surface }]}>
-                <ActivityIndicator color={theme.accent} size="large" />
-                <Text style={[styles.folioHudText, { color: theme.fg }]}>{busy ?? 'Importing…'}</Text>
-              </View>
-            </>
-          ) : (
-            <>
-              <ActivityIndicator color="#fff" />
-              <Text style={styles.importingText}>{busy ?? 'Importing…'}</Text>
-            </>
-          )}
-        </View>
+        <BusyOverlay theme={theme} label={busy ?? 'Importing…'} />
       )}
 
       {/*
@@ -1237,7 +1192,7 @@ export function LibraryScreen({
           ]}
           accessibilityLiveRegion="polite"
         >
-          <Text style={[styles.selectCount, { color: theme.fg }]}>{selectedCount} selected</Text>
+          <Text style={[styles.selectCount, { color: theme.fg }, skin?.fonts.strong]}>{selectedCount} selected</Text>
           <Pressable
             onPress={() => {
               const ids = [...useSelection.getState().ids]
@@ -1250,7 +1205,7 @@ export function LibraryScreen({
             accessibilityRole="button"
             style={[styles.selectBtn, { opacity: selectedCount ? 1 : 0.4 }]}
           >
-            <Text style={[styles.selectBtnText, { color: theme.accent }]}>Move</Text>
+            <Text style={[styles.selectBtnText, { color: theme.accent }, skin?.fonts.strong]}>Move</Text>
           </Pressable>
           <Pressable
             onPress={removeSelected}
@@ -1258,10 +1213,10 @@ export function LibraryScreen({
             accessibilityRole="button"
             style={[styles.selectBtn, { opacity: selectedCount ? 1 : 0.4 }]}
           >
-            <Text style={[styles.selectBtnText, { color: theme.danger }]}>Remove</Text>
+            <Text style={[styles.selectBtnText, { color: theme.danger }, skin?.fonts.strong]}>Remove</Text>
           </Pressable>
           <Pressable onPress={clearSelection} accessibilityRole="button" style={styles.selectBtn}>
-            <Text style={[styles.selectBtnText, { color: theme.fgDim }]}>Cancel</Text>
+            <Text style={[styles.selectBtnText, { color: theme.fgDim }, skin?.fonts.strong]}>Cancel</Text>
           </Pressable>
         </View>
       )}
@@ -1368,6 +1323,4 @@ const styles = StyleSheet.create({
   folioImportText: { flex: 1, fontFamily: 'Geist-SemiBold', fontSize: 14 },
   folioCancel: { height: 36, paddingHorizontal: 14, borderRadius: 18, justifyContent: 'center' },
   folioCancelText: { fontFamily: 'Geist-SemiBold', fontSize: 14 },
-  folioHud: { width: 220, paddingVertical: 26, paddingHorizontal: 20, alignItems: 'center', gap: 12 },
-  folioHudText: { fontFamily: 'Geist-SemiBold', fontSize: 17, letterSpacing: -0.3, textAlign: 'center' },
 })

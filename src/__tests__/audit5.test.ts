@@ -143,11 +143,14 @@ function codeOnly(text: string): string {
 }
 
 test('A7: the busy overlays take every touch, and back waits', () => {
+  // Both overlays are one component now, so the property is pinned there and
+  // each site is pinned to use it (the board, and a file arriving from Share).
+  const overlay = codeOnly(source('components/BusyOverlay.tsx'))
+  assert.doesNotMatch(overlay, /pointerEvents="none"/, 'the board under it must not be usable')
+  assert.ok(overlay.includes('onStartShouldSetResponder={() => true}'))
   const board = source('screens/LibraryScreen.tsx')
-  const overlay = board.slice(board.indexOf('{(importing || busy) && bulk === null && ('))
-  const view = codeOnly(overlay.slice(0, overlay.indexOf('</View>')))
-  assert.doesNotMatch(view, /pointerEvents="none"/, 'the board under it must not be usable')
-  assert.ok(view.includes('onStartShouldSetResponder={() => true}'))
+  const busyBlock = board.slice(board.indexOf('{(importing || busy) && bulk === null && ('))
+  assert.match(busyBlock.slice(0, 900), /<BusyOverlay theme=\{theme\} label=\{busy \?\? 'Importing…'\} \/>/)
   // The busy state and its back-button guard moved to useBoardTransfers.ts (AUDIT5 E5).
   assert.ok(
     /if \(!importing && busy === null\) return\s*\n\s*const sub = BackHandler\.addEventListener\('hardwareBackPress', \(\) => true\)/.test(
@@ -158,7 +161,7 @@ test('A7: the busy overlays take every touch, and back waits', () => {
 
   const app = source('../App.tsx')
   const receiving = app.slice(app.indexOf('{receiving !== null && ('))
-  assert.doesNotMatch(codeOnly(receiving.slice(0, receiving.indexOf('</View>'))), /pointerEvents="none"/)
+  assert.match(receiving.slice(0, 400), /<BusyOverlay theme=\{theme\} label=\{receiving\} \/>/)
   assert.ok(app.includes('useIncomingFiles(loaded && !boardBusy, openReceived)'), 'files received mid-restore wait')
 })
 

@@ -70,9 +70,9 @@ export function SheetShell({ visible, theme, onClose, children }: Props) {
    * Travel distance. Measured on layout, because a sheet of three actions and a
    * sheet of thirty are very different heights and sliding by the wrong amount
    * either overshoots or leaves a gap. Falls back to the `maxHeight: 70%` cap
-   * until the first measurement lands.
+   * (88% in Folio) until the first measurement lands.
    */
-  const height = useSharedValue(screenH * 0.7)
+  const height = useSharedValue(screenH * (folio ? 0.88 : 0.7))
 
   const unmount = useCallback(() => setMounted(false), [])
 
@@ -174,7 +174,13 @@ const FOLIO_DIM = 'rgba(18,18,22,0.24)'
 
 const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
-  folioSheet: { borderTopLeftRadius: 30, borderTopRightRadius: 30, overflow: 'hidden' },
+  /*
+   * Taller than the 70% cap: the card ⋯ sheet has up to eleven actions, and at
+   * 70% its last panel — Remove — sat below the fold behind a scroll nobody
+   * sees. The glass still leaves the board's top showing, so it reads as a
+   * sheet over the board, not a new screen.
+   */
+  folioSheet: { borderTopLeftRadius: 30, borderTopRightRadius: 30, overflow: 'hidden', maxHeight: '88%' },
   folioGrabber: { width: 36, height: 5, borderRadius: 3 },
   sheet: {
     borderTopLeftRadius: 20,

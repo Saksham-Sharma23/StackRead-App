@@ -3,10 +3,7 @@ import { create } from 'zustand'
 
 import { storage } from '../storage/mmkv'
 import {
-  CLASSIC,
   DEFAULT_APPEARANCE,
-  FOLIO_DARK,
-  FOLIO_LIGHT,
   resolveAppearance,
   sanitizeAppearance,
   type ResolvedAppearance,
@@ -19,7 +16,7 @@ import { useIsPro } from './pro'
  * the reader settings.
  *
  * This stores what the user *chose*. What actually gets drawn comes from
- * `useResolvedAppearance`, which falls back to Classic without Pro — see
+ * `useResolvedAppearance`, which falls back to Folio for a Pro look without Pro — see
  * looks/appearance.ts for why the two are kept apart.
  */
 
@@ -46,7 +43,7 @@ const persisted = (s: StoredAppearance): StoredAppearance => ({
   lightTheme: s.lightTheme,
   darkTheme: s.darkTheme,
   readingFont: s.readingFont,
-  folio: s.folio,
+  folioMode: s.folioMode,
 })
 
 export const useAppearance = create<AppearanceState>((setState, get) => ({
@@ -69,8 +66,8 @@ export const useAppearance = create<AppearanceState>((setState, get) => ({
  *
  * Each field is selected separately and is a primitive, so these selectors can
  * never hand Zustand a fresh object (CLAUDE.md §5.1). The result is memoised on
- * those primitives, and Classic always resolves to the one shared `CLASSIC`
- * object.
+ * those primitives, and Classic and Folio always resolve to their shared
+ * frozen objects (`CLASSIC`, `FOLIO_LIGHT`, `FOLIO_DARK`).
  */
 export function useResolvedAppearance(systemDark: boolean): ResolvedAppearance {
   const isPro = useIsPro()
@@ -79,15 +76,14 @@ export function useResolvedAppearance(systemDark: boolean): ResolvedAppearance {
   const followSystem = useAppearance((s) => s.followSystem)
   const lightTheme = useAppearance((s) => s.lightTheme)
   const darkTheme = useAppearance((s) => s.darkTheme)
-  const folio = useAppearance((s) => s.folio)
-  return useMemo(() => {
-    // Folio first and regardless of Pro — see resolveAppearance.
-    if (folio) return systemDark ? FOLIO_DARK : FOLIO_LIGHT
-    if (!isPro || look === 'classic') return CLASSIC
-    return resolveAppearance(
-      { look, theme, followSystem, lightTheme, darkTheme, readingFont: 'default', folio: false },
-      isPro,
-      systemDark,
-    )
-  }, [isPro, look, theme, followSystem, lightTheme, darkTheme, systemDark, folio])
+  const folioMode = useAppearance((s) => s.folioMode)
+  return useMemo(
+    () =>
+      resolveAppearance(
+        { look, theme, followSystem, lightTheme, darkTheme, readingFont: 'default', folioMode },
+        isPro,
+        systemDark,
+      ),
+    [isPro, look, theme, followSystem, lightTheme, darkTheme, systemDark, folioMode],
+  )
 }

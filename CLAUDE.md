@@ -387,11 +387,12 @@ src/
                      library · libraryDiff · lifecycle · formats
   store/             Zustand stores; scroll is MMKV, not React
   ui/                theme · motion · perf · openTransition
-  __tests__/         pure logic, Node's own runner — 840 tests
+  __tests__/         pure logic, Node's own runner — 845 tests
 modules/pdf-text/    Expo module bridging pdfium text + search
 modules/incoming-files/  Expo module: files from "Open with" and "Share"
 modules/exit-info/   Expo module: why the last process ended (native crash reports)
 scripts/             tune-gradle · setup-signing · release-check · dev tools
+plugins/             Expo config plugins (withDialogAccent: Android dialog accent)
 .github/workflows/   android-release.yml — CI release build
 ```
 
@@ -446,7 +447,7 @@ lines:
 R0–R6 of [TASKS2.md](TASKS2.md) are complete. [docs/history/AUDIT4.md](docs/history/AUDIT4.md) — crash
 paths, data integrity, security, release — has every A–E finding fixed and
 recorded in its status table; **none of it is yet verified on a device**, and
-its device checklist is the next step. 840 tests pass.
+its device checklist is the next step. 845 tests pass.
 
 TASKS2 **R7 (ship readiness)**: crash and error reporting is local and
 opt-in. A fatal crash offers to email a report on the next launch — a native
@@ -467,15 +468,26 @@ prop, `onPositionChanged` event) that the instant mid-document reopen depends
 on. Upgrading the library means re-making the patch; the native parts need a
 native rebuild.
 
-**Folio look (trial).** An Apple-style look behind its own switch, Library ⋯
-→ *Folio look*: `StoredAppearance.folio`, resolved first and not behind Pro
-(`resolveAppearance`), drawn by [looks/folio.tsx](src/looks/folio.tsx) on the
-shared layout's sheets. Only the flag changes, so turning it off restores the
-stored look exactly — pinned by `folio.test.ts`. Its palettes
-(`FOLIO_PALETTES`) are deliberately not in `THEME_NAMES`. It adds two
-optional skin slots: `Fab` (the board's Add button → the Add sheet) and
-`readerTopHeight`. **Making it the default** means moving `folio` into `LOOKS`
-and the default, then retiring the switch — a decision the user has not made.
+**Folio is the default look.** Apple-style, in light and dark: Appearance →
+Look → Folio, with its own Automatic / Light / Dark (`StoredAppearance.folioMode`,
+kept apart from the palette looks' themes). `DEFAULT_APPEARANCE.look` is
+`'folio'`; Folio and Classic are free (`FREE_LOOKS`), and a Pro look without
+Pro draws Folio, not Classic (`resolveAppearance`). It began as a switch over
+the stored look; a saved `folio: true` from that build loads as the look
+(`sanitizeAppearance`) and the switch is gone from Library ⋯. Classic stays a
+choice. Pinned by `folio.test.ts` and `appearance.test.ts`. Its palettes
+(`FOLIO_PALETTES`) are deliberately not in `THEME_NAMES`. It adds optional
+skin slots: `Fab` (the board's Add button → the Add sheet), `readerTopHeight`,
+and `kit` (`LookKit`, looks/folioKit.ts) — sheet titles, row panels, the one
+primary button (ink on page), fields, floating surfaces, the busy scrim and
+the select frame — which the shared parts (prompt, move, chapters, page text,
+jump/group/display sheets, undo toast, error and password screens, find bar,
+`BusyOverlay`, select frame, "+N more") take through `useKit()`
+(looks/kit.ts). A look without a kit draws them exactly as before, so a new
+shared part takes the kit too or it reads as a different app. Folio's reader
+bars follow the page's darkness for documents (`useChromeTheme`).
+`plugins/withDialogAccent.js` sets `colorAccent`, so Android's own dialogs and
+cursors take Folio's accent instead of AppCompat's teal (needs a native build).
 Folio's frosted glass is `expo-blur`, reached only through
 [ui/Glass.tsx](src/ui/Glass.tsx): Android blurs a `BlurTargetView`, so
 App.tsx wraps **the board only** in `BlurRoot`. The reader sits beside it and

@@ -5,6 +5,7 @@ import type { Theme } from '../ui/theme'
 import { shareLibraryFile } from '../storage/shareFile'
 import { usePendingRemoval } from '../store/pendingRemoval'
 import { describe } from './errorText'
+import { useKit } from '../looks/kit'
 
 /**
  * What the reader shows when a file will not open, and what to do about it
@@ -27,6 +28,7 @@ export function ErrorView({
   onRetry?: () => void
 }) {
   const { title, body } = describe(message)
+  const { fonts, kit } = useKit()
 
   const remove = () =>
     Alert.alert('Remove from library?', `“${file.name}” will be removed from StackRead.`, [
@@ -45,10 +47,10 @@ export function ErrorView({
 
   return (
     <View style={[styles.center, { backgroundColor: theme.bg }]} accessibilityLiveRegion="polite">
-      <Text style={[styles.title, { color: theme.fg }]} accessibilityRole="header">
+      <Text style={[styles.title, { color: theme.fg }, fonts?.title, kit && styles.kitTitle]} accessibilityRole="header">
         {title}
       </Text>
-      <Text style={[styles.body, { color: theme.fgDim }]}>{body}</Text>
+      <Text style={[styles.body, { color: theme.fgDim }, fonts?.body]}>{body}</Text>
       <View style={styles.actions}>
         {onRetry && !missing && <Action theme={theme} label="Try again" primary onPress={onRetry} />}
         {!missing && <Action theme={theme} label="Open in another app" onPress={share} />}
@@ -71,6 +73,8 @@ function Action({
   danger?: boolean
   onPress: () => void
 }) {
+  const { fonts, kit } = useKit()
+  const fill = kit ? (primary ? kit.primary(theme) : kit.secondary(theme)) : null
   return (
     <Pressable
       onPress={onPress}
@@ -80,10 +84,19 @@ function Action({
         primary
           ? { backgroundColor: theme.accent, borderColor: theme.accent }
           : { borderColor: theme.border },
+        fill && [kit!.button, styles.kitButton, { backgroundColor: fill.fill }],
         pressed && styles.pressed,
       ]}
     >
-      <Text style={[styles.buttonText, { color: primary ? '#fff' : danger ? theme.danger : theme.fg }]}>{label}</Text>
+      <Text
+        style={[
+          styles.buttonText,
+          { color: fill ? (danger ? theme.danger : fill.ink) : primary ? '#fff' : danger ? theme.danger : theme.fg },
+          fonts?.strong,
+        ]}
+      >
+        {label}
+      </Text>
     </Pressable>
   )
 }
@@ -96,4 +109,6 @@ const styles = StyleSheet.create({
   button: { borderWidth: 1, borderRadius: 10, paddingVertical: 12, alignItems: 'center' },
   pressed: { opacity: 0.75 },
   buttonText: { fontSize: 15, fontWeight: '600' },
+  kitTitle: { fontSize: 20, letterSpacing: -0.4 },
+  kitButton: { paddingVertical: 0, justifyContent: 'center' },
 })

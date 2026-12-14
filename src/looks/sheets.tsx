@@ -16,6 +16,7 @@ import { Icon } from './Icon'
 import { READING_PALETTES } from './palettes'
 import { LOOK_PAGE, PAGE_CHOICES, READING_FONT_CHOICES } from './readingFonts'
 import { useLookFonts, useSkin } from './registry'
+import { useKit } from './kit'
 import { face, groupTint, type LookFonts } from './skin'
 import { cleanTitle, positionLabel } from './text'
 import { Duration, Ease } from '../ui/motion'
@@ -46,10 +47,11 @@ const after = (onClose: () => void, fn: () => void) => () => {
 }
 
 function Header({ title, subtitle, theme, fonts, right }: { title: string; subtitle?: string; theme: Theme; fonts: LookFonts | null; right?: string }) {
+  const { kit } = useKit()
   return (
     <View style={styles.head}>
       <View style={styles.headRow}>
-        <Text numberOfLines={1} style={[styles.title, { color: theme.fg }, fonts?.title]}>
+        <Text numberOfLines={1} style={[styles.title, { color: theme.fg }, fonts?.title, kit?.sheetTitle]}>
           {title}
         </Text>
         {right ? <Text style={[styles.meta, { color: theme.fgFaint }, fonts?.meta]}>{right}</Text> : null}
@@ -128,6 +130,7 @@ export interface JumpSheetProps {
  */
 export function JumpSheet({ visible, theme, files, index, groupId, groupTitle, onPick, onClose }: JumpSheetProps) {
   const fonts = useLookFonts()
+  const { kit } = useKit()
   const [filter, setFilter] = useState('')
   const r = useSkin()?.corner ?? 12
   useEffect(() => {
@@ -151,7 +154,7 @@ export function JumpSheet({ visible, theme, files, index, groupId, groupTitle, o
         </Text>
       </View>
       {files.length > 8 && (
-        <View style={[styles.filter, { backgroundColor: theme.surfaceAlt, borderRadius: Math.min(r, 10) }]}>
+        <View style={[styles.filter, { backgroundColor: theme.surfaceAlt, borderRadius: Math.min(r, 10) }, kit && [kit.field(theme), styles.panelInset]]}>
           <Icon name="search" size={16} color={theme.fgFaint} />
           <TextInput
             value={filter}
@@ -165,7 +168,8 @@ export function JumpSheet({ visible, theme, files, index, groupId, groupTitle, o
           />
         </View>
       )}
-      <ScrollView style={styles.list} bounces={false} keyboardShouldPersistTaps="handled">
+      <ScrollView style={styles.list} contentContainerStyle={kit && styles.panelList} bounces={false} keyboardShouldPersistTaps="handled">
+        <View style={kit?.panel(theme)}>
         {rows.map(({ f, i, title }, j) => {
           const current = i === index
           return (
@@ -175,7 +179,13 @@ export function JumpSheet({ visible, theme, files, index, groupId, groupTitle, o
               disabled={current}
               onPress={after(onClose, () => onPick(i))}
               android_ripple={{ color: theme.surfaceAlt }}
-              style={[styles.row, styles.fileRow, current && { backgroundColor: theme.surfaceAlt }]}
+              style={[
+                styles.row,
+                styles.fileRow,
+                current && { backgroundColor: kit ? 'transparent' : theme.surfaceAlt },
+                kit && styles.panelRow,
+                kit && j > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: kit.rule(theme) },
+              ]}
             >
               {current && <View style={[styles.currentBar, { backgroundColor: theme.accent }]} />}
               <Text style={[styles.no, { color: current ? theme.accent : theme.fgFaint }, fonts?.meta]}>{positionLabel(i)}</Text>
@@ -188,6 +198,7 @@ export function JumpSheet({ visible, theme, files, index, groupId, groupTitle, o
           )
         })}
         {rows.length === 0 && <Text style={[styles.empty, { color: theme.fgFaint }, fonts?.body]}>No files match</Text>}
+        </View>
       </ScrollView>
     </SheetShell>
   )
@@ -207,10 +218,12 @@ export interface GroupSheetProps {
 
 export function GroupSheet({ visible, theme, groups, counts, currentId, onPick, onClose }: GroupSheetProps) {
   const fonts = useLookFonts()
+  const { kit } = useKit()
   return (
     <SheetShell visible={visible} theme={theme} onClose={onClose}>
       <Header title="Switch group" theme={theme} fonts={fonts} />
-      <ScrollView style={styles.list} bounces={false}>
+      <ScrollView style={styles.list} contentContainerStyle={kit && styles.panelList} bounces={false}>
+        <View style={kit?.panel(theme)}>
         {groups.map((g, i) => {
           const count = counts[g.id] ?? 0
           const current = g.id === currentId
@@ -223,7 +236,12 @@ export function GroupSheet({ visible, theme, groups, counts, currentId, onPick, 
               disabled={disabled}
               onPress={after(onClose, () => onPick(g.id))}
               android_ripple={{ color: theme.surfaceAlt }}
-              style={[styles.row, current && { backgroundColor: theme.surfaceAlt }]}
+              style={[
+                styles.row,
+                current && !kit && { backgroundColor: theme.surfaceAlt },
+                kit && styles.panelRow,
+                kit && i > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: kit.rule(theme) },
+              ]}
             >
               <View style={[styles.chip, { backgroundColor: groupTint(theme, g.id) }]} />
               <Text numberOfLines={1} style={[styles.label, styles.flex, { color: count === 0 ? theme.fgFaint : theme.fg }, fonts?.body]}>
@@ -234,6 +252,7 @@ export function GroupSheet({ visible, theme, groups, counts, currentId, onPick, 
             </AnimatedPressable>
           )
         })}
+        </View>
       </ScrollView>
     </SheetShell>
   )
@@ -252,6 +271,9 @@ export function DisplaySheet({ visible, theme, onClose }: { visible: boolean; th
   const readingFont = useAppearance((a) => a.readingFont)
   const setAppearance = useAppearance((a) => a.set)
   const r = useSkin()?.corner ?? 12
+  const { kit } = useKit()
+  /** Controls sit on the look's panel colour in a kit look, as its rows do. */
+  const well = kit ? (kit.panel(theme).backgroundColor as string) : theme.surfaceAlt
 
   // Plain functions, not components: a component defined in render remounts
   // its buttons on every change, which drops their press feedback.
@@ -262,16 +284,16 @@ export function DisplaySheet({ visible, theme, onClose }: { visible: boolean; th
     </View>
   )
   const stepper = (value: string, onDec: () => void, onInc: () => void, icon: 'spacing' | 'margins' | 'type') => (
-    <View style={[styles.stepper, { backgroundColor: theme.surfaceAlt, borderRadius: r }]}>
+    <View style={[styles.stepper, { backgroundColor: well, borderRadius: r }]}>
       <Pressable onPress={onDec} style={styles.stepBtn} hitSlop={4} accessibilityLabel="Less">
-        <Text style={[styles.stepGlyph, { color: theme.fg }]}>−</Text>
+        <Text style={[styles.stepGlyph, { color: theme.fg }, fonts?.body]}>−</Text>
       </Pressable>
       <View style={styles.stepMid}>
         <Icon name={icon} size={16} color={theme.fgFaint} />
         <Text style={[styles.stepValue, { color: theme.fg }, fonts?.meta]}>{value}</Text>
       </View>
       <Pressable onPress={onInc} style={styles.stepBtn} hitSlop={4} accessibilityLabel="More">
-        <Text style={[styles.stepGlyph, { color: theme.fg }]}>+</Text>
+        <Text style={[styles.stepGlyph, { color: theme.fg }, fonts?.body]}>+</Text>
       </Pressable>
     </View>
   )
@@ -280,7 +302,7 @@ export function DisplaySheet({ visible, theme, onClose }: { visible: boolean; th
     <SheetShell visible={visible} theme={theme} onClose={onClose}>
       <View style={styles.head}>
         <View style={styles.headRow}>
-          <Text style={[styles.title, { color: theme.fg }, fonts?.title]}>Display</Text>
+          <Text style={[styles.title, { color: theme.fg }, fonts?.title, kit?.sheetTitle]}>Display</Text>
           <Pressable
             onPress={() => {
               s.reset()
@@ -301,11 +323,11 @@ export function DisplaySheet({ visible, theme, onClose }: { visible: boolean; th
               <Pressable
                 key={c.font}
                 onPress={() => setAppearance('readingFont', c.font)}
-                style={[styles.fontChip, { backgroundColor: theme.surfaceAlt, borderColor: sel ? theme.accent : 'transparent', borderRadius: r }]}
+                style={[styles.fontChip, { backgroundColor: well, borderColor: sel ? theme.accent : 'transparent', borderRadius: r }]}
                 accessibilityState={{ selected: sel }}
               >
                 <Text style={[styles.fontAa, { color: theme.fg }, c.preview ? face(c.preview) : null]}>Aa</Text>
-                <Text style={[styles.fontName, { color: sel ? theme.accent : theme.fgDim }]}>{c.label}</Text>
+                <Text style={[styles.fontName, { color: sel ? theme.accent : theme.fgDim }, fonts?.meta]}>{c.label}</Text>
               </Pressable>
             )
           })}
@@ -359,7 +381,7 @@ export function DisplaySheet({ visible, theme, onClose }: { visible: boolean; th
                     <View style={[styles.pageHalf, { backgroundColor: READING_PALETTES.Night.page }]} />
                   )}
                 </View>
-                <Text style={[styles.pageName, { color: sel ? theme.fg : theme.fgFaint }]}>{label}</Text>
+                <Text style={[styles.pageName, { color: sel ? theme.fg : theme.fgFaint }, fonts?.meta]}>{label}</Text>
               </Pressable>
             )
           })}
@@ -521,6 +543,10 @@ const styles = StyleSheet.create({
   currentBar: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 3 },
   no: { fontSize: 12, width: 26 },
   chip: { width: 12, height: 12, borderRadius: 3 },
+  // A kit look's rows sit in a rounded panel, inset from the sheet's edge.
+  panelList: { paddingHorizontal: 14, paddingBottom: 4 },
+  panelRow: { paddingHorizontal: 14 },
+  panelInset: { marginHorizontal: 14, borderWidth: StyleSheet.hairlineWidth },
   chipSmall: { width: 8, height: 8, borderRadius: 2 },
 
   display: { paddingHorizontal: 20, gap: 10, paddingBottom: 8 },

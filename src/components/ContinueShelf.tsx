@@ -33,7 +33,13 @@ function ContinueShelfImpl({
   return (
     <View style={[styles.row, slots.rowStyle]}>
       <Text
-        style={[styles.title, { color: theme.fg }, slots.groupTitle(theme)]}
+        style={[
+          styles.title,
+          { color: theme.fg },
+          slots.groupTitle(theme),
+          // In line with the cards under it and the group titles below it, whatever the look's inset.
+          slots.stripStyle?.paddingHorizontal != null && { paddingHorizontal: slots.stripStyle.paddingHorizontal },
+        ]}
         accessibilityRole="header"
         numberOfLines={1}
       >

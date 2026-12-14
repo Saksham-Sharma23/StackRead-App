@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native'
 import type { Theme } from '../ui/theme'
 import { Icon } from './Icon'
 import { useLookFonts, useSkin } from './registry'
+import { useKit } from './kit'
 import { ext, type EmptyBoardProps } from './skin'
 
 /**
@@ -61,6 +62,9 @@ export function LookEmptyBoard({ theme, onAddFiles, onImport }: EmptyBoardProps)
   const e = ext(theme)
   const fonts = useLookFonts()
   const corner = useSkin()?.corner ?? 14
+  // A kit look's one primary button (Folio: ink on page); else the accent.
+  const { kit } = useKit()
+  const primary = kit ? kit.primary(theme) : { fill: theme.accent, ink: e.onAccent }
   return (
     <View style={styles.empty}>
       <Illustration theme={theme} corner={corner} />
@@ -74,11 +78,11 @@ export function LookEmptyBoard({ theme, onAddFiles, onImport }: EmptyBoardProps)
       </Text>
       <Pressable
         onPress={onAddFiles}
-        style={[styles.btn, { backgroundColor: theme.accent, borderRadius: corner }]}
+        style={[styles.btn, { backgroundColor: primary.fill, borderRadius: corner }]}
         android_ripple={{ color: theme.border }}
       >
-        <Icon name="filePlus" size={20} color={e.onAccent} />
-        <Text style={[styles.btnText, { color: e.onAccent }, fonts?.strong]}>Add files</Text>
+        <Icon name="filePlus" size={20} color={primary.ink} />
+        <Text style={[styles.btnText, { color: primary.ink }, fonts?.strong]}>Add files</Text>
       </Pressable>
       <Pressable
         onPress={onImport}

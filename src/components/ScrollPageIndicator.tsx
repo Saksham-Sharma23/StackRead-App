@@ -11,6 +11,7 @@ import Animated, {
 
 import { usePageNav } from '../store/pageNav'
 import { Duration, Ease, Spring, Timing } from '../ui/motion'
+import { useKit } from '../looks/kit'
 
 /**
  * A draggable scroll position control: a thin track down the right edge with a
@@ -89,6 +90,8 @@ export function ScrollPageIndicator({
   const pos = usePageNav((s) => s.byFile[fileId])
   const requestJump = usePageNav((s) => s.requestJump)
 
+  // The look's type for the badge; its colours stay dark, as they must on any page.
+  const { fonts } = useKit()
   const visible = useSharedValue(0)
   const progress = useSharedValue(0)
   const active = useSharedValue(0)
@@ -407,7 +410,7 @@ export function ScrollPageIndicator({
         publisher label rather than as the thing holding the layout together.
       */}
       <Animated.View style={[styles.badge, badge]} pointerEvents="none">
-        <Text numberOfLines={1} style={styles.badgeText}>
+        <Text numberOfLines={1} style={[styles.badgeText, fonts?.metaStrong]}>
           {/*
             While a seek is outstanding the badge shows where the reader is
             *going*, not the page being left — the label is dropped in that
@@ -417,7 +420,7 @@ export function ScrollPageIndicator({
           {dragging || pendingPage !== null
             ? (dragging ? dragPage : pendingPage)
             : (pos?.label ?? current)}
-          <Text style={styles.badgeTotal}>{` / ${total}`}</Text>
+          <Text style={[styles.badgeTotal, fonts?.meta]}>{` / ${total}`}</Text>
         </Text>
 
         {/*
@@ -430,7 +433,7 @@ export function ScrollPageIndicator({
         {!dragging && pendingPage === null && pos?.percent != null && (
           <>
             <View style={styles.badgeDivider} />
-            <Text style={styles.badgePercent}>{pos.percent}%</Text>
+            <Text style={[styles.badgePercent, fonts?.meta]}>{pos.percent}%</Text>
           </>
         )}
       </Animated.View>

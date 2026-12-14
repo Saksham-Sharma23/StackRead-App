@@ -4,6 +4,7 @@ import Animated, { interpolateColor, useAnimatedStyle } from 'react-native-reani
 import type { TocEntry } from '../renderers/webview/pagination'
 import type { Theme } from '../ui/theme'
 import { usePressAnimation } from '../ui/usePressAnimation'
+import { useKit } from '../looks/kit'
 import { SheetShell } from './SheetShell'
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
@@ -11,13 +12,16 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
 /** One chapter row, indented by depth. */
 function Entry({
   entry,
+  first,
   theme,
   onPress,
 }: {
   entry: TocEntry
+  first: boolean
   theme: Theme
   onPress: () => void
 }) {
+  const { fonts, kit } = useKit()
   const press = usePressAnimation({ scale: 1 })
 
   const tint = useAnimatedStyle(() => ({
@@ -33,7 +37,13 @@ function Entry({
       onPress={onPress}
       {...press.pressProps}
       android_ripple={{ color: theme.surfaceAlt }}
-      style={[styles.item, { paddingLeft: 20 + entry.depth * 18 }, tint]}
+      style={[
+        styles.item,
+        { paddingLeft: (kit ? 14 : 20) + entry.depth * 18 },
+        kit && styles.kitItem,
+        kit && !first && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: kit.rule(theme) },
+        tint,
+      ]}
     >
       <Text
         numberOfLines={2}
@@ -43,6 +53,7 @@ function Entry({
             color: entry.depth === 0 ? theme.fg : theme.fgDim,
             fontWeight: entry.depth === 0 ? '500' : '400',
           },
+          fonts && (entry.depth === 0 ? fonts.medium : fonts.body),
         ]}
       >
         {entry.title}
@@ -74,25 +85,28 @@ export function TocSheet({
   onSelect: (href: string) => void
   onClose: () => void
 }) {
+  const { fonts, kit } = useKit()
   return (
     <SheetShell visible={visible} theme={theme} onClose={onClose}>
       <View style={styles.head}>
-        <Text style={[styles.title, { color: theme.fg }]}>Chapters</Text>
-        <Text style={[styles.count, { color: theme.fgFaint }]}>
+        <Text style={[styles.title, { color: theme.fg }, fonts?.title, kit?.sheetTitle]}>Chapters</Text>
+        <Text style={[styles.count, { color: theme.fgFaint }, fonts?.meta]}>
           {entries.length === 0 ? 'none' : `${entries.length}`}
         </Text>
       </View>
 
       {entries.length === 0 ? (
-        <Text style={[styles.empty, { color: theme.fgDim }]}>
+        <Text style={[styles.empty, { color: theme.fgDim }, fonts?.body]}>
           This file doesn’t include a chapter list.
         </Text>
       ) : (
-        <ScrollView style={styles.list} bounces={false}>
+        <ScrollView style={styles.list} contentContainerStyle={kit && styles.kitList} bounces={false}>
+          <View style={kit?.panel(theme)}>
           {entries.map((entry, i) => (
             <Entry
               key={`${entry.href}-${i}`}
               entry={entry}
+              first={i === 0}
               theme={theme}
               onPress={() => {
                 onClose()
@@ -101,6 +115,7 @@ export function TocSheet({
               }}
             />
           ))}
+          </View>
         </ScrollView>
       )}
     </SheetShell>
@@ -121,4 +136,6 @@ const styles = StyleSheet.create({
   list: { flexGrow: 0 },
   item: { paddingVertical: 13, paddingRight: 20 },
   itemText: { fontSize: 15, lineHeight: 20 },
+  kitList: { paddingHorizontal: 14, paddingBottom: 4 },
+  kitItem: { paddingRight: 14 },
 })

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
 
 import type { Theme } from '../ui/theme'
+import { useKit } from '../looks/kit'
 
 /**
  * Asks for a protected PDF's password, in the reader, where the page would be
@@ -30,6 +31,7 @@ export function PdfPasswordPrompt({
   focus: boolean
   onSubmit: (password: string) => void
 }) {
+  const { fonts, kit } = useKit()
   const [value, setValue] = useState('')
   const submit = () => {
     if (value) onSubmit(value)
@@ -37,8 +39,8 @@ export function PdfPasswordPrompt({
 
   return (
     <View style={[styles.host, { backgroundColor: theme.bg }]}>
-      <Text style={[styles.title, { color: theme.fg }]}>{title}</Text>
-      <Text style={[styles.body, { color: theme.fgDim }]}>
+      <Text style={[styles.title, { color: theme.fg }, fonts?.title, kit && styles.kitTitle]}>{title}</Text>
+      <Text style={[styles.body, { color: theme.fgDim }, fonts?.body]}>
         Enter its password to read it. StackRead keeps the password only until the app is closed.
       </Text>
       <TextInput
@@ -54,13 +56,17 @@ export function PdfPasswordPrompt({
         placeholder="Password"
         placeholderTextColor={theme.fgFaint}
         accessibilityLabel="PDF password"
+        selectionColor={theme.accent}
         style={[
           styles.input,
-          { color: theme.fg, borderColor: wrong ? theme.danger : theme.border, backgroundColor: theme.surface },
+          { color: theme.fg, borderColor: theme.border, backgroundColor: theme.surface },
+          kit?.field(theme),
+          fonts?.body,
+          wrong ? { borderColor: theme.danger } : null,
         ]}
       />
       {wrong && (
-        <Text style={[styles.wrong, { color: theme.danger }]} accessibilityLiveRegion="polite">
+        <Text style={[styles.wrong, { color: theme.danger }, fonts?.body]} accessibilityLiveRegion="polite">
           That password didn’t open it. Try again.
         </Text>
       )}
@@ -71,10 +77,11 @@ export function PdfPasswordPrompt({
         accessibilityState={{ disabled: !value }}
         style={({ pressed }) => [
           styles.button,
-          { backgroundColor: theme.accent, opacity: !value ? 0.4 : pressed ? 0.8 : 1 },
+          { backgroundColor: kit ? kit.primary(theme).fill : theme.accent, opacity: !value ? 0.4 : pressed ? 0.8 : 1 },
+          kit && [kit.button, styles.kitButton],
         ]}
       >
-        <Text style={styles.buttonText}>Open</Text>
+        <Text style={[styles.buttonText, fonts?.strong, kit && { color: kit.primary(theme).ink }]}>Open</Text>
       </Pressable>
     </View>
   )
@@ -95,4 +102,6 @@ const styles = StyleSheet.create({
   wrong: { fontSize: 13, alignSelf: 'stretch' },
   button: { alignSelf: 'stretch', alignItems: 'center', borderRadius: 10, paddingVertical: 12, marginTop: 4 },
   buttonText: { color: '#fff', fontSize: 15, fontWeight: '600' },
+  kitTitle: { fontSize: 20, letterSpacing: -0.4 },
+  kitButton: { paddingVertical: 0, justifyContent: 'center' },
 })
