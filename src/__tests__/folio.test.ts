@@ -133,16 +133,20 @@ test('Android’s own dialogs take Folio’s accent, not AppCompat’s teal', as
   assert.ok(app.expo.plugins.includes('./plugins/withDialogAccent'), 'the plugin is registered')
 })
 
-test('glass without blur is nearly opaque, so page text cannot read through a sheet', async () => {
+test('glass without blur is opaque, so page text cannot read through a sheet', async () => {
   const { readFileSync } = await import('node:fs')
   const glass = readFileSync('src/ui/Glass.tsx', 'utf8')
   assert.match(glass, /backgroundColor: solidTint\(tint\)/, 'the no-blur branch uses the solid tint')
   // The helper, rebuilt from source: Glass.tsx imports react-native and cannot load here.
   const body = /export function solidTint[\s\S]*?\n\}/.exec(glass)?.[0]
   assert.ok(body)
-  const solidTint = new Function(`const SOLID_ALPHA = 0.97; ${body.replace('export ', '').replace(/: string/g, '')}; return solidTint`)()
-  assert.equal(solidTint('rgba(28,28,30,0.80)'), 'rgba(28,28,30,0.97)')
-  assert.equal(solidTint('rgba(246, 246, 248, 0.84)'), 'rgba(246,246,248,0.97)')
-  assert.equal(solidTint('rgba(0,0,0,0.99)'), 'rgba(0,0,0,0.99)')
+  // The constant read from the source too: at 0.97 a page of text still read
+  // through a dark sheet on a device, so what is pinned is "opaque".
+  const alpha = Number(/export const SOLID_ALPHA = ([\d.]+)/.exec(glass)?.[1])
+  assert.equal(alpha, 1, 'no ghost of the page through a sheet')
+  const solidTint = new Function(`const SOLID_ALPHA = ${alpha}; ${body.replace('export ', '').replace(/: string/g, '')}; return solidTint`)()
+  assert.equal(solidTint('rgba(28,28,30,0.80)'), 'rgba(28,28,30,1)')
+  assert.equal(solidTint('rgba(246, 246, 248, 0.84)'), 'rgba(246,246,248,1)')
+  assert.equal(solidTint('rgba(0,0,0,1)'), 'rgba(0,0,0,1)')
   assert.equal(solidTint('#ffffff'), '#ffffff')
 })

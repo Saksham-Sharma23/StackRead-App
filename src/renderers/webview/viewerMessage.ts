@@ -35,6 +35,9 @@ export interface ViewerMessage {
   ms?: number
   anchors?: number
   href?: string
+  /** 'tapResult': which tap, and whether the page took it (store/readerTap). */
+  id?: number
+  handled?: boolean
 }
 
 /**
@@ -99,6 +102,10 @@ export function parseViewerMessage(data: unknown): ViewerMessage | null {
   set('message', str(m.message, LIMITS.message))
   set('href', str(m.href, LIMITS.href))
   if (typeof m.truncated === 'boolean') out.truncated = m.truncated
+  set('id', num(m.id, 0, 1e9))
+  // At worst a page script answers "handled" to every tap and the bars stop
+  // toggling on a tap; the ⋯ menu and back still work. Nothing else follows.
+  if (typeof m.handled === 'boolean') out.handled = m.handled
 
   return out
 }

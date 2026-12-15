@@ -11,6 +11,6 @@ declare module 'mammoth/mammoth.browser' {
     value: string
     messages: { type: string; message: string }[]
   }
-  export function convertToHtml(input: { arrayBuffer: ArrayBuffer }): Promise<ConvertResult>
+  export function convertToHtml(input: { arrayBuffer: ArrayBuffer }, options?: { styleMap?: string[] }): Promise<ConvertResult>
   export function extractRawText(input: { arrayBuffer: ArrayBuffer }): Promise<ConvertResult>
 }

@@ -136,7 +136,9 @@ test('D8: group switch returns to the last file read there; tap zones and go-to-
   assert.ok(sw.includes('setIndex(at >= 0 ? at : 0)'))
   assert.ok(reader.includes('usePageNav.getState().requestJump(t.current.id, target)'))
   assert.ok(reader.includes("key: 'goto'"))
-  assert.match(source('components/HorizontalPager.tsx'), /if \(onTap\) runOnJS\(onTap\)\(e\.x\)/)
+  // The tap carries its x (the zones need it); y joined it so a WebView page
+  // can click what is under the finger (store/readerTap).
+  assert.match(source('components/HorizontalPager.tsx'), /if \(onTap\) runOnJS\(onTap\)\(e\.x\b/)
 })
 
 /* ---------------------------------------------------------- D6 errors */

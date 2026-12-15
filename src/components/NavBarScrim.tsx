@@ -32,8 +32,9 @@ import type { Theme } from '../ui/theme'
  * A scrim there would contradict the one rule the reader has: tap, and the
  * document owns the screen.
  */
-export function NavBarScrim({ theme }: { theme: Theme }) {
+export function NavBarScrim({ theme, edge = 'bottom' }: { theme: Theme; edge?: 'top' | 'bottom' }) {
   const insets = useSafeAreaInsets()
+  const inset = edge === 'top' ? insets.top : insets.bottom
 
   /*
    * Nothing to draw when the system reports no inset.
@@ -42,18 +43,27 @@ export function NavBarScrim({ theme }: { theme: Theme }) {
    * this to zero — and a zero-height strip is still a view the compositor walks.
    * Returning null keeps the hierarchy honest about whether the strip exists.
    */
-  if (insets.bottom <= 0) return null
+  if (inset <= 0) return null
+
+  /*
+   * `edge="top"` is the same strip mirrored behind the status bar: the board
+   * scrolls under it too, and without one the clock and icons sat on top of
+   * card titles (seen on a device, 2026-12-15). Opaque at the screen edge,
+   * clear toward the content, so the bands run in the other order.
+   */
+  const bands = edge === 'top' ? [...theme.navScrim].reverse() : theme.navScrim
+  const line = <View style={[styles.edge, { backgroundColor: theme.navScrimEdge }]} />
 
   return (
     <View
       pointerEvents="none"
-      style={[styles.root, { height: insets.bottom }]}
+      style={[styles.root, edge === 'top' ? styles.top : styles.bottom, { height: inset }]}
       // Decorative: it must never be announced, and it must never take a touch.
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
     >
-      <View style={[styles.edge, { backgroundColor: theme.navScrimEdge }]} />
-      {theme.navScrim.map((color, i) => (
+      {edge === 'bottom' ? line : null}
+      {bands.map((color, i) => (
         // Equal-height bands, keyed by position because the ramp is fixed at
         // four stops and never reorders.
         <View key={i} style={[styles.band, { backgroundColor: color }]} />
@@ -63,7 +73,9 @@ export function NavBarScrim({ theme }: { theme: Theme }) {
 }
 
 const styles = StyleSheet.create({
-  root: { position: 'absolute', left: 0, right: 0, bottom: 0 },
+  root: { position: 'absolute', left: 0, right: 0 },
+  top: { top: 0 },
+  bottom: { bottom: 0 },
   edge: { height: StyleSheet.hairlineWidth },
   /* `flex: 1` so the four bands divide whatever the inset turns out to be —
      it differs between 3-button and gesture navigation, and between

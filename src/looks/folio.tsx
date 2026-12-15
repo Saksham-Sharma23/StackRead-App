@@ -12,8 +12,8 @@ import Animated, {
 import { Image } from 'expo-image'
 
 import { cardLabel } from '../components/cardLabel'
+import { PageScrubber } from '../components/PageScrubber'
 import { thumbUri } from '../storage/paths'
-import { usePageNav } from '../store/pageNav'
 import { useLastRead } from '../store/lastRead'
 import { CARD, type Theme } from '../ui/theme'
 import { usePressAnimation } from '../ui/usePressAnimation'
@@ -149,9 +149,6 @@ const s = StyleSheet.create({
   lastChip: { alignSelf: 'flex-end', paddingHorizontal: 14, paddingVertical: 9, borderRadius: 16 },
   capsule: { height: 54, borderRadius: 27, flexDirection: 'row', alignItems: 'center', gap: 14, paddingLeft: 20, paddingRight: 18 },
   pageNo: { ...FONTS.strong, fontSize: 13, fontVariant: ['tabular-nums'] },
-  bar: { flex: 1, height: 4, borderRadius: 2, justifyContent: 'center' },
-  barFill: { position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 2 },
-  barKnob: { position: 'absolute', width: 14, height: 14, marginLeft: -7, borderRadius: 7, boxShadow: '0px 1px 4px rgba(0,0,0,0.3)' },
   dotsPill: { alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 11, paddingVertical: 8, borderRadius: 12 },
   dot: { height: 6, borderRadius: 3 },
   dotsText: { ...FONTS.metaStrong, fontSize: 12, fontVariant: ['tabular-nums'] },
@@ -412,14 +409,9 @@ function Dot({ i, swipe, theme }: { i: number; swipe: SharedValue<number>; theme
   return <Animated.View style={[s.dot, { backgroundColor: theme.fg }, style]} />
 }
 
-function ReaderBottom({ theme: appTheme, insetBottom, files, index, fileId, swipe }: ReaderBottomProps) {
+function ReaderBottom({ theme: appTheme, insetBottom, files, index, fileId, swipe, onPickFile, onSeekingChange }: ReaderBottomProps) {
   const theme = useChromeTheme(appTheme, files[index]?.format)
-  const reported = usePageNav((st) => st.byFile[fileId])
-  // A one-page document (an image, a short PDF) says nothing with "1 / 1":
-  // the capsule shows where the file is in its group instead.
-  const pos = reported && reported.total > 1 ? reported : undefined
   const next = files[index + 1]
-  const pct = pos && pos.total > 0 ? Math.min(1, Math.max(0, pos.current / pos.total)) : null
   const many = files.length > MAX_DOTS
   return (
     <View style={[s.rBottom, { paddingBottom: insetBottom + 12 }]} pointerEvents="box-none">
@@ -451,15 +443,27 @@ function ReaderBottom({ theme: appTheme, insetBottom, files, index, fileId, swip
           )}
         </View>
       ) : null}
+      {/*
+        The page bar is a control: drag or tap to go to a page (or, for a
+        document without pages, to a file of the group). See PageScrubber.
+      */}
       <View style={[s.capsule, glass(theme)]}>
-        <Text style={[s.pageNo, { color: theme.fg }]}>
-          {pos ? `${pos.label ?? pos.current}` : `${index + 1}`}
-          <Text style={{ color: theme.fgDim }}>{pos ? ` / ${pos.total}` : ` / ${files.length}`}</Text>
-        </Text>
-        <View style={[s.bar, { backgroundColor: theme.border }]}>
-          <View style={[s.barFill, { backgroundColor: theme.accent, width: `${(pct ?? (index + 1) / files.length) * 100}%` }]} />
-          <View style={[s.barKnob, { backgroundColor: theme.dark ? theme.fg : '#FFFFFF', left: `${(pct ?? (index + 1) / files.length) * 100}%` }]} />
-        </View>
+        <PageScrubber
+          fileId={fileId}
+          swipe={swipe}
+          fileIndex={index}
+          fileCount={files.length}
+          labelStyle={s.pageNo}
+          colors={{
+            fg: theme.fg,
+            fgDim: theme.fgDim,
+            track: theme.border,
+            fill: theme.accent,
+            knob: theme.dark ? theme.fg : '#FFFFFF',
+          }}
+          onPickFile={onPickFile}
+          onSeekingChange={onSeekingChange}
+        />
       </View>
     </View>
   )

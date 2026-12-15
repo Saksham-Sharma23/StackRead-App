@@ -49,7 +49,7 @@ export const blurTargetRef: { current: RNView | null } = { current: null }
  * otherwise re-record the open document every frame — a live Chromium
  * WebView or the pdfium view — through a second RenderNode. That is the
  * likely cause of the Folio-only crash on opening a file, and a per-frame
- * cost even where it does not crash. They keep their tint, made nearly opaque
+ * cost even where it does not crash. They keep their tint, made opaque
  * (`solidTint`): a tint chosen to sit over a blur lets a page of text show
  * through when there is no blur under it.
  */
@@ -114,11 +114,15 @@ export function Glass({
   )
 }
 
-/** Below this a tint without blur lets the text behind it read through. */
-export const SOLID_ALPHA = 0.97
+/**
+ * Opaque. 0.97 was tried first and, on a device, a page of text still read
+ * through a dark sheet: 3% of white text on near-black is a visible ghost.
+ * With no blur under it there is nothing for a glass tint to show.
+ */
+export const SOLID_ALPHA = 1
 
 /**
- * A glass tint for use without blur: the same colour, nearly opaque. The tints
+ * A glass tint for use without blur: the same colour, opaque. The tints
  * are chosen to sit over a blur (0.8–0.86), which hides what is behind; on
  * their own, over a page of text, they let the text show through the sheet.
  */

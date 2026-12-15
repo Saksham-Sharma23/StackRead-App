@@ -222,16 +222,35 @@ jobs:
           STACKREAD_KEY_PASSWORD: ${{ secrets.STACKREAD_KEY_PASSWORD }}
           STACKREAD_KEY_ALIAS: ${{ secrets.STACKREAD_KEY_ALIAS }}
         working-directory: android
+        #
+        # Gradle names its output after the module and build type —
+        # `app-release.apk`, `app-release.aab` — and that is the name a
+        # downloader gets. So the file is renamed here, before anything reads
+        # it: `StackRead-3.0.0.apk`. The version is the one the app itself
+        # reports (`scripts/versioning.cjs`: the tag on HEAD, else app.json),
+        # so the file name and Settings → About can never disagree. Renamed in
+        # this step rather than a later one so the signature check, the
+        # artefact and the Release attachment all see the same, final file.
         run: |
+          VERSION=$(cd .. && node -e "const a=require('./app.json').expo; process.stdout.write(require('./scripts/versioning.cjs').resolveVersion({ version: a.version, floor: a.android.versionCode }).versionName)")
+          if [ -z "$VERSION" ]; then
+            echo "::error::Could not read the version to name the build."
+            exit 1
+          fi
           if [ "${{ inputs.format }}" = "aab" ]; then
             ./gradlew bundleRelease --no-daemon --stacktrace
-            echo "path=android/app/build/outputs/bundle/release" >> "$GITHUB_OUTPUT"
-            echo "glob=*.aab" >> "$GITHUB_OUTPUT"
+            OUT=app/build/outputs/bundle/release
+            EXT=aab
           else
             ./gradlew assembleRelease --no-daemon --stacktrace
-            echo "path=android/app/build/outputs/apk/release" >> "$GITHUB_OUTPUT"
-            echo "glob=*.apk" >> "$GITHUB_OUTPUT"
+            OUT=app/build/outputs/apk/release
+            EXT=apk
           fi
+          NAME="StackRead-${VERSION}.${EXT}"
+          mv "$OUT/app-release.${EXT}" "$OUT/$NAME"
+          echo "Named $NAME"
+          echo "path=android/$OUT" >> "$GITHUB_OUTPUT"
+          echo "glob=$NAME" >> "$GITHUB_OUTPUT"
 
       # Asserts the APK is not debug-signed. `setup-signing.mjs` falls back to
       # the debug keystore when credentials are absent, which is right for a

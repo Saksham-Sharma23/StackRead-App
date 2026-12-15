@@ -1070,8 +1070,20 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
   const tapCount = useReaderTap((s) => s.n)
   useEffect(() => {
     if (!tapCount || !active || !rendered || !webRef.current) return
-    webRef.current.postMessage(JSON.stringify({ type: 'tap' }))
-  }, [tapCount, active, rendered])
+    // Where it landed, in the page's own coordinates: the pager's, less the
+    // inset the page sits below. The page clicks whatever there acts on a
+    // click and answers with 'tapResult' (store/readerTap).
+    const { x, y } = useReaderTap.getState()
+    webRef.current.postMessage(JSON.stringify({ type: 'tap', id: tapCount, x, y: y - insets.top * inset.value }))
+  }, [tapCount, active, rendered, insets.top, inset])
+
+  // The page on screen answers taps; a neighbour off screen does not.
+  useEffect(() => {
+    if (!active || !rendered) return
+    const id = file.id
+    useReaderTap.getState().setAnswerer(id)
+    return () => useReaderTap.getState().clearAnswerer(id)
+  }, [active, rendered, file.id])
 
   // Typography changes are pushed as a style-only update.
   useEffect(() => {
@@ -1241,6 +1253,8 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
         // the viewer has no console anyone reads, so the only way this reaches
         // Metro is through the bridge.
         perf(`longtask  measure() ${msg.ms ?? 0}ms over ${msg.anchors ?? 0} anchors`)
+      } else if (msg.type === 'tapResult') {
+        if (typeof msg.id === 'number') useReaderTap.getState().answer(msg.id, msg.handled === true)
       } else if (msg.type === 'scale') {
         // Pinch zoom. The pager watches this to stop a pan on a zoomed page
         // from flipping to the next file.

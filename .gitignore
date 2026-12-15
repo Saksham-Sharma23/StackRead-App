@@ -84,3 +84,5 @@ android/gradle.properties
 
 
 .claude/
+# Device-test files from scripts/make-test-files.py; regenerate rather than commit.
+/test-library/

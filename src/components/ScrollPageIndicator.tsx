@@ -94,6 +94,8 @@ export function ScrollPageIndicator({
   const { fonts } = useKit()
   const visible = useSharedValue(0)
   const progress = useSharedValue(0)
+  /** Whether the current touch became a drag (see the pan's onStart). */
+  const grabbed = useSharedValue(false)
   const active = useSharedValue(0)
 
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -320,7 +322,15 @@ export function ScrollPageIndicator({
     .activeOffsetY([-4, 4])
     .failOffsetX([-20, 20])
     .maxPointers(1)
-    .onBegin((e) => {
+    /*
+     * Seek from activation, never from touch-down. `onBegin` fires the moment
+     * a finger lands in the column, before the offsets above have decided it
+     * is a vertical drag — so a swipe to the next file that started near the
+     * right edge (where a thumb naturally starts one) jumped the document to
+     * that height and locked the pager, and a tap there did the same.
+     */
+    .onStart((e) => {
+      grabbed.value = true
       runOnJS(beginDrag)()
       const f = Math.min(1, Math.max(0, (e.y - TRACK_PAD) / trackHeight.value))
       progress.value = f
@@ -332,6 +342,10 @@ export function ScrollPageIndicator({
       runOnJS(seekTo)(f, false)
     })
     .onFinalize(() => {
+      // Only a drag that started ends: endDrag commits the last dragged page,
+      // which a touch that never became a drag must not repeat.
+      if (!grabbed.value) return
+      grabbed.value = false
       runOnJS(endDrag)()
     })
 

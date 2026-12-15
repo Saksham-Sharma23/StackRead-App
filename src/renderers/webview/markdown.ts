@@ -49,16 +49,32 @@ interface Ctx {
  */
 const ID_PREFIX = 'md-'
 
+/**
+ * YAML front matter: a `---` line first, a closing `---` or `...` line, and
+ * metadata between (Jekyll, Hugo, Obsidian, most static-site notes). It is
+ * not part of the document; read as Markdown it became a rule and then a
+ * setext heading reading "title: …" (seen on a device). Only at the very top,
+ * and only when it closes, so a document that merely opens with a rule keeps it.
+ */
+const FRONT_MATTER = /^---[ ]*\n([\s\S]*?)\n(?:---|\.\.\.)[ ]*(?:\n|$)/
+
+/** At least one `key:` line, so rule–paragraph–rule at the top stays Markdown. */
+function stripFrontMatter(text: string): string {
+  const m = FRONT_MATTER.exec(text)
+  return m && /^[ ]*[\w"'-][\w"' .-]*:(?:[ ]|$)/m.test(m[1]) ? text.slice(m[0].length) : text
+}
+
 export function markdownToHtml(src: string): string {
   const text = src
     .replace(/\r\n?/g, '\n')
+    .replace(/^\uFEFF/, '')
     // NUL is the placeholder delimiter in `inline`; real text never has one.
     .replace(/\u0000/g, '�')
     // Tabs as four spaces, so indentation is one unit to measure.
     .replace(/\t/g, '    ')
 
   const ctx: Ctx = { refs: new Map(), slugs: new Map() }
-  const lines = collectRefs(text.split('\n'), ctx.refs)
+  const lines = collectRefs(stripFrontMatter(text).split('\n'), ctx.refs)
   return renderBlocks(lines, ctx, false)
 }
 

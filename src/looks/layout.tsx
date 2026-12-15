@@ -1,5 +1,6 @@
 import { memo, useEffect } from 'react'
 import { cardLabel } from '../components/cardLabel'
+import { ScrubArea, usePageScrub } from '../components/PageScrubber'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import Animated, { useAnimatedStyle, useSharedValue, withDelay, withSequence, withTiming } from 'react-native-reanimated'
 import { Image } from 'expo-image'
@@ -128,6 +129,8 @@ export function makeLayout(spec: LookSpec): Skin {
     scrubTrack: { position: 'absolute', left: 0, right: 0, height: 3, borderRadius: 2, opacity: 0.25 },
     scrubFill: { position: 'absolute', left: 0, height: 3, borderRadius: 2 },
     scrubThumb: { position: 'absolute', width: 14, height: 14, borderRadius: corner >= 4 ? 7 : 2, marginLeft: -7, borderWidth: 2 },
+    // Grows under the finger, so a held thumb reads as held.
+    scrubThumbHeld: { width: 20, height: 20, borderRadius: corner >= 4 ? 10 : 3, marginLeft: -10 },
     caption: { ...F.meta, fontSize: 11, textAlign: 'center' },
   })
 
@@ -353,24 +356,19 @@ export function makeLayout(spec: LookSpec): Skin {
     )
   }
 
-  function ReaderBottom({ theme, insetBottom, files, index, fileId, swipe }: ReaderBottomProps) {
+  function ReaderBottom({ theme, insetBottom, files, index, fileId, swipe, onPickFile, onSeekingChange }: ReaderBottomProps) {
     const pos = usePageNav((s) => s.byFile[fileId])
     const prev = files[index - 1]
     const next = files[index + 1]
     const tint = groupTint(theme, files[index]?.groupId ?? '')
     /*
-     * The bar follows the finger: it reads the pager's live position on the UI
-     * thread rather than `index`, which only changes once a swipe is committed.
-     * Same source Classic's dots use, so it costs no re-renders.
+     * The scrub row is a control (components/PageScrubber): drag or tap it to
+     * go to a page, or, for a document without pages, to a file of the group.
+     * Between files it still follows the finger: the pager's live position on
+     * the UI thread rather than `index`, which only changes once a swipe is
+     * committed.
      */
-    const last = Math.max(1, files.length - 1)
-    const single = files.length <= 1
-    const fillStyle = useAnimatedStyle(() => ({
-      width: `${single ? 100 : Math.min(1, Math.max(0, swipe.value / last)) * 100}%`,
-    }))
-    const thumbStyle = useAnimatedStyle(() => ({
-      left: `${single ? 100 : Math.min(1, Math.max(0, swipe.value / last)) * 100}%`,
-    }))
+    const scrub = usePageScrub({ fileId, fileIndex: index, fileCount: files.length, swipe, onPickFile, onSeekingChange })
     return (
       <View style={[styles.rBottom, { paddingBottom: insetBottom + 10, backgroundColor: theme.bg, borderTopColor: theme.border }]}>
         <View style={styles.nextRow}>
@@ -388,13 +386,15 @@ export function makeLayout(spec: LookSpec): Skin {
           </View>
         </View>
         <View style={styles.scrubRow}>
-          <Text style={[styles.scrubNo, { color: theme.fg }]}>{index + 1}</Text>
-          <View style={styles.scrub}>
+          <Text style={[styles.scrubNo, { color: theme.fg }]}>{scrub.label}</Text>
+          <ScrubArea scrub={scrub} style={styles.scrub}>
             <View style={[styles.scrubTrack, { backgroundColor: theme.fgDim }]} />
-            <Animated.View style={[styles.scrubFill, { backgroundColor: tint }, fillStyle]} />
-            <Animated.View style={[styles.scrubThumb, { backgroundColor: tint, borderColor: theme.bg }, thumbStyle]} />
-          </View>
-          <Text style={[styles.scrubNo, { color: theme.fgDim }]}>{files.length}</Text>
+            <Animated.View style={[styles.scrubFill, { backgroundColor: tint }, scrub.fillStyle]} />
+            <Animated.View
+              style={[styles.scrubThumb, scrub.held && styles.scrubThumbHeld, { backgroundColor: tint, borderColor: theme.bg }, scrub.knobStyle]}
+            />
+          </ScrubArea>
+          <Text style={[styles.scrubNo, { color: theme.fgDim }]}>{scrub.count}</Text>
         </View>
         <Text style={[styles.caption, { color: theme.fgDim }]}>
           {`File ${index + 1} of ${files.length}${pos ? `  ·  page ${pos.label ?? pos.current} of ${pos.total}` : ''}`}

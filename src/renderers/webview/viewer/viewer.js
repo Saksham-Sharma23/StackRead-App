@@ -399,6 +399,9 @@
         'var(--sr-border, ' + SR_CONFIG.border + ') ' + (pageHeight - 2) + 'px,' +
         'var(--sr-border, ' + SR_CONFIG.border + ') ' + pageHeight + 'px)';
       el.style.backgroundSize = '100% ' + pageHeight + 'px';
+      // At least one whole sheet: a document shorter than a page ended in a
+      // stub of paper over the gutter, the rest of the screen bare.
+      el.style.minHeight = pageHeight + 'px';
     } else if (mode === 'items') {
       // Real pages: record where each one starts.
       // Every page, including one too large to load, which still has a number.
@@ -1105,6 +1108,49 @@
     clearPhantomSelection();
   }
 
+  /*
+   * What the host's tap landed on.
+   *
+   * The same claim that keeps the lift from this page keeps the click from
+   * it: a link, a workbook's sheet tab or the Fit columns button never fired.
+   * The host says where the tap was (its coordinates are CSS pixels of the
+   * unzoomed page; a pinch is undone through visualViewport). If what is
+   * there acts on a click, the page clicks it, and either way answers, so the
+   * host shows or hides its bars only for a tap on plain content.
+   */
+  var TAPPABLE = 'a, area, button, summary, label, input, select, textarea';
+
+  function tapTarget(x, y) {
+    var vv = window.visualViewport;
+    var scale = vv && vv.scale ? vv.scale : 1;
+    var hit = document.elementFromPoint(
+      (vv ? vv.offsetLeft : 0) + x / scale,
+      (vv ? vv.offsetTop : 0) + y / scale
+    );
+    var target = hit && hit.closest ? hit.closest(TAPPABLE) : null;
+    if (!target) return null;
+    // A link with no target is styled text (see the link handler below).
+    var tag = target.tagName;
+    if ((tag === 'A' || tag === 'AREA') && !target.getAttribute('href') && !target.getAttribute('xlink:href')) return null;
+    return target;
+  }
+
+  function hostTap(msg) {
+    noteHostTap();
+    var handled = false;
+    if (typeof msg.x === 'number' && typeof msg.y === 'number' && msg.x >= 0 && msg.y >= 0) {
+      try {
+        var target = tapTarget(msg.x, msg.y);
+        if (target) {
+          handled = true;
+          if (target.focus && /^(INPUT|SELECT|TEXTAREA)$/.test(target.tagName)) target.focus();
+          else target.click();
+        }
+      } catch (e) { /* a tap the page cannot place is the host's */ }
+    }
+    if (typeof msg.id === 'number') post({ type: 'tapResult', id: msg.id, handled: handled });
+  }
+
   document.addEventListener('contextmenu', function (e) {
     if (isPhantom()) e.preventDefault();
   }, true);
@@ -1508,7 +1554,7 @@
       else if (msg.type === 'settings') applySettings(msg.settings);
       else if (msg.type === 'theme') applyTheme(msg.theme);
       else if (msg.type === 'font') installFont(msg.css);
-      else if (msg.type === 'tap') noteHostTap();
+      else if (msg.type === 'tap') hostTap(msg);
       else if (msg.type === 'image') attachImage(msg.token, msg.mime, msg.data);
       else if (msg.type === 'search') runSearch(msg.query, msg);
       else if (msg.type === 'searchNext') goToMatch(matchIndex + 1);

@@ -81,6 +81,10 @@ export interface ReaderBottomProps {
   fileId: string
   /** The pager's live position (a fractional index), so the bar follows a swipe in progress. */
   swipe: SharedValue<number>
+  /** Open another file of the group: a page bar over a document without pages picks files. */
+  onPickFile?: (index: number) => void
+  /** True while a finger holds the page bar, so the reader keeps its bars up. */
+  onSeekingChange?: (seeking: boolean) => void
 }
 
 /**

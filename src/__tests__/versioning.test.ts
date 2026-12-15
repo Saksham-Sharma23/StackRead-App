@@ -79,3 +79,15 @@ test('every build path takes the same derived version', () => {
   const workflow = source('.github/workflows/android-release.yml')
   assert.ok(/uses: actions\/checkout@v\d+\n\s+with:\n\s+fetch-depth: 0/.test(workflow))
 })
+
+test('CI names the build after the app and its version, not Gradle’s app-release', () => {
+  const workflow = source('.github/workflows/android-release.yml')
+  // The version comes from the same resolver the app reports, so the two agree.
+  assert.ok(workflow.includes("require('./scripts/versioning.cjs').resolveVersion("))
+  assert.ok(workflow.includes('NAME="StackRead-${VERSION}.${EXT}"'))
+  assert.ok(workflow.includes('mv "$OUT/app-release.${EXT}" "$OUT/$NAME"'))
+  // Every later step reads the renamed file through these outputs.
+  assert.ok(workflow.includes('echo "glob=$NAME" >> "$GITHUB_OUTPUT"'))
+  assert.ok(workflow.includes('path: ${{ steps.build.outputs.path }}/${{ steps.build.outputs.glob }}'))
+  assert.ok(workflow.includes('files: ${{ steps.build.outputs.path }}/${{ steps.build.outputs.glob }}'))
+})

@@ -34,7 +34,7 @@ index c3d3245..eb40878 100644
  import android.graphics.pdf.PdfRenderer;
  
  import io.legere.pdfiumandroid.util.Config;
-@@ -99,6 +101,86 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
+@@ -99,6 +101,93 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
      private float restoreXOffset = 0;
      private float restoreYOffset = 0;
  
@@ -73,8 +73,15 @@ index c3d3245..eb40878 100644
 +    private final OnDrawListener highlightLayer = new OnDrawListener() {
 +        @Override
 +        public void onLayerDrawn(Canvas canvas, float pageWidth, float pageHeight, int displayedPage) {
++            // The library moves this canvas down to the page but not across:
++            // a page narrower than the widest one (a portrait page in a book
++            // with landscape pages) is drawn centred, so its highlights must be
++            // too. Fit-to-width makes the widest page the view's width.
++            float dx = Math.max(0f, (getWidth() * getZoom() - pageWidth) / 2f);
++            canvas.translate(dx, 0);
 +            drawHighlights(highlightRects.get(displayedPage), highlightPaint, canvas, pageWidth, pageHeight);
 +            drawHighlights(currentHighlightRects.get(displayedPage), currentHighlightPaint, canvas, pageWidth, pageHeight);
++            canvas.translate(-dx, 0);
 +        }
 +    };
 +
@@ -121,7 +128,7 @@ index c3d3245..eb40878 100644
      // used to store the parameters for `super.onSizeChanged`
      private int oldW = 0;
      private int oldH = 0;
-@@ -178,6 +260,15 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
+@@ -178,6 +267,15 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
                  this.moveTo(xOffset, yOffset);
                  this.loadPages();
              });
@@ -137,7 +144,7 @@ index c3d3245..eb40878 100644
          }
  
          WritableMap event = Arguments.createMap();
-@@ -240,6 +331,29 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
+@@ -240,6 +338,29 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
          Constants.Pinch.MINIMUM_ZOOM = this.minScale;
          Constants.Pinch.MAXIMUM_ZOOM = this.maxScale;
  
@@ -167,7 +174,7 @@ index c3d3245..eb40878 100644
      }
  
      @Override
-@@ -320,6 +434,7 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
+@@ -320,6 +441,7 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
      // restores it after the re-attach reload.
      @Override
      protected void onDetachedFromWindow() {
@@ -175,7 +182,7 @@ index c3d3245..eb40878 100644
          if (!this.isRecycled() && this.path != null) {
              this.restorePath = this.path;
              this.restoreZoom = this.getZoom();
-@@ -339,10 +454,37 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
+@@ -339,10 +461,37 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
          return pageCount;
      }
  
@@ -213,7 +220,7 @@ index c3d3245..eb40878 100644
  
              // set scale
              this.setMinZoom(this.minScale);
-@@ -373,6 +515,7 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
+@@ -373,6 +522,7 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
                  .onLoad(this)
                  .onError(this)
                  .onDraw(this)
@@ -221,7 +228,7 @@ index c3d3245..eb40878 100644
                  .onPageScroll(this)
                  .spacing(this.spacing)
                  .password(this.password)
-@@ -423,6 +566,10 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
+@@ -423,6 +573,10 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
      }
  
      // page start from 1

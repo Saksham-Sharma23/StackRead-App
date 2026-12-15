@@ -331,10 +331,8 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
   const tapStateRef = useRef({ tapZones, screenWidth, current, count: files.length, index })
   tapStateRef.current = { tapZones, screenWidth, current, count: files.length, index }
 
-  const toggleChrome = useCallback((x?: number) => {
-    // Tell the page this touch was a tap, so it does not become a long press
-    // and select a word (store/readerTap).
-    useReaderTap.getState().bump()
+  /** The reader's own answer to a tap: a page turn in a tap zone, else the bars. Reads only refs. */
+  const readerTapAction = useCallback((x?: number) => {
     const t = tapStateRef.current
     if (t.tapZones && x !== undefined && t.current) {
       const dir = x < t.screenWidth / 3 ? -1 : x > (t.screenWidth * 2) / 3 ? 1 : 0
@@ -354,6 +352,14 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
     }
     setChromeVisible((v) => !v)
   }, [])
+
+  const toggleChrome = useCallback((x?: number, y?: number) => {
+    // A WebView page on screen gets the first say: a link, a sheet tab or a
+    // button under the finger is clicked there and the bars stay as they are
+    // (store/readerTap). The page is also told the touch was a tap, so it does
+    // not become a long press and select a word.
+    useReaderTap.getState().tap(x, y, () => readerTapAction(x))
+  }, [readerTapAction])
 
 
   /*
@@ -626,6 +632,8 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
           index={index}
           fileId={current.id}
           swipe={swipeProgress}
+          onPickFile={setIndex}
+          onSeekingChange={setSeeking}
         />
       </Animated.View>
 

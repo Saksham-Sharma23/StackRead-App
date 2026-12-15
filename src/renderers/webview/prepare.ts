@@ -462,7 +462,13 @@ async function prepareDocx(bytes: Uint8Array): Promise<Prepared> {
     bytes.byteOffset + bytes.byteLength,
   ) as ArrayBuffer
 
-  const result = await mammoth.convertToHtml({ arrayBuffer: buf })
+  // Word's Title and Subtitle styles, which mammoth's own map leaves as body
+  // paragraphs: the first line of most documents read as ordinary text. Added
+  // to its defaults, not in place of them.
+  const result = await mammoth.convertToHtml(
+    { arrayBuffer: buf },
+    { styleMap: ["p[style-name='Title'] => h1:fresh", "p[style-name='Subtitle'] => h2:fresh"] },
+  )
   if (!result.value.trim()) throw new Error('This document appears to be empty')
 
   // mammoth's output is derived from an untrusted document, so it is treated as
@@ -1113,6 +1119,12 @@ async function prepareByFormat(
         }
       }
       const text = decoded.text
+
+      // An empty (or all-whitespace) file opens to a sentence saying so. It
+      // is a real file, not a failure, but a blank sheet reads as one.
+      if (!text.trim()) {
+        return { format: 'text', content: 'This file is empty.', mode: 'paper', totalPages: 1 }
+      }
 
       if (entry.format === 'markdown') {
         // Rendered here, so the output is sanitised by both passes like any

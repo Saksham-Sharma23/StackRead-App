@@ -4,10 +4,12 @@ import { StyleSheet, View } from 'react-native'
 import { ActionSheet, type SheetAction } from '../components/ActionSheet'
 import { Dropdown } from '../components/Dropdown'
 import { PageDots } from '../components/PageDots'
+import { PageScrubber } from '../components/PageScrubber'
 import { ReaderSettingsSheet } from '../components/ReaderSettingsSheet'
 import { ToolButton } from '../components/ToolButton'
 import { fileSize } from '../storage/files'
 import { formatBytes } from '../storage/formats'
+import { usePageNav } from '../store/pageNav'
 import type { ReaderBottomProps, ReaderTopProps, Skin } from './skin'
 import type { GroupSheetProps, JumpSheetProps } from './sheets'
 
@@ -48,9 +50,29 @@ function ClassicReaderTop({ insetTop, file, groupTitle, onBack, onFile, onGroup,
   )
 }
 
-function ClassicReaderBottom({ theme, insetBottom, files, index, swipe }: ReaderBottomProps) {
+function ClassicReaderBottom({ theme, insetBottom, files, index, fileId, swipe, onPickFile, onSeekingChange }: ReaderBottomProps) {
+  /*
+   * A page bar above the dots, for a document with pages: drag or tap it to go
+   * to a page (components/PageScrubber), as in every other look. The dots stay
+   * the group's files, so a document without pages shows only them — a second
+   * row saying the same thing would be noise.
+   */
+  const paged = usePageNav((s) => (s.byFile[fileId]?.total ?? 0) > 1)
   return (
     <View style={[styles.bottomBar, { paddingBottom: insetBottom + 12 }]}>
+      {paged ? (
+        <View style={styles.pageRow}>
+          <PageScrubber
+            fileId={fileId}
+            fileIndex={index}
+            fileCount={files.length}
+            onPickFile={onPickFile}
+            onSeekingChange={onSeekingChange}
+            labelStyle={styles.pageNo}
+            colors={{ fg: '#fff', fgDim: 'rgba(255,255,255,0.6)', track: 'rgba(255,255,255,0.25)', fill: theme.accent, knob: '#fff' }}
+          />
+        </View>
+      ) : null}
       <PageDots count={files.length} index={index} progress={swipe} theme={theme} />
     </View>
   )
@@ -126,4 +148,6 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     backgroundColor: 'rgba(0,0,0,0.45)',
   },
+  pageRow: { flexDirection: 'row', alignItems: 'center', gap: 14, alignSelf: 'stretch', paddingHorizontal: 20 },
+  pageNo: { fontSize: 13, fontWeight: '600', fontVariant: ['tabular-nums'], minWidth: 56 },
 })

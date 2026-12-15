@@ -55,7 +55,8 @@ export function PdfPasswordPrompt({
         returnKeyType="go"
         placeholder="Password"
         placeholderTextColor={theme.fgFaint}
-        accessibilityLabel="PDF password"
+        // Word and Excel files use this prompt too, so not "PDF password".
+        accessibilityLabel="Password for this file"
         selectionColor={theme.accent}
         style={[
           styles.input,

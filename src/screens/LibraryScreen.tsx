@@ -899,8 +899,15 @@ export function LibraryScreen({
    * not be disturbed while it is being typed into.
    */
   const listContentStyle = useMemo(
-    () => ({ paddingTop: insets.top + 12, paddingBottom: insets.bottom + 96 }),
-    [insets.top, insets.bottom],
+    // Left and right too: in landscape the navigation bar sits on a side, and
+    // without them the header's buttons went underneath it.
+    () => ({
+      paddingTop: insets.top + 12,
+      paddingBottom: insets.bottom + 96,
+      paddingLeft: insets.left,
+      paddingRight: insets.right,
+    }),
+    [insets.top, insets.bottom, insets.left, insets.right],
   )
 
   /*
@@ -1013,6 +1020,12 @@ export function LibraryScreen({
         keyExtractor={groupKey}
         contentContainerStyle={listContentStyle}
         showsVerticalScrollIndicator={false}
+        // A tap on a search result with the keyboard up opens it. The default
+        // ("never") spent that first tap on closing the keyboard, so every
+        // search took two taps to open what it found.
+        keyboardShouldPersistTaps="handled"
+        // Scrolling the board puts the keyboard away, as before.
+        keyboardDismissMode="on-drag"
         // Three screens of rows kept mounted. Enough that scrolling at a normal
         // speed never reveals a blank row, small enough that a large library
         // does not hold the whole board in memory.
@@ -1112,6 +1125,7 @@ export function LibraryScreen({
         rather than being frosted along with the content.
       */}
       <NavBarScrim theme={theme} />
+      <NavBarScrim theme={theme} edge="top" />
 
       <UndoToasts theme={theme} />
 
