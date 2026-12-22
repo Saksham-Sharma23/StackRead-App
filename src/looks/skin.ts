@@ -19,6 +19,12 @@ import { groupColorIndex } from './appearance'
  * `LookKit`.
  */
 
+/**
+ * Height of the reader's top bar below the status bar, unless a look says
+ * otherwise (`Skin.readerTopHeight`). The find bar and the ⋯ menu open under it.
+ */
+export const READER_TOP_H = 52
+
 export interface LookCardProps {
   fileId: string
   /** Position in the group, 0-based. */

@@ -38,7 +38,6 @@ import {
   type ReaderTopProps,
   type Skin,
 } from './skin'
-import { ReaderTitle } from './readerTitle'
 import { titleOf } from './text'
 import { useCard } from './useCard'
 import { toneOf as tone, type Tone } from './folioTones'
@@ -56,8 +55,8 @@ import { FOLIO_KIT } from './folioKit'
  * - covers set in type (or the real cover, when the file has one) at the
  *   shared card slot, so drag-to-reorder maths is untouched (CARD.width + gap);
  * - a floating Add button that opens the same add / new-group choices;
- * - a floating reader bar, with the same title and menu as every look, and a
- *   bottom capsule with page, progress and the group's dots.
+ * - a floating reader bar, Back · File ▾ · Group ▾ · ⋯, the same pickers and
+ *   menu as every look, and a bottom capsule with page, progress and the group's dots.
  *
  * Type is Geist (UI) and Source Serif 4 (covers): both already bundled, so the
  * look needs no native rebuild.
@@ -133,14 +132,17 @@ const s = StyleSheet.create({
   fabText: { ...FONTS.strong, fontSize: 15 },
 
   rTop: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingBottom: 8 },
-  pill: { borderRadius: 16, justifyContent: 'center' },
-  side: { width: 48, height: 48, alignItems: 'center' },
-  titlePill: { height: 56, paddingHorizontal: 14 },
+  pill: { height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  side: { width: 44 },
+  picker: { flex: 1, minWidth: 0, flexDirection: 'row', gap: 6, paddingHorizontal: 12 },
+  pickText: { flex: 1, minWidth: 0, gap: 1 },
+  pickLabel: { ...FONTS.metaStrong, fontSize: 10, letterSpacing: 0.5 },
+  pickValue: { ...FONTS.strong, fontSize: 13.5, letterSpacing: -0.15 },
 
   rBottom: { paddingHorizontal: 14, gap: 10 },
   nextChip: { alignSelf: 'flex-end', flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7, paddingLeft: 12, paddingRight: 8, borderRadius: 16, maxWidth: '80%' },
   nextText: { alignItems: 'flex-end', flexShrink: 1 },
-  nextLabel: { ...FONTS.medium, fontSize: 12 },
+  nextLabel: { ...FONTS.medium, fontSize: 11 },
   nextName: { ...FONTS.strong, fontSize: 13, letterSpacing: -0.1 },
   nextCover: { width: 22, height: 30, borderRadius: 4 },
   lastChip: { alignSelf: 'flex-end', paddingHorizontal: 14, paddingVertical: 9, borderRadius: 16 },
@@ -359,27 +361,36 @@ function useChromeTheme(theme: Theme, format: FileFormat | undefined): Theme {
   return pageDark === theme.dark ? theme : folioTheme(pageDark)
 }
 
-/** The reader's top bar: Back, the file and its group, ⋯, as floating pills over the page. */
+/*
+ * The reader's top bar: Back · File ▾ · Group ▾ · ⋯ — the same four controls,
+ * callbacks and sheets as every look, drawn as floating pills over the page.
+ */
+function Picker({ theme, label, value, onPress, a11y }: { theme: Theme; label: string; value: string; onPress: () => void; a11y: string }) {
+  return (
+    <Pressable onPress={onPress} style={[s.pill, s.picker, glass(theme)]} accessibilityRole="button" accessibilityLabel={`${a11y}: ${value}`}>
+      <View style={s.pickText}>
+        <Text style={[s.pickLabel, { color: theme.fgDim }]}>{label}</Text>
+        <Text numberOfLines={1} style={[s.pickValue, { color: theme.fg }]}>
+          {value}
+        </Text>
+      </View>
+      <Icon name="down" size={13} color={theme.fgDim} strokeWidth={2.4} />
+    </Pressable>
+  )
+}
+
 function ReaderTop(p: ReaderTopProps) {
   const theme = useChromeTheme(p.theme, p.file.format)
   return (
     <View pointerEvents="box-none" style={[s.rTop, { paddingTop: p.insetTop + 8 }]}>
       {/* The page's colour decides the bars, so it decides the clock over them too (AUDIT7 U7). */}
       <StatusBar style={theme.dark ? 'light' : 'dark'} />
-      <Pressable onPress={p.onBack} style={[s.pill, s.side, glass(theme)]} accessibilityRole="button" accessibilityLabel="Back to library">
+      <Pressable onPress={p.onBack} hitSlop={4} style={[s.pill, s.side, glass(theme)]} accessibilityRole="button" accessibilityLabel="Back to library">
         <Icon name="back" size={20} color={theme.fg} strokeWidth={2.2} />
       </Pressable>
-      <ReaderTitle
-        title={titleOf(p.file)}
-        group={p.groupTitle}
-        ink={theme.fg}
-        dim={theme.fgDim}
-        press={FOLIO_KIT.press(theme)}
-        onFile={p.onFile}
-        onGroup={p.onGroup}
-        style={[s.pill, s.titlePill, glass(theme)]}
-      />
-      <Pressable onPress={p.onMenu} style={[s.pill, s.side, glass(theme)]} accessibilityRole="button" accessibilityLabel="More options">
+      <Picker theme={theme} label="FILE" value={titleOf(p.file)} onPress={p.onFile} a11y="Jump to file" />
+      <Picker theme={theme} label="GROUP" value={p.groupTitle} onPress={p.onGroup} a11y="Switch group" />
+      <Pressable onPress={p.onMenu} hitSlop={4} style={[s.pill, s.side, glass(theme)]} accessibilityRole="button" accessibilityLabel="More options">
         <Icon name="more" size={20} color={theme.fg} />
       </Pressable>
     </View>
@@ -474,7 +485,7 @@ export const folioSkin: Skin = {
   NewGroup,
   Fab,
   ReaderTop,
-  // 8 above the pills + 56 pill + 8 below: see s.rTop and s.titlePill.
-  readerTopHeight: 72,
+  // 8 above the pills + 48 pill + 8 below: see s.rTop and s.pill.
+  readerTopHeight: 64,
   ReaderBottom,
 }

@@ -15,8 +15,8 @@ import { GlyphIcon } from './GlyphIcon'
  * An icon button for the reader's top bar and search bar.
  *
  * Exists because the bar had three bare `Pressable`s — back, chapters and
- * display — with no press feedback at all, sitting beside the title, which
- * tints on touch. That inconsistency is more noticeable than the
+ * display — with no press feedback at all, sitting beside two `Dropdown`s that
+ * tint carefully on touch. That inconsistency is more noticeable than the
  * absence would be on its own: half the bar answers a touch and half ignores it.
  *
  * The scale is deeper than the cards' `Scale.press`, and deliberately so: these

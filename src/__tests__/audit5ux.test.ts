@@ -185,8 +185,7 @@ test('D11: cards say what they are and how far in, and their text is capped', ()
   assert.ok(card.includes('maxFontSizeMultiplier={CARD_FONT_SCALE}'))
   assert.ok(source('looks/layout.tsx').includes('accessibilityLabel={cardLabel(c.format, c.title, c.progress)}'))
   assert.ok(source('components/AddTile.tsx').includes('accessibilityRole="button"'))
-  // The file and group names in the reader's bar, each a button (AUDIT7 U13).
-  assert.equal((source('looks/readerTitle.tsx').match(/accessibilityRole="button"/g) ?? []).length, 2)
+  assert.ok(source('components/Dropdown.tsx').includes('accessibilityRole="button"'))
 })
 
 /* -------------------------------------------------- E3 Classic is a skin */

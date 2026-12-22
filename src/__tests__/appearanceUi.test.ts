@@ -97,7 +97,7 @@ test('every Classic icon keeps its text glyph as the stand-in', () => {
     ['screens/ReaderScreen.tsx', /glyph: 'Aa', icon: 'type'/],
     ['screens/ReaderScreen.tsx', /glyph: '☰', icon: 'toc'/],
     ['components/SearchBar.tsx', /icon="x" glyph="✕"/],
-    ['looks/readerTitle.tsx', /<GlyphIcon name="down" glyph="⌄"/],
+    ['components/Dropdown.tsx', /<GlyphIcon name="down" glyph="⌄"/],
     ['components/FileCard.tsx', /<GlyphIcon name="more" glyph="⋯"/],
     ['looks/classicBoard.tsx', /<GlyphIcon name="more" glyph="⋯" color=\{theme\.fgDim\} size=\{20\}/],
     ['components/AddTile.tsx', /<GlyphIcon name="plus" glyph="\+"/],

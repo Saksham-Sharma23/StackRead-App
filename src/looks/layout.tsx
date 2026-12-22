@@ -16,6 +16,7 @@ import { useLastRead } from '../store/lastRead'
 import { getShownProgress, setShownProgress } from './shownProgress'
 import { Icon } from './Icon'
 import {
+  READER_TOP_H,
   groupTint,
   type BoardHeaderProps,
   type GroupHeaderProps,
@@ -25,11 +26,13 @@ import {
   type ReaderTopProps,
   type Skin,
 } from './skin'
-import { READER_TOP_H, ReaderTitle } from './readerTitle'
 import { positionLabel, titleOf } from './text'
 import { useCard } from './useCard'
 import { makeKit } from './makeKit'
 import { LookEmptyBoard } from './emptyBoard'
+
+/** Makes the reader bar's narrow icons 48 to touch. */
+const TOOL_SLOP = { top: 4, bottom: 4, left: 8, right: 8 }
 
 /**
  * THE LAYOUT every optional look shares (decided 2026-11-02: "same layout
@@ -111,7 +114,16 @@ export function makeLayout(spec: LookSpec): Skin {
     newGroup: { flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', marginHorizontal: 20, marginTop: 4, height: 50, borderRadius: corner, borderWidth: 1, borderStyle: 'dashed' },
     newGroupText: { ...F.medium, fontSize: 15 },
 
-    rTop: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, gap: 4, borderBottomWidth: StyleSheet.hairlineWidth * 2 },
+    // Classic's bar geometry: 34-high fields, and icons drawn narrow so the
+    // two pickers get the width (`TOOL_SLOP` makes them 48 to touch).
+    rTop: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, gap: 8, borderBottomWidth: StyleSheet.hairlineWidth * 2 },
+    backBtn: { width: 32, height: 44, alignItems: 'center', justifyContent: 'center' },
+    moreBtn: { width: 36, height: 44, alignItems: 'center', justifyContent: 'center' },
+    pickWrap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 },
+    pickLabel: { ...F.medium, fontSize: 12 },
+    pickField: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6, height: 34, paddingLeft: 10, paddingRight: 7, borderRadius: Math.min(corner, 8), borderWidth: 1 },
+    pickDot: { width: 7, height: 7, borderRadius: Math.min(corner, 4) },
+    pickValue: { ...F.medium, fontSize: 13, flex: 1 },
 
     rBottom: { paddingHorizontal: 20, paddingTop: 12, gap: 10, borderTopWidth: StyleSheet.hairlineWidth * 2 },
     nextRow: { flexDirection: 'row', gap: 16 },
@@ -126,7 +138,7 @@ export function makeLayout(spec: LookSpec): Skin {
     scrubThumb: { position: 'absolute', width: 14, height: 14, borderRadius: corner >= 4 ? 7 : 2, marginLeft: -7, borderWidth: 2 },
     // Grows under the finger, so a held thumb reads as held.
     scrubThumbHeld: { width: 20, height: 20, borderRadius: corner >= 4 ? 10 : 3, marginLeft: -10 },
-    caption: { ...F.meta, fontSize: 12, textAlign: 'center' },
+    caption: { ...F.meta, fontSize: 11, textAlign: 'center' },
   })
 
   function Logo({ theme }: { theme: Theme }) {
@@ -287,26 +299,53 @@ export function makeLayout(spec: LookSpec): Skin {
     )
   }
 
+  /**
+   * One of the reader's two pickers — Classic's `Dropdown`, in the look's
+   * colours, type and corners: a small label, then a bordered field holding the
+   * current value and a chevron.
+   */
+  function Picker({ theme, label, value, dot, onPress, a11y }: {
+    theme: Theme
+    label: string
+    value: string
+    dot?: string
+    onPress: () => void
+    a11y: string
+  }) {
+    return (
+      <View style={styles.pickWrap}>
+        <Text style={[styles.pickLabel, { color: theme.fgDim }]}>{label}</Text>
+        <Pressable
+          onPress={onPress}
+          hitSlop={{ top: 8, bottom: 8 }}
+          android_ripple={{ color: theme.border }}
+          style={[styles.pickField, { borderColor: theme.border, backgroundColor: theme.surface }]}
+          accessibilityRole="button"
+          accessibilityLabel={`${a11y}: ${value}`}
+        >
+          {dot ? <View style={[styles.pickDot, { backgroundColor: dot }]} /> : null}
+          <Text numberOfLines={1} style={[styles.pickValue, { color: theme.fg }]}>
+            {value}
+          </Text>
+          <Icon name="down" size={14} color={theme.fgDim} />
+        </Pressable>
+      </View>
+    )
+  }
+
+  /** The reader's top bar: back · File ▾ · Group ▾ · ⋯, as in every look. */
   function ReaderTop(p: ReaderTopProps) {
     const { theme } = p
     return (
       <View style={[styles.rTop, { paddingTop: p.insetTop, height: p.insetTop + READER_TOP_H, backgroundColor: theme.bg, borderBottomColor: theme.border }]}>
         {/* From the theme the bar is drawn in, so the two always agree (AUDIT7 U7). */}
         <StatusBar style={theme.dark ? 'light' : 'dark'} />
-        <Pressable onPress={p.onBack} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="Back to library">
+        <Pressable onPress={p.onBack} hitSlop={TOOL_SLOP} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Back to library">
           <Icon name="back" color={theme.fg} />
         </Pressable>
-        <ReaderTitle
-          title={titleOf(p.file)}
-          group={p.groupTitle}
-          dot={groupTint(theme, p.groupId)}
-          ink={theme.fg}
-          dim={theme.fgDim}
-          press={theme.border}
-          onFile={p.onFile}
-          onGroup={p.onGroup}
-        />
-        <Pressable onPress={p.onMenu} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="More options">
+        <Picker theme={theme} label="File" value={titleOf(p.file)} onPress={p.onFile} a11y="Jump to file" />
+        <Picker theme={theme} label="Group" value={p.groupTitle} dot={groupTint(theme, p.groupId)} onPress={p.onGroup} a11y="Switch group" />
+        <Pressable onPress={p.onMenu} hitSlop={TOOL_SLOP} style={styles.moreBtn} accessibilityRole="button" accessibilityLabel="More options">
           <Icon name="more" color={theme.fg} />
         </Pressable>
       </View>

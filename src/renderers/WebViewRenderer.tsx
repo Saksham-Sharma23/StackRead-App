@@ -9,10 +9,10 @@ import { getScroll, setScroll, setProgress, getAnchor, setAnchor } from '../stor
 import { usePageNav } from '../store/pageNav'
 import { useSearch } from '../store/search'
 import { useReaderSettings, type ReaderSettings } from '../store/readerSettings'
-import { useTheme, type Theme } from '../ui/theme'
+import { useLook, useTheme, type Theme } from '../ui/theme'
 import { useAppearance } from '../store/appearance'
 import { useReaderTap } from '../store/readerTap'
-import { lookPageColors, readingFontFamily } from '../looks/readingFonts'
+import { pageColors, readingFontFamily } from '../looks/readingFonts'
 import { loadReadingFontCss } from '../looks/readingFontLoader'
 import { Spring } from '../ui/motion'
 import { LoadingCover } from '../components/LoadingCover'
@@ -84,11 +84,11 @@ type Payload = {
 
 /**
  * The subset of reader settings the viewer needs, with the page's colours.
- * The same reading palettes and fonts in every look (AUDIT7 U5): Classic had
- * its own, so a chosen page or font changed when the look did.
+ * The reading fonts are the same in every look; Classic's pages are its own
+ * (`pageColors`).
  */
-function viewerSettings(s: ReaderSettings, theme: Theme, fontFamily: string) {
-  const p = lookPageColors(s.theme, theme.dark)
+function viewerSettings(s: ReaderSettings, theme: Theme, classic: boolean, fontFamily: string) {
+  const p = pageColors(s.theme, classic, theme)
   return {
     fontSize: s.fontSize,
     lineHeight: s.lineHeight,
@@ -221,6 +221,7 @@ function allowOnlyBundledContent(req: { url: string }): boolean {
 
 export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: RendererProps) {
   const theme = useTheme()
+  const classic = useLook() === 'classic'
   const insets = useSafeAreaInsets()
 
   const webRef = useRef<WebView>(null)
@@ -292,7 +293,7 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
       ...viewerFields(cached),
       scroll: getScroll(file.id),
       anchor: getAnchor(file.id),
-      settings: viewerSettings({ fontSize, lineHeight, margin, theme: readerTheme }, theme, lookFont),
+      settings: viewerSettings({ fontSize, lineHeight, margin, theme: readerTheme }, theme, classic, lookFont),
       // The same rule as `apply()` below. Left out, the viewer took the first
       // sections of a cached book for the whole of it, and gave up on a saved
       // place further in instead of waiting for it (AUDIT7 R1).
@@ -411,8 +412,8 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
 
 
   const settings = useMemo(
-    () => viewerSettings({ fontSize, lineHeight, margin, theme: readerTheme }, theme, lookFont),
-    [fontSize, lineHeight, margin, readerTheme, theme, lookFont],
+    () => viewerSettings({ fontSize, lineHeight, margin, theme: readerTheme }, theme, classic, lookFont),
+    [fontSize, lineHeight, margin, readerTheme, theme, classic, lookFont],
   )
 
   // Animated so entering fullscreen expands the page rather than snapping it.

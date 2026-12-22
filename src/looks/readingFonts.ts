@@ -92,6 +92,31 @@ export function lookPageColors(key: PageThemeKey, appIsDark: boolean): ReadingPa
   return READING_PALETTES[name]
 }
 
+/**
+ * Classic's own pages: plain white and near-black, where the other looks have
+ * cream paper. Restored by request after AUDIT7 U5 gave every look one set. An
+ * empty `link` or `code` leaves the viewer's own. Mist and Dusk were never
+ * Classic's, so a reader who picks one gets the palette's.
+ */
+const CLASSIC_PAGE: Partial<Record<PageThemeKey, PageColors>> = {
+  light: { page: '#ffffff', ink: '#14141a', link: '', code: '' },
+  sepia: { page: '#f4ecd8', ink: '#4a3f2f', link: '', code: '' },
+  dark: { page: '#17171b', ink: '#e8e8ee', link: '', code: '' },
+  black: { page: '#000000', ink: '#e8e8ee', link: '', code: '' },
+}
+
+export type PageColors = Pick<ReadingPalette, 'page' | 'ink' | 'link' | 'code'>
+
+/** What a page is drawn with, in the look in use. Classic's Auto is the app's own surface. */
+export function pageColors(key: PageThemeKey, classic: boolean, app: { dark: boolean; surface: string; fg: string }): PageColors {
+  if (classic) {
+    if (key === 'system') return { page: app.surface, ink: app.fg, link: '', code: '' }
+    const own = CLASSIC_PAGE[key]
+    if (own) return own
+  }
+  return lookPageColors(key, app.dark)
+}
+
 /** The order the Display sheet shows page themes in, with their names. */
 export const PAGE_CHOICES: { key: PageThemeKey; label: string }[] = [
   { key: 'system', label: 'Auto' },

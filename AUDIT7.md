@@ -436,8 +436,8 @@ prompts, toasts, library search, and the Display, file and group sheets.
 `looksKit.test.ts` checks that every kit is complete, that its colours reach 4.5 in
 every theme, and that no shared part asks which look it is in.
 
-- **U5.** Classic has Automatic, Light and Dark, and the reading fonts. All looks
-  share the same page colours.
+- **U5.** Classic has Automatic, Light and Dark, and the reading fonts. Its pages
+  are its own white and near-black again (2026-12-23); the other looks share theirs.
 - **U6.** Each look keeps its own colours while others are tried.
 - **U7.** Each reader bar sets the status bar to suit its own background.
 
@@ -507,8 +507,9 @@ test keeps it so. The tiny pictures of each look in Appearance are the exception
   document's own when it has a real one. Only a file not opened before takes its
   document's title, so a name the user knows never changes, and a renamed file keeps
   the user's name. The real file name is in the card's menu and in File info.
-- **U13.** The reader bar is one title in every look: the file at full width, the
-  group in a small line above, each opening its list.
+- **U13. Undone, at the user's request (2026-12-23).** The reader bar was made one
+  title, and is Back · File ▾ · Group ▾ · ⋯ again in every look. The two boxes stay,
+  cut-off names included; the full names are in the lists they open.
 - **U14.** A card held at the row's edge scrolls the row, faster nearer the edge.
   The wording was already done with the first fixes.
 

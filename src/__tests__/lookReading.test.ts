@@ -11,6 +11,7 @@ import {
   READING_FONT_SPECS,
   fontFaceCss,
   lookPageColors,
+  pageColors,
   readingFontFamily,
 } from '../looks/readingFonts.ts'
 import { READING_PALETTES } from '../looks/palettes.ts'
@@ -50,6 +51,18 @@ test('the family named in settings matches the one the CSS declares', () => {
 test('the Display sheet offers the original font first, then every reading font', () => {
   assert.equal(READING_FONT_CHOICES[0].font, 'default')
   assert.equal(READING_FONT_CHOICES.length, 1 + Object.keys(READING_FONT_SPECS).length)
+})
+
+test('Classic keeps its own white and near-black pages; the other looks use the palettes', () => {
+  const app = { dark: false, surface: '#ffffff', fg: '#111111' }
+  assert.deepEqual(pageColors('system', true, app), { page: app.surface, ink: app.fg, link: '', code: '' })
+  assert.equal(pageColors('light', true, app).page, '#ffffff')
+  assert.equal(pageColors('sepia', true, app).page, '#f4ecd8')
+  assert.equal(pageColors('dark', true, app).page, '#17171b')
+  assert.equal(pageColors('black', true, app).page, '#000000')
+  // Never Classic's own, so what was picked is what is drawn.
+  assert.equal(pageColors('mist', true, app), READING_PALETTES.Mist)
+  for (const { key } of PAGE_CHOICES) assert.equal(pageColors(key, false, app), lookPageColors(key, false))
 })
 
 test('page themes map to the redesign palettes; Auto follows the app', () => {

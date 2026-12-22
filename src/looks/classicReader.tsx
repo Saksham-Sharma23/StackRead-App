@@ -1,11 +1,11 @@
 import { StyleSheet, View } from 'react-native'
 import { StatusBar } from 'expo-status-bar'
 
+import { Dropdown } from '../components/Dropdown'
 import { PageDots } from '../components/PageDots'
 import { PageScrubber } from '../components/PageScrubber'
 import { ToolButton } from '../components/ToolButton'
 import { usePageNav } from '../store/pageNav'
-import { READER_TOP_H, ReaderTitle } from './readerTitle'
 import type { ReaderBottomProps, ReaderTopProps, Skin } from './skin'
 import { titleOf } from './text'
 
@@ -27,11 +27,10 @@ export type ReaderSlots = Pick<Skin, 'ReaderTop' | 'ReaderBottom'>
 
 /** Classic's bars are near-black over any page, in light and dark alike. */
 const INK = '#fff'
-const DIM = 'rgba(255,255,255,0.72)'
 
 function ClassicReaderTop({ insetTop, file, groupTitle, onBack, onFile, onGroup, onMenu }: ReaderTopProps) {
   return (
-    <View style={[styles.topBar, { paddingTop: insetTop, height: insetTop + READER_TOP_H }]}>
+    <View style={[styles.topBar, { paddingTop: insetTop + 8 }]}>
       <StatusBar style="light" />
       <ToolButton
         glyph="‹"
@@ -39,20 +38,17 @@ function ClassicReaderTop({ insetTop, file, groupTitle, onBack, onFile, onGroup,
         iconSize={24}
         onPress={onBack}
         accessibilityLabel="Back to library"
-        style={styles.tool}
+        style={styles.backBtn}
         textStyle={styles.backGlyph}
       />
-      <ReaderTitle
-        title={titleOf(file)}
-        group={groupTitle}
-        ink={INK}
-        dim={DIM}
-        press="rgba(255,255,255,0.14)"
-        onFile={onFile}
-        onGroup={onGroup}
-      />
+      {/*
+        File and Group pickers, equal widths, as in every look's bar. The user
+        asked for these two boxes twice: do not merge them into one title.
+      */}
+      <Dropdown label="File" value={titleOf(file)} onPress={onFile} accessibilityLabel={`Jump to file: ${titleOf(file)}`} />
+      <Dropdown label="Group" value={groupTitle} onPress={onGroup} accessibilityLabel={`Switch group: ${groupTitle}`} />
       {/* One button for every tool: chapters, find, display and the rest. */}
-      <ToolButton glyph="⋯" icon="more" onPress={onMenu} accessibilityLabel="More options" style={styles.tool} />
+      <ToolButton glyph="⋯" icon="more" onPress={onMenu} accessibilityLabel="More options" style={styles.toolBtn} />
     </View>
   )
 }
@@ -91,9 +87,19 @@ export const CLASSIC_READER: ReaderSlots = {
 }
 
 const styles = StyleSheet.create({
-  topBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, gap: 4, backgroundColor: 'rgba(0,0,0,0.82)' },
+  // 8 + 34 + 10 is READER_TOP_H.
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    paddingHorizontal: 10,
+    paddingBottom: 10,
+    backgroundColor: 'rgba(0,0,0,0.82)',
+  },
+  // Drawn small; ToolButton's own touch margin takes both to 48.
+  backBtn: { width: 26, alignItems: 'center', justifyContent: 'center' },
   backGlyph: { color: INK, fontSize: 26, fontWeight: '400', lineHeight: 28 },
-  tool: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+  toolBtn: { width: 30, height: 34, alignItems: 'center', justifyContent: 'center' },
   bottomBar: {
     alignItems: 'center',
     gap: 12,

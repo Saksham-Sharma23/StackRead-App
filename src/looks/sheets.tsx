@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import Animated, { FadeIn } from 'react-native-reanimated'
 
 import type { FileEntry, Group } from '../types'
-import type { Theme } from '../ui/theme'
+import { useLook, type Theme } from '../ui/theme'
 import { GlyphIcon } from '../components/GlyphIcon'
 import { SheetShell } from '../components/SheetShell'
 import { StepButton } from '../components/StepButton'
@@ -19,8 +19,7 @@ import {
 } from '../store/readerSettings'
 import { useAppearance } from '../store/appearance'
 import type { IconName } from './Icon'
-import { READING_PALETTES } from './palettes'
-import { LOOK_PAGE, PAGE_CHOICES, READING_FONT_CHOICES } from './readingFonts'
+import { PAGE_CHOICES, READING_FONT_CHOICES, pageColors } from './readingFonts'
 import { useKit } from './kit'
 import { ext, face, groupTint } from './skin'
 import { positionLabel, titleOf } from './text'
@@ -296,6 +295,8 @@ function Stepper({ name, theme }: { name: Stepped; theme: Theme }) {
 /** How the page reads: font, size, line spacing, margins and page colour. */
 export function DisplaySheet({ visible, theme, onClose }: { visible: boolean; theme: Theme; onClose: () => void }) {
   const { fonts, kit, corner } = useKit()
+  // Swatches show the page the look will draw: Classic has its own.
+  const classic = useLook() === 'classic'
   const page = useReaderSettings((s) => s.theme)
   const set = useReaderSettings((s) => s.set)
   const reset = useReaderSettings((s) => s.reset)
@@ -358,7 +359,7 @@ export function DisplaySheet({ visible, theme, onClose }: { visible: boolean; th
           <View style={styles.pages}>
             {PAGE_CHOICES.map(({ key, label }) => {
               const selected = key === page
-              const palette = key === 'system' ? null : READING_PALETTES[LOOK_PAGE[key]]
+              const palette = key === 'system' ? null : pageColors(key, classic, theme)
               return (
                 <Pressable
                   key={key}
@@ -372,7 +373,7 @@ export function DisplaySheet({ visible, theme, onClose }: { visible: boolean; th
                     style={[
                       styles.pageDot,
                       {
-                        backgroundColor: palette ? palette.page : READING_PALETTES.Paper.page,
+                        backgroundColor: palette ? palette.page : pageColors('light', classic, theme).page,
                         borderColor: selected ? theme.accent : theme.border,
                         borderWidth: selected ? 2.5 : 1,
                       },
@@ -381,7 +382,7 @@ export function DisplaySheet({ visible, theme, onClose }: { visible: boolean; th
                     {palette ? (
                       <Text style={[styles.pageA, { color: palette.ink }]}>A</Text>
                     ) : (
-                      <View style={[styles.pageHalf, { backgroundColor: READING_PALETTES.Night.page }]} />
+                      <View style={[styles.pageHalf, { backgroundColor: pageColors('dark', classic, theme).page }]} />
                     )}
                   </View>
                   <Text numberOfLines={1} style={[styles.choiceName, { color: selected ? theme.accent : theme.fgDim }, fonts.meta]}>

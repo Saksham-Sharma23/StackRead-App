@@ -431,7 +431,7 @@ src/
                      library · libraryDiff · lifecycle · formats
   store/             Zustand stores; scroll is MMKV, not React
   ui/                theme · motion · perf · openTransition
-  __tests__/         Node's own runner — 1,033 tests. `support/` runs shipped modules
+  __tests__/         Node's own runner — 1,034 tests. `support/` runs shipped modules
                      on a stand-in device with real files (openFromDisk.test.ts)
 modules/pdf-text/    Expo module bridging pdfium text + search
 modules/incoming-files/  Expo module: files from "Open with" and "Share"
@@ -493,7 +493,7 @@ lines:
 R0–R6 of [TASKS2.md](TASKS2.md) are complete. [docs/history/AUDIT4.md](docs/history/AUDIT4.md) — crash
 paths, data integrity, security, release — has every A–E finding fixed and
 recorded in its status table; **none of it is yet verified on a device**, and
-its device checklist is the next step. 1,033 tests pass.
+its device checklist is the next step. 1,034 tests pass.
 
 TASKS2 **R7 (ship readiness)**: crash and error reporting is local and
 opt-in. A fatal crash offers to email a report on the next launch — a native
@@ -569,6 +569,8 @@ And one from AUDIT7 A2:
    colours and corners from `useKit()`, which is never null: `makeKit.ts` builds
    a kit from a look's fonts and corner, and Folio writes its own. Never ask
    `useLook()` in `components/`, and never write `kit ?`; if a look must differ,
-   add a field to `LookKit`. Buttons are `KitButton`, `StepButton` (48 dp) and
-   `Toggle`. No text under 12. `looksKit.test.ts` holds all of this, with the
+   add a field to `LookKit`. The reader's top bar is not one of these: it is Back ·
+   File ▾ · Group ▾ · ⋯, two boxes, in every look. Never merge them into a title
+   (tried in U13, and the user had it undone). Buttons are `KitButton`, `StepButton` (48 dp) and
+   `Toggle`. No text under 12, but for three captions in the reader bars. `looksKit.test.ts` holds all of this, with the
    contrast of every kit in every theme.

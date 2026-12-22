@@ -117,10 +117,16 @@ test('one switch, one stepper, one of each sheet', () => {
   }
 })
 
-/** Labels were 9.5 to 11 pt (AUDIT7 U9). */
-test('no text in the app is smaller than 12', () => {
+/**
+ * Labels were 9.5 to 11 pt (AUDIT7 U9). The three left are captions in the
+ * reader's bars, put back to their old size when the user asked for the reader's
+ * old look: the name each one labels is drawn larger beside it.
+ */
+const SMALL_CAPTIONS = ['looks/folio.tsx pickLabel 10', 'looks/folio.tsx nextLabel 11', 'looks/layout.tsx caption 11']
+test('no text in the app is smaller than 12, but for the reader bars’ captions', () => {
   for (const { path, text } of code) {
-    for (const [, size] of text.matchAll(/fontSize: (\d+(?:\.\d+)?)\b/g)) {
+    for (const [, line, size] of text.matchAll(/^(.*?)fontSize: (\d+(?:\.\d+)?)\b/gm)) {
+      if (SMALL_CAPTIONS.includes(`${path} ${line.trim().split(':')[0]} ${size}`)) continue
       assert.ok(Number(size) >= 12, `${path} has text at ${size}`)
     }
   }

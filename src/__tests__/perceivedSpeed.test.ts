@@ -1033,25 +1033,30 @@ test('the pending-removal timer type describes what is actually stored', () => {
   )
 })
 
-test('the reader’s title takes colours, not a theme', () => {
+test('every look’s reader bar is Back, File, Group and ⋯, as two separate boxes', () => {
   /*
-   * It was two dropdowns in Classic and something else in each look; it is one
-   * part now (AUDIT7 U13). Classic's bar is near-black in every theme and
-   * Folio's follows the page, so the bar passes its own ink. A `theme` prop
-   * would imply the colours follow the app, and re-render it for a value it
-   * does not read.
+   * AUDIT7 U13 merged File and Group into one title line, and the user asked for
+   * the two boxes back. They had asked to keep them before that, too. This holds
+   * the bar in every look, and the heights the find bar and ⋯ menu open under.
    */
-  const title = source('looks/readerTitle.tsx')
-  assert.ok(!/^\s*theme: Theme$/m.test(title))
-  assert.ok(!/from '\.\.\/ui\/theme'/.test(title))
-
-  // Every look's bar draws it, with both ways in: the files and the groups.
-  for (const look of ['looks/classicReader.tsx', 'looks/layout.tsx', 'looks/folio.tsx']) {
-    const calls = source(look).match(/<ReaderTitle[\s\S]*?\/>/g) ?? []
-    assert.equal(calls.length, 1, look)
-    assert.match(calls[0], /onFile=\{(p\.)?onFile\}/)
-    assert.match(calls[0], /onGroup=\{(p\.)?onGroup\}/)
+  const boxes: [string, RegExp, string, string][] = [
+    ['looks/classicReader.tsx', /<Dropdown [\s\S]*?\/>/g, 'File', 'Group'],
+    ['looks/layout.tsx', /<Picker [\s\S]*?\/>/g, 'File', 'Group'],
+    ['looks/folio.tsx', /<Picker [\s\S]*?\/>/g, 'FILE', 'GROUP'],
+  ]
+  for (const [look, box, file, group] of boxes) {
+    const calls = source(look).match(box) ?? []
+    assert.equal(calls.length, 2, look)
+    assert.ok(calls[0].includes(`label="${file}"`) && /onPress=\{(p\.)?onFile\}/.test(calls[0]), `${look}: File`)
+    assert.ok(calls[1].includes(`label="${group}"`) && /onPress=\{(p\.)?onGroup\}/.test(calls[1]), `${look}: Group`)
   }
+  assert.match(source('looks/skin.ts'), /READER_TOP_H = 52\b/)
+  assert.match(source('looks/folio.tsx'), /readerTopHeight: 64\b/)
+
+  // Classic's is white on near-black in every theme, so it takes no theme.
+  const dropdown = source('components/Dropdown.tsx')
+  assert.ok(!/^\s*theme: Theme$/m.test(dropdown))
+  assert.ok(!/from '\.\.\/ui\/theme'/.test(dropdown))
 })
 
 test('the splash failsafe disarms once the library has loaded', () => {
