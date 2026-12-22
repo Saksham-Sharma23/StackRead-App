@@ -27,6 +27,7 @@ import { useLibrary } from '../store/library'
 import { usePageNav } from '../store/pageNav'
 import { useSearch } from '../store/search'
 import { usePdfSearch } from './usePdfSearch'
+import { heldBySearch, type SearchHold } from './searchHold'
 import { pdfHighlights } from './pdfHighlights'
 import { acquirePdfium, type PdfiumLease } from '../storage/pdfiumLease'
 import { useTheme } from '../ui/theme'
@@ -257,7 +258,15 @@ export function PdfRenderer({ file, active, onScaleChange }: RendererProps) {
    * — see `usePdfSearch`. It reports into the same store the WebView viewer
    * does, so the search bar sees one feature.
    */
-  const matches = usePdfSearch(file, active)
+  const searchHold = useRef<SearchHold | null>(null)
+  const matches = usePdfSearch(file, active, searchHold)
+  /** Whether a position is Find's, not the reader's, and so is not saved (AUDIT7 R6). */
+  const heldForSearch = useCallback((page: number, offset: number | null) => {
+    if (!searchHold.current) return false
+    if (heldBySearch(searchHold.current, page, offset)) return true
+    searchHold.current = null
+    return false
+  }, [])
   /*
    * And drawn on the page (AUDIT5): every match faintly, the current one
    * strongly, by the patched view's own draw layer, so they move and zoom
@@ -330,10 +339,11 @@ export function PdfRenderer({ file, active, onScaleChange }: RendererProps) {
       const percent =
         numberOfPages > 1 ? Math.round(((page - 1) / (numberOfPages - 1)) * 100) : 100
       report(file.id, page, numberOfPages, { percent })
+      if (heldForSearch(page, null)) return
       setScroll(file.id, page)
       setProgress(file.id, percent)
     },
-    [file.id, initialPage, report],
+    [file.id, initialPage, report, heldForSearch],
   )
 
   /*
@@ -458,6 +468,7 @@ export function PdfRenderer({ file, active, onScaleChange }: RendererProps) {
     (page: number, offset: number, zoom: number) => {
       // A neighbour in the pager is mounted but not being read; it writes nothing.
       if (!activeRef.current || !loaded.current) return
+      if (heldForSearch(page, offset)) return
       const size = windowRef.current
       const position = { page, offset, width: size.width, height: size.height }
       if (samePdfPosition(lastPosition.current, position)) return
@@ -470,7 +481,7 @@ export function PdfRenderer({ file, active, onScaleChange }: RendererProps) {
       const token = captureToken.current
       captureTimer.current = setTimeout(() => void captureResumeFrame(position, token), RESUME_IDLE_MS)
     },
-    [file.id, captureResumeFrame],
+    [file.id, captureResumeFrame, heldForSearch],
   )
 
   /*

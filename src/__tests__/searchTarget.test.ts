@@ -58,11 +58,10 @@ test('the board shows and opens search results through these checks', () => {
   assert.match(board, /visibleResults\(results, hiddenIds\)/)
   assert.match(board, /openTarget\(file, useLibrary\.getState\(\)\.filesById, usePendingRemoval\.getState\(\)\.hiddenIds\)/)
   /*
-   * Every search component, Classic's and the looks', gets the checked props.
-   * There were two call sites; since AUDIT5 E3 there is one, rendering
-   * whichever look's `Search` slot is active, Classic's included.
+   * The search gets the checked props. There were two call sites, then one per
+   * look's slot; since AUDIT7 A2 there is one search for every look.
    */
-  assert.ok(board.includes('const Search = slots.Search'))
+  assert.equal((board.match(/<LibrarySearch\b/g) ?? []).length, 1)
   assert.equal((board.match(/results=\{shownResults\}/g) ?? []).length, 1)
   assert.equal((board.match(/onOpenFile=\{openSearchResult\}/g) ?? []).length, 1)
   assert.doesNotMatch(board, /results=\{results\}/, 'no search component may get the raw SQLite page')

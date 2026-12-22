@@ -1,7 +1,7 @@
 import { strFromU8 } from 'fflate'
 
 import type { ZipEntryInfo } from '../renderers/webview/zipWorklet'
-import { base64ToBytes } from '../renderers/webview/docXml.ts'
+import { base64ToBytes, decodeEntities } from '../renderers/webview/docXml.ts'
 import { matchTag, startTags } from '../renderers/webview/markup.ts'
 
 /**
@@ -34,6 +34,8 @@ export interface CoverBytes {
   bytes: Uint8Array
   /** Extension of the source image, so the caller can name a temp file. */
   ext: string
+  /** The book's title, met on the way to its cover. */
+  title?: string
 }
 
 /**
@@ -153,6 +155,16 @@ export async function findEpubCover(
   const opf = await readText(read, sizes, opfPath)
   if (!opf) return null
 
+  /*
+   * Its title too, since the OPF is in hand: a book downloaded as
+   * "9780141439518.epub" is known by its name as soon as it has a cover, not
+   * only once it has been opened (AUDIT7 U12).
+   */
+  const title = decodeEntities(
+    (inside(opf, '(?:\\w+:)?title', /^/)?.body ?? '').replace(/^\s*<!\[CDATA\[|\]\]>\s*$/g, ''),
+  ).trim()
+  const titled = (cover: CoverBytes | null): CoverBytes | null => (cover && title ? { ...cover, title } : cover)
+
   // id -> href, for the whole manifest.
   const hrefById = new Map<string, string>()
   let byProperty: string | null = null
@@ -180,7 +192,7 @@ export async function findEpubCover(
 
   for (const href of candidates) {
     const cover = await readCoverImage(read, sizes, resolvePath(opfPath, href))
-    if (cover) return cover
+    if (cover) return titled(cover)
   }
 
   // Nothing declared. The first image inside the first spine item is, in
@@ -200,7 +212,7 @@ export async function findEpubCover(
     matchTag(html, 'image', /\b(?:xlink:)?href\s*=\s*["']([^"']+)["']/i)?.[1]
   if (!src || /^(https?:|data:)/i.test(src)) return null
 
-  return readCoverImage(read, sizes, resolvePath(chapterPath, src))
+  return titled(await readCoverImage(read, sizes, resolvePath(chapterPath, src)))
 }
 
 /**

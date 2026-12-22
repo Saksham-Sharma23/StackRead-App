@@ -1,6 +1,14 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
-import { Pressable, ScrollView, StyleSheet, Text, TextInput } from 'react-native'
-import Animated, { FadeIn, FadeOut } from 'react-native-reanimated'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Pressable, StyleSheet, Text, TextInput } from 'react-native'
+import Animated, {
+  FadeIn,
+  FadeOut,
+  scrollTo,
+  useAnimatedRef,
+  useFrameCallback,
+  useScrollOffset,
+  useSharedValue,
+} from 'react-native-reanimated'
 
 import type { FileEntry, Group } from '../types'
 import type { OpenRect } from '../ui/openTransition'
@@ -9,7 +17,8 @@ import { useLibrary } from '../store/library'
 import type { Theme } from '../ui/theme'
 import { Duration, Ease, layoutTransition } from '../ui/motion'
 import { MoreTile } from './MoreTile'
-import { DraggableCard } from './DraggableCard'
+import { DraggableCard, type DragStrip } from './DraggableCard'
+import { edgeScroll } from '../ui/dragEdge'
 import type { BoardSlots } from '../looks/classicBoard'
 
 /**
@@ -50,11 +59,6 @@ interface Props {
   onGroupMenu: (group: Group) => void
   /** A card held and released without dragging: preview that file. */
   onPreviewFile?: (fileId: string) => void
-  /**
-   * The optional look drawing this row (TASKS3). Absent in Classic, which
-   * renders exactly as before; present, it supplies the header, card, add tile
-   * while this component keeps the state, rename and drag logic.
-   */
   /** The row's slots: the look's, or Classic's own (AUDIT5 E3). */
   skin: BoardSlots
 }
@@ -78,6 +82,43 @@ function GroupRowImpl({ group, theme, onOpenFile, onFileMenu, onAddFiles, onGrou
 
   // A drag must not fight the row's own horizontal scroll.
   const [dragging, setDragging] = useState(false)
+
+  /*
+   * A card held at the row's edge scrolls the row under it (AUDIT7 U14). The
+   * card says how hard it is pulling; one frame callback here, running only
+   * while a card is lifted, moves the row and says how far it has gone, so the
+   * card stays under the finger. All on the UI thread.
+   */
+  const stripRef = useAnimatedRef<Animated.ScrollView>()
+  const offset = useScrollOffset(stripRef)
+  const pull = useSharedValue(0)
+  const start = useSharedValue(0)
+  const scrolled = useSharedValue(0)
+  const contentWidth = useSharedValue(0)
+  const viewWidth = useSharedValue(0)
+  const strip = useMemo<DragStrip>(
+    () => ({ ref: stripRef, offset, start, pull, scrolled }),
+    [stripRef, offset, start, pull, scrolled],
+  )
+  const autoScroll = useFrameCallback(({ timeSincePreviousFrame }) => {
+    if (pull.value === 0) return
+    // Capped, so a stalled frame does not throw the row across the group.
+    const ms = Math.min(timeSincePreviousFrame ?? 16, 48)
+    // Counted from where the row stood when the card was picked up. The scroll
+    // events trail this by a frame, so `offset` itself would be out of date.
+    const at = start.value + scrolled.value
+    const next = edgeScroll(at, pull.value, ms, contentWidth.value, viewWidth.value)
+    if (next === at) return
+    scrolled.value = next - start.value
+    scrollTo(stripRef, next, 0, false)
+  }, false)
+  const handleDragState = useCallback(
+    (on: boolean) => {
+      setDragging(on)
+      autoScroll.setActive(on)
+    },
+    [autoScroll],
+  )
 
   /*
    * How many cards of this row are mounted.
@@ -181,7 +222,7 @@ function GroupRowImpl({ group, theme, onOpenFile, onFileMenu, onAddFiles, onGrou
               style={[styles.title, styles.titleInput, skin.groupTitle(theme), { borderColor: theme.accent }]}
             />
           ) : (
-            <Pressable onPress={startEditing} hitSlop={6} style={styles.titlePress} accessibilityHint="Renames the group">
+            <Pressable onPress={startEditing} hitSlop={{ top: 12, bottom: 12 }} style={styles.titlePress} accessibilityHint="Renames the group">
               <Text style={[styles.title, { color: theme.fg }, skin.groupTitle(theme)]} numberOfLines={1}>
                 {group.title}
               </Text>
@@ -190,8 +231,16 @@ function GroupRowImpl({ group, theme, onOpenFile, onFileMenu, onAddFiles, onGrou
         }
       />
 
-      <ScrollView
+      <Animated.ScrollView
+        ref={stripRef}
         horizontal
+        onContentSizeChange={(w: number) => {
+          contentWidth.value = w
+        }}
+        onLayout={(e) => {
+          viewWidth.value = e.nativeEvent.layout.width
+        }}
+        scrollEventThrottle={16}
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={[styles.strip, skin.stripStyle]}
         // Keeps the row responsive while the vertical board is also scrollable.
@@ -205,7 +254,9 @@ function GroupRowImpl({ group, theme, onOpenFile, onFileMenu, onAddFiles, onGrou
             key={fileId}
             fileId={fileId}
             index={i}
-            count={files.length}
+            // The cards drawn, not all in the group: a card dropped past the last
+            // one drawn would vanish behind the "+N more" tile.
+            count={visible.length}
             // Layout animations cost UI-thread bookkeeping per card, every
             // frame one is running. Worth it for a handful of cards, where a
             // reorder or removal is clearly visible; not worth it for a long
@@ -215,7 +266,8 @@ function GroupRowImpl({ group, theme, onOpenFile, onFileMenu, onAddFiles, onGrou
             onOpen={onOpenFile}
             onMenu={onFileMenu}
             onReorder={handleReorder}
-            onDragStateChange={setDragging}
+            onDragStateChange={handleDragState}
+            strip={strip}
             onPreview={onPreviewFile}
             Card={skin.Card}
           />
@@ -229,7 +281,7 @@ function GroupRowImpl({ group, theme, onOpenFile, onFileMenu, onAddFiles, onGrou
         )}
 
         <skin.AddTile theme={theme} onPress={() => onAddFiles(group.id)} />
-      </ScrollView>
+      </Animated.ScrollView>
     </Animated.View>
   )
 }

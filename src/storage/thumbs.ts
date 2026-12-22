@@ -2,6 +2,7 @@ import { Directory, File, Paths } from 'expo-file-system'
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator'
 
 import type { FileEntry } from '../types'
+import { usableTitle } from '../looks/text'
 import { LIBRARY_DIR, fileUri, thumbFile } from './paths'
 import { storage, thumbBusyKey, thumbFailKey } from './mmkv'
 import { extractCover, type CoverFormat } from './covers'
@@ -201,6 +202,8 @@ export interface ThumbResult {
   thumb: string
   /** Base64 ThumbHash, when one could be computed. */
   thumbhash?: string
+  /** The title the document gives itself, when finding the cover met it. */
+  title?: string
 }
 
 /**
@@ -244,6 +247,7 @@ export async function ensureThumbnail(entry: FileEntry): Promise<ThumbResult | n
      * back from there.
      */
     let sourceUri: string
+    let title: string | undefined
     if (entry.format === 'image') {
       sourceUri = fileUri(entry.storedName)
     } else {
@@ -261,6 +265,7 @@ export async function ensureThumbnail(entry: FileEntry): Promise<ThumbResult | n
         rememberFailure(entry.id)
         return null
       }
+      title = usableTitle(cover.title) || undefined
       staged = stageCover(entry.id, cover.bytes, cover.ext)
       sourceUri = staged.uri
     }
@@ -283,7 +288,7 @@ export async function ensureThumbnail(entry: FileEntry): Promise<ThumbResult | n
     // placeholder then matches the image it stands in for exactly.
     const thumbhash = await thumbHashFor(target.uri)
 
-    return { thumb: basename, thumbhash: thumbhash ?? undefined }
+    return { thumb: basename, thumbhash: thumbhash ?? undefined, title }
   } catch {
     // A preview is a nicety. Never let a failure surface to the user.
     return null

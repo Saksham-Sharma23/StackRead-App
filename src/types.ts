@@ -40,6 +40,15 @@ export interface FileEntry {
   id: string
   /** Original filename, for display. */
   name: string
+  /**
+   * The document's own title, for a book that has one (AUDIT7 U12). Shown in
+   * place of `name` by `titleOf` (looks/text.ts); '' once the user has renamed
+   * the file, because their name wins.
+   *
+   * Taken only while the file has never been opened: after that its owner knows
+   * it by the name on the card, and a card must not rename itself.
+   */
+  title?: string
   /** Basename inside the library dir, e.g. `<id>.pdf`. Resolve with `fileUri()`. */
   storedName: string
   format: FileFormat

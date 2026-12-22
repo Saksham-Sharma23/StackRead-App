@@ -1,8 +1,8 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { StyleSheet, Text, View } from 'react-native'
 
 import type { Theme } from '../ui/theme'
+import { KitButton } from '../components/KitButton'
 import { Icon } from './Icon'
-import { useLookFonts, useSkin } from './registry'
 import { useKit } from './kit'
 import { ext, type EmptyBoardProps } from './skin'
 
@@ -19,7 +19,7 @@ import { ext, type EmptyBoardProps } from './skin'
 /** A drawn board: three rows of cards, one card picked out, and the swipe named. */
 function Illustration({ theme, corner }: { theme: Theme; corner: number }) {
   const e = ext(theme)
-  const fonts = useLookFonts()
+  const { fonts } = useKit()
   const small = Math.min(corner, 6)
   return (
     <View style={[styles.illus, { backgroundColor: theme.surface, borderColor: theme.border, borderRadius: corner + 6 }]}>
@@ -52,45 +52,29 @@ function Illustration({ theme, corner }: { theme: Theme; corner: number }) {
       ))}
       <View style={[styles.tag, { backgroundColor: theme.accent, borderRadius: corner >= 10 ? 999 : corner }]}>
         <Icon name="swipe" size={12} color={theme.onAccent} strokeWidth={2} />
-        <Text style={[styles.tagText, { color: theme.onAccent }, fonts?.body]}>swipe between files</Text>
+        <Text style={[styles.tagText, { color: theme.onAccent }, fonts.body]}>swipe between files</Text>
       </View>
     </View>
   )
 }
 
 export function LookEmptyBoard({ theme, onAddFiles, onImport }: EmptyBoardProps) {
-  const fonts = useLookFonts()
-  const corner = useSkin()?.corner ?? 14
-  // A kit look's one primary button (Folio: ink on page); else the accent.
-  const { kit } = useKit()
-  const primary = kit ? kit.primary(theme) : { fill: theme.accent, ink: theme.onAccent }
+  const { fonts, corner } = useKit()
   return (
     <View style={styles.empty}>
       <Illustration theme={theme} corner={corner} />
-      <Text style={[styles.title, { color: theme.fg }, fonts?.display]}>A board, not a folder</Text>
-      <Text style={[styles.body, { color: theme.fgDim }, fonts?.body]}>
+      <Text style={[styles.title, { color: theme.fg }, fonts.display]}>A board, not a folder</Text>
+      <Text style={[styles.body, { color: theme.fgDim }, fonts.body]}>
         Put related files in one row — a paper and its references, say. Swipe sideways to move between them while you read;
         scroll down for your other rows.
       </Text>
-      <Text style={[styles.note, { color: theme.fgFaint }, fonts?.body]}>
+      <Text style={[styles.note, { color: theme.fgFaint }, fonts.body]}>
         A group is only a label, so moving a file between groups never touches the file.
       </Text>
-      <Pressable
-        onPress={onAddFiles}
-        style={[styles.btn, { backgroundColor: primary.fill, borderRadius: corner }]}
-        android_ripple={{ color: theme.border }}
-      >
-        <Icon name="filePlus" size={20} color={primary.ink} />
-        <Text style={[styles.btnText, { color: primary.ink }, fonts?.strong]}>Add files</Text>
-      </Pressable>
-      <Pressable
-        onPress={onImport}
-        style={[styles.btn, styles.btnOutline, { borderColor: theme.border, borderRadius: corner }]}
-        android_ripple={{ color: theme.border }}
-      >
-        <Icon name="folder" size={20} color={theme.fg} />
-        <Text style={[styles.btnText, { color: theme.fg }, fonts?.strong]}>Import a folder or ZIP</Text>
-      </Pressable>
+      <View style={styles.actions}>
+        <KitButton theme={theme} label="Add files" primary onPress={onAddFiles} />
+        <KitButton theme={theme} label="Import a folder or ZIP" onPress={onImport} />
+      </View>
     </View>
   )
 }
@@ -105,11 +89,9 @@ const styles = StyleSheet.create({
   illusCards: { flexDirection: 'row', gap: 6 },
   illusCard: { width: 42, height: 26 },
   tag: { position: 'absolute', top: 12, right: 14, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 3 },
-  tagText: { fontSize: 10 },
+  tagText: { fontSize: 12 },
   title: { fontSize: 24, fontWeight: '600', letterSpacing: -0.5, textAlign: 'center', marginTop: 26 },
   body: { fontSize: 15, lineHeight: 23, textAlign: 'center', marginTop: 10, maxWidth: 320 },
   note: { fontSize: 13, lineHeight: 19, textAlign: 'center', marginTop: 10, maxWidth: 300 },
-  btn: { flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', height: 50, alignSelf: 'stretch', marginTop: 24 },
-  btnOutline: { borderWidth: 1, marginTop: 10 },
-  btnText: { fontSize: 15, fontWeight: '600' },
+  actions: { alignSelf: 'stretch', gap: 10, marginTop: 24 },
 })

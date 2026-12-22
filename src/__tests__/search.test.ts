@@ -342,7 +342,21 @@ test('page offsets account for the separator between pages', () => {
    * like a pdfium bug rather than an arithmetic one.
    */
   assert.ok(
-    /documentOffset \+= charCount \+ 1/.test(kt),
+    /documentOffset \+= charCount\s/.test(kt) && /documentOffset \+= 1\s/.test(kt),
     'search offsets must index the same string extractText produces',
   )
+})
+
+test('one unreadable page does not end the search of a PDF (AUDIT7 R10)', () => {
+  const kt = readFileSync(
+    new URL('../../modules/pdf-text/android/src/main/java/expo/modules/pdftext/PdfTextModule.kt', import.meta.url),
+    'utf8',
+  ).replace(/\r\n/g, '\n')
+  const search = kt.slice(kt.indexOf('AsyncFunction("search")'), kt.indexOf('private fun <T> withDocument'))
+  const each = search.slice(search.indexOf('for (index in 0 until pageCount)'))
+  // The page is opened inside the try, so failing to open it is passed over too.
+  assert.ok(each.indexOf('try {') < each.indexOf('doc.openPage(index)'))
+  assert.match(each, /catch \(e: Exception\) \{\s*unread \+= 1/)
+  // A document with no readable page at all is a failure, and is said to be one.
+  assert.match(search, /unread == pageCount\) throw cause/)
 })

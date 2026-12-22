@@ -2,8 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-import { VIEWER_SCRIPT } from '../renderers/webview/viewer/viewerScript.generated.ts'
-import { parseViewerMessage } from '../renderers/webview/viewerMessage.ts'
+import { LINE, NEW, open, type Saved } from './support/viewerPage.ts'
 
 /*
  * Reopening a long book returns to where it was left (AUDIT7 R1).
@@ -17,158 +16,9 @@ import { parseViewerMessage } from '../renderers/webview/viewerMessage.ts'
  * The page is a stack of 100px paragraphs in a 400px window.
  */
 
-const LINE = 100
-const WINDOW = 400
-
 const chapter = (n: number, paragraphs = 30) =>
   Array.from({ length: paragraphs }, (_, i) => `<p>Chapter ${n}, paragraph ${i}. ${'word '.repeat(30)}</p>`).join('')
 
-interface Saved {
-  scroll: number
-  percent: number
-  anchor: number
-}
-
-/** One mount of the page, with the host's saving rules on the other end. */
-function open(saved: Saved) {
-  const store: Saved = { ...saved }
-  const types: string[] = []
-  let texts: string[] = []
-  let ids: (string | null)[] = []
-  let scrollY = 0
-  const listeners: Record<string, (() => void)[]> = {}
-  let timers: (() => void)[] = []
-
-  const height = () => Math.max(WINDOW, texts.length * LINE)
-  const add = (html: string) => {
-    for (const m of html.matchAll(/<p(?: id="(\w+)")?>([^<]*)<\/p>/g)) {
-      ids.push(m[1] ?? null)
-      texts.push(m[2])
-    }
-  }
-  const scrollTo = (_x: number, y: number) => {
-    const next = Math.min(Math.max(0, y), height() - WINDOW)
-    if (next === scrollY) return
-    scrollY = next
-    for (const fn of listeners.scroll ?? []) timers.push(fn)
-  }
-
-  const classList = { add() {}, remove() {}, contains: () => false, toggle() {} }
-  const paper = {
-    style: {},
-    classList,
-    className: '',
-    set innerHTML(html: string) {
-      texts = []
-      ids = []
-      add(html)
-    },
-    insertAdjacentHTML: (_where: string, html: string) => add(html),
-    querySelectorAll: () => [],
-    querySelector(selector: string) {
-      const id = /\[id="(\w+)"\]/.exec(selector)?.[1]
-      const at = id ? ids.indexOf(id) : -1
-      return at < 0 ? null : { getBoundingClientRect: () => ({ top: at * LINE - scrollY }) }
-    },
-  }
-
-  const document = {
-    getElementById: (id: string) => (id === 'paper' ? paper : null),
-    querySelector: () => null,
-    documentElement: { style: { setProperty() {} }, classList },
-    body: { get scrollHeight() { return height() }, appendChild() {}, classList },
-    addEventListener() {},
-    createTreeWalker() {
-      let i = -1
-      return { nextNode: () => (++i < texts.length ? { nodeValue: texts[i], line: i } : null) }
-    },
-    createRange() {
-      let line = 0
-      return {
-        selectNodeContents: (node: { line: number }) => void (line = node.line),
-        getBoundingClientRect: () => ({ top: line * LINE - scrollY, bottom: (line + 1) * LINE - scrollY }),
-      }
-    },
-  }
-
-  const window: Record<string, unknown> = {
-    innerWidth: 400,
-    innerHeight: WINDOW,
-    get scrollY() {
-      return scrollY
-    },
-    scrollTo,
-    addEventListener: (type: string, fn: () => void) => void (listeners[type] ??= []).push(fn),
-    ReactNativeWebView: {
-      // The host's half: WebViewRenderer's handleMessage, for an active file.
-      postMessage(raw: string) {
-        const msg = parseViewerMessage(raw)
-        assert.ok(msg)
-        types.push(msg.type)
-        if (msg.type === 'pos' && !msg.held) {
-          store.scroll = msg.scrollY ?? store.scroll
-          store.percent = msg.percent ?? store.percent
-        }
-        if (msg.type === 'anchor') store.anchor = msg.offset ?? store.anchor
-        assert.notEqual(msg.type, 'error', String(msg.message))
-      },
-    },
-  }
-
-  class DOMParser {
-    parseFromString(html: string) {
-      return { querySelectorAll: () => [], body: { innerHTML: html, querySelectorAll: () => [] } }
-    }
-  }
-  const later = (fn: () => void) => timers.push(fn)
-  new Function(
-    'window', 'document', 'DOMParser', 'NodeFilter', 'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'SR_CONFIG',
-    VIEWER_SCRIPT,
-  )(
-    window, document, DOMParser, { SHOW_TEXT: 4 }, later,
-    (id: number) => void (timers[id - 1] = () => {}), later,
-    { debug: false, initialScroll: 0, border: '#333' },
-  )
-
-  /** Lets every timer and frame run, including the ones those start. */
-  const settle = () => {
-    for (let round = 0; timers.length && round < 100; round++) {
-      const due = timers
-      timers = []
-      for (const fn of due) fn()
-    }
-  }
-  const send = (msg: unknown) => {
-    for (const fn of listeners.message ?? []) (fn as (e: unknown) => void)({ data: JSON.stringify(msg) })
-    settle()
-  }
-
-  return {
-    store,
-    types,
-    settle,
-    send,
-    render: (content: string, streaming: boolean) =>
-      send({ format: 'epub', content, totalPages: 100, scroll: saved.scroll, anchor: saved.anchor, streaming }),
-    append: (html: string, last: boolean) => {
-      ;(window.__srAppend as (b64: string, last: boolean) => void)(Buffer.from(html).toString('base64'), last)
-      settle()
-    },
-    end: () => {
-      ;(window.__srEnd as () => void)()
-      settle()
-    },
-    /** The reader scrolls by hand. */
-    scrollTo: (y: number) => {
-      scrollTo(0, y)
-      settle()
-    },
-    /** What is a little below the top of the window, where the eye is. */
-    reading: () => texts[Math.floor((scrollY + WINDOW * 0.15) / LINE)]?.slice(0, 26),
-  }
-}
-
-const NEW: Saved = { scroll: 0, percent: 0, anchor: 0 }
 const BOOK = Array.from({ length: 12 }, (_, i) => chapter(i + 1))
 const FIRST = BOOK.slice(0, 3).join('')
 const REST = [BOOK.slice(3, 6).join(''), BOOK.slice(6, 9).join(''), BOOK.slice(9).join('')]
@@ -311,4 +161,88 @@ test('the host saves no held position, and rebuilds a page at the place saved no
   const apply = host.slice(host.indexOf('const apply = '), host.indexOf('setToc(file.id, prepared.toc ?? [])\n    }'))
   assert.ok(apply.includes('scroll: getScroll(file.id)') && apply.includes('anchor: getAnchor(file.id)'))
   assert.ok(host.includes('hrefJump === sentHrefJump.current') && host.includes('jump === sentJump.current'))
+})
+
+/*
+ * The same sentence after a change of layout (AUDIT7 R8). Lines here hold 25
+ * characters, then 40, so every line break moves.
+ */
+const LONG = Array.from({ length: 40 }, (_, p) =>
+  `<p>${Array.from({ length: 60 }, (_, i) => `p${p}w${String(i).padStart(2, '0')}`).join(' ')}</p>`,
+).join('\n')
+
+function readingLong() {
+  const v = open()
+  v.reflow(25)
+  v.render(LONG, false)
+  v.scrollTo(16 * 1000 + 740)
+  return v
+}
+/** Characters of the document before what is being read. */
+const at = (v: ReturnType<typeof open>) => v.paragraphs().join('\n').indexOf(v.reading()!)
+
+test('a new text size keeps the sentence, however many steps it takes', () => {
+  const v = readingLong()
+  const before = at(v)
+  assert.ok(before > 0)
+  for (let size = 1; size <= 10; size++) {
+    v.post({ type: 'settings', settings: { fontSize: 14 + size } })
+    v.reflow(25 + size * 2)
+    v.settle()
+  }
+  assert.ok(Math.abs(at(v) - before) <= 45, `moved ${at(v) - before} characters`)
+  // And back again, to the very line.
+  v.post({ type: 'settings', settings: { fontSize: 14 } })
+  v.reflow(25)
+  v.settle()
+  assert.equal(at(v), before)
+})
+
+test('two changes before the page is laid out again count as one', () => {
+  const v = readingLong()
+  const before = at(v)
+  v.post({ type: 'settings', settings: { fontSize: 20 } })
+  v.reflow(40)
+  v.post({ type: 'settings', settings: { fontSize: 22 } })
+  v.reflow(30)
+  v.settle()
+  assert.ok(Math.abs(at(v) - before) <= 30, `moved ${at(v) - before} characters`)
+})
+
+test('turning the phone keeps the sentence, and turning it back too', () => {
+  const v = readingLong()
+  const before = at(v)
+  const saved = { ...v.store }
+  v.reflow(60, true)
+  assert.ok(Math.abs(at(v) - before) <= 60, `moved ${at(v) - before} characters`)
+  v.reflow(25, true)
+  assert.equal(at(v), before)
+  assert.equal(v.store.anchor, saved.anchor)
+})
+
+test('the start of a document stays its start', () => {
+  const v = open()
+  v.reflow(25)
+  v.render(LONG, false)
+  v.post({ type: 'settings', settings: { fontSize: 24 } })
+  v.reflow(10)
+  v.settle()
+  assert.equal(v.scrollY(), 0)
+})
+
+test('a plain text file has a place of its own', () => {
+  const text = Array.from({ length: 900 }, (_, i) => `Line ${i} of a long file of plain text.`).join('\n') + '\n'
+  const v = open()
+  v.reflow(39)
+  v.send({ format: 'text', content: text, scroll: 0, anchor: 0 })
+  assert.ok(v.paragraphs().length > 5, 'in blocks')
+  assert.equal(v.paragraphs().join(''), text, 'with not a character changed')
+  assert.ok(v.paragraphs().every((block) => block.endsWith('\n')), 'each of whole lines')
+  v.scrollTo(500 * LINE)
+  assert.ok(v.store.anchor > 15_000, `it was always 0, got ${v.store.anchor}`)
+
+  const again = open(v.store)
+  again.reflow(39)
+  again.send({ format: 'text', content: text, scroll: v.store.scroll, anchor: v.store.anchor })
+  assert.equal(at(again), at(v))
 })

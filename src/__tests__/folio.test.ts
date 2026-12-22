@@ -5,10 +5,10 @@ import {
   DEFAULT_APPEARANCE,
   FOLIO_DARK,
   FOLIO_LIGHT,
-  folioIsDark,
   folioTheme,
   isLookLocked,
   luminance,
+  modeIsDark,
   resolveAppearance,
   sanitizeAppearance,
   type StoredAppearance,
@@ -43,7 +43,7 @@ test('a pinned mode wins over the phone; Automatic follows it', () => {
     assert.equal(resolveAppearance(chose({ folioMode: 'light' }), false, systemDark), FOLIO_LIGHT)
     assert.equal(resolveAppearance(chose({ folioMode: 'dark' }), false, systemDark), FOLIO_DARK)
     assert.equal(resolveAppearance(chose({ folioMode: 'system' }), false, systemDark), systemDark ? FOLIO_DARK : FOLIO_LIGHT)
-    assert.equal(folioIsDark('system', systemDark), systemDark)
+    assert.equal(modeIsDark('system', systemDark), systemDark)
   }
 })
 

@@ -9,7 +9,8 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated'
 
-import { useLook, type Theme } from '../ui/theme'
+import { useKit } from '../looks/kit'
+import type { Theme } from '../ui/theme'
 import { Glass } from '../ui/Glass'
 import { Spring, Timing, useReducedMotion } from '../ui/motion'
 
@@ -49,11 +50,12 @@ export function SheetShell({ visible, theme, onClose, children }: Props) {
   const { height: screenH } = useWindowDimensions()
   const reduced = useReducedMotion()
   /*
-   * Folio draws every sheet as frosted glass over a light dim. Decided here,
-   * once, so every sheet built on this shell — moves, prompts, chapters, page
-   * text, the look sheets — gets it without a Folio copy of each.
+   * The surface, corners and dim are the look's (frosted glass in Folio, a
+   * plain surface elsewhere), decided here once so every sheet built on this
+   * shell has them.
    */
-  const folio = useLook() === 'folio'
+  const { kit } = useKit()
+  const surface = kit.sheet(theme)
 
   /** Keeps the Modal mounted through the exit animation. */
   const [mounted, setMounted] = useState(visible)
@@ -69,10 +71,10 @@ export function SheetShell({ visible, theme, onClose, children }: Props) {
   /**
    * Travel distance. Measured on layout, because a sheet of three actions and a
    * sheet of thirty are very different heights and sliding by the wrong amount
-   * either overshoots or leaves a gap. Falls back to the `maxHeight: 70%` cap
-   * (88% in Folio) until the first measurement lands.
+   * either overshoots or leaves a gap. Falls back to the `maxHeight` cap until
+   * the first measurement lands.
    */
-  const height = useSharedValue(screenH * (folio ? 0.88 : 0.7))
+  const height = useSharedValue(screenH * MAX_HEIGHT)
 
   const unmount = useCallback(() => setMounted(false), [])
 
@@ -126,7 +128,7 @@ export function SheetShell({ visible, theme, onClose, children }: Props) {
       <View style={styles.root}>
         <Animated.View style={[StyleSheet.absoluteFill, backdrop]}>
           <Pressable
-            style={[StyleSheet.absoluteFill, { backgroundColor: folio ? FOLIO_DIM : theme.overlay }]}
+            style={[StyleSheet.absoluteFill, { backgroundColor: kit.dim(theme) }]}
             onPress={onClose}
             accessibilityLabel="Dismiss"
           />
@@ -140,28 +142,19 @@ export function SheetShell({ visible, theme, onClose, children }: Props) {
           }}
           style={[
             styles.sheet,
-            folio ? styles.folioSheet : { backgroundColor: theme.surface },
+            {
+              backgroundColor: surface.glass ? undefined : surface.fill,
+              borderTopLeftRadius: kit.sheetRadius,
+              borderTopRightRadius: kit.sheetRadius,
+            },
             { paddingBottom: insets.bottom + 10 },
             // With "Remove animations" on the slide is disabled anyway, and
             // animating a measured translate adds nothing but risk.
             reduced ? undefined : sheet,
           ]}
         >
-          {folio ? (
-            <Glass
-              style={StyleSheet.absoluteFill}
-              dark={theme.dark}
-              tint={theme.dark ? 'rgba(28,28,30,0.80)' : 'rgba(246,246,248,0.84)'}
-            />
-          ) : null}
-          <View
-            style={[
-              styles.grabber,
-              folio
-                ? [styles.folioGrabber, { backgroundColor: theme.dark ? 'rgba(235,235,245,0.3)' : 'rgba(60,60,67,0.3)' }]
-                : { backgroundColor: theme.border },
-            ]}
-          />
+          {surface.glass ? <Glass style={StyleSheet.absoluteFill} dark={theme.dark} tint={surface.glass} /> : null}
+          <View style={[styles.grabber, { backgroundColor: theme.fgFaint }]} />
           {children}
         </Animated.View>
       </View>
@@ -169,29 +162,26 @@ export function SheetShell({ visible, theme, onClose, children }: Props) {
   )
 }
 
-/** Folio's dim behind a sheet: lighter than `overlay`, so the board still reads through the glass. */
-const FOLIO_DIM = 'rgba(18,18,22,0.24)'
+/**
+ * How much of the screen a sheet may take. The card ⋯ sheet has up to eleven
+ * actions, and at the 70% this was its last one — Remove — sat below the fold,
+ * behind a scroll nobody sees. The board's top still shows, so it reads as a
+ * sheet over the board, not a new screen.
+ */
+const MAX_HEIGHT = 0.88
 
 const styles = StyleSheet.create({
   root: { flex: 1, justifyContent: 'flex-end' },
-  /*
-   * Taller than the 70% cap: the card ⋯ sheet has up to eleven actions, and at
-   * 70% its last panel — Remove — sat below the fold behind a scroll nobody
-   * sees. The glass still leaves the board's top showing, so it reads as a
-   * sheet over the board, not a new screen.
-   */
-  folioSheet: { borderTopLeftRadius: 30, borderTopRightRadius: 30, overflow: 'hidden', maxHeight: '88%' },
-  folioGrabber: { width: 36, height: 5, borderRadius: 3 },
   sheet: {
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
+    overflow: 'hidden',
     paddingTop: 8,
-    maxHeight: '70%',
+    maxHeight: `${MAX_HEIGHT * 100}%`,
   },
   grabber: {
     width: 38,
     height: 4,
     borderRadius: 2,
+    opacity: 0.6,
     alignSelf: 'center',
     marginBottom: 10,
   },

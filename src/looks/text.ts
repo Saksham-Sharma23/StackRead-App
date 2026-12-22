@@ -1,8 +1,25 @@
+/** Text helpers for the board and the reader. Pure, so the tests run them directly. */
+
 /**
- * Text helpers for the optional looks. Pure, so the tests run them directly.
- *
- * Classic shows the raw file name, and keeps doing so.
+ * What a file is called, everywhere it is named (AUDIT7 U12): the title its own
+ * document gave, or its file name made readable. Classic used to show the raw
+ * name and the other looks a cleaned one, so changing the look renamed the
+ * library. The real file name is in the file's own ⋯ sheet and its File info.
  */
+export function titleOf(file: { name: string; title?: string }): string {
+  return file.title || cleanTitle(file.name)
+}
+
+/** Titles that say nothing; converters and publishers leave plenty. */
+const EMPTY_TITLE = /^(?:untitled|unknown|no title|title|document\d*|\[?no title\]?)$/i
+const MAX_TITLE = 200
+
+/** A document's own title, tidied, or '' when it is no better than the file name. */
+export function usableTitle(raw: string | undefined): string {
+  const title = (raw ?? '').replace(/\s+/g, ' ').trim()
+  if (title.length < 2 || EMPTY_TITLE.test(title)) return ''
+  return title.length > MAX_TITLE ? `${title.slice(0, MAX_TITLE - 1).trimEnd()}…` : title
+}
 
 /**
  * A readable title from a file name: "01-install-jdk-and-tools.md" →

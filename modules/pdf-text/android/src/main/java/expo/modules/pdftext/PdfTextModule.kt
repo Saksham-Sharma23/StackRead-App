@@ -124,67 +124,85 @@ class PdfTextModule : Module() {
         var truncated = false
         var documentOffset = 0
 
-        for (index in 0 until doc.getPageCount()) {
+        val pageCount = doc.getPageCount()
+        var unread = 0
+        var failure: Exception? = null
+
+        for (index in 0 until pageCount) {
           if (truncated) break
 
-          doc.openPage(index).use { page ->
-            // The page's size, so a hit's rects can be drawn as fractions of it
-            // (AUDIT5: highlighted matches in PDFs).
-            val pageWidth = page.getPageWidthPoint()
-            val pageHeight = page.getPageHeightPoint()
-            page.openTextPage().use { textPage ->
-              val charCount = textPage.textPageCountChars()
-              // The page's own text, used only for building context snippets —
-              // the offsets themselves come from pdfium's search.
-              val text = textPage.textPageGetText(0, charCount) ?: ""
+          /*
+           * One page pdfium cannot read used to end the search of the whole
+           * document, which the reader saw as no matches (AUDIT7 R10). It is
+           * passed over now. Only a document with no readable page has failed.
+           */
+          try {
+            doc.openPage(index).use { page ->
+              // The page's size, so a hit's rects can be drawn as fractions of it
+              // (AUDIT5: highlighted matches in PDFs).
+              val pageWidth = page.getPageWidthPoint()
+              val pageHeight = page.getPageHeightPoint()
+              page.openTextPage().use { textPage ->
+                val charCount = textPage.textPageCountChars()
+                // The page's own text, used only for building context snippets —
+                // the offsets themselves come from pdfium's search.
+                val text = textPage.textPageGetText(0, charCount) ?: ""
 
-              /*
-               * `findStart` is nullable: pdfium returns no search handle for a
-               * page it cannot build a text index for — an image-only scan, or
-               * a page whose fonts have no usable encoding. That is a normal
-               * page in a real document, not an error, so it is skipped and the
-               * search continues rather than failing the whole document.
-               */
-              val find = textPage.findStart(query, flags, 0)
-              if (find != null) {
-                try {
-                  while (find.findNext()) {
-                    if (hits.size >= limit) {
-                      truncated = true
-                      break
+                /*
+                 * `findStart` is nullable: pdfium returns no search handle for a
+                 * page it cannot build a text index for — an image-only scan, or
+                 * a page whose fonts have no usable encoding. That is a normal
+                 * page in a real document, not an error, so it is skipped and the
+                 * search continues rather than failing the whole document.
+                 */
+                val find = textPage.findStart(query, flags, 0)
+                if (find != null) {
+                  try {
+                    while (find.findNext()) {
+                      if (hits.size >= limit) {
+                        truncated = true
+                        break
+                      }
+
+                      val start = find.getSchResultIndex()
+                      val length = find.getSchCount()
+                      if (length <= 0) continue
+
+                      hits.add(
+                        buildHit(
+                          pageNumber = index + 1,
+                          documentOffset = documentOffset,
+                          start = start,
+                          length = length,
+                          pageText = text,
+                          rects = rectsFor(textPage, start, length),
+                          pageWidth = pageWidth,
+                          pageHeight = pageHeight,
+                        ),
+                      )
                     }
-
-                    val start = find.getSchResultIndex()
-                    val length = find.getSchCount()
-                    if (length <= 0) continue
-
-                    hits.add(
-                      buildHit(
-                        pageNumber = index + 1,
-                        documentOffset = documentOffset,
-                        start = start,
-                        length = length,
-                        pageText = text,
-                        rects = rectsFor(textPage, start, length),
-                        pageWidth = pageWidth,
-                        pageHeight = pageHeight,
-                      ),
-                    )
+                  } finally {
+                    // Closed explicitly: a FindResult holds a native handle that
+                    // is not owned by the text page, so letting it fall out of
+                    // scope leaks for the life of the process.
+                    find.closeFind()
                   }
-                } finally {
-                  // Closed explicitly: a FindResult holds a native handle that
-                  // is not owned by the text page, so letting it fall out of
-                  // scope leaks for the life of the process.
-                  find.closeFind()
                 }
-              }
 
-              // +1 for the newline `extractText` inserts, so an offset returned
-              // here indexes the same string that function produces.
-              documentOffset += charCount + 1
+                documentOffset += charCount
+              }
             }
+          } catch (e: Exception) {
+            unread += 1
+            failure = e
           }
+          // The newline `extractText` inserts between pages, so an offset returned
+          // here indexes the same string that function produces.
+          documentOffset += 1
         }
+
+        val cause = failure
+        if (cause != null && unread == pageCount) throw cause
 
         mapOf("hits" to hits, "truncated" to truncated)
       }

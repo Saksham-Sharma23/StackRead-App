@@ -1,13 +1,11 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 
-import { ActionSheet } from '../components/ActionSheet'
 import { AddTile } from '../components/AddTile'
 import { EmptyBoard } from '../components/EmptyBoard'
 import { FileCard } from '../components/FileCard'
 import { GlyphIcon } from '../components/GlyphIcon'
-import { LibrarySearch } from '../components/LibrarySearch'
 import type { Theme } from '../ui/theme'
-import type { BoardHeaderProps, EmptyBoardProps, GroupHeaderProps, LookCardProps, Skin } from './skin'
+import type { BoardHeaderProps, GroupHeaderProps, LookCardProps, Skin } from './skin'
 
 /**
  * Classic's board, as a skin (AUDIT5 E3).
@@ -19,8 +17,7 @@ import type { BoardHeaderProps, EmptyBoardProps, GroupHeaderProps, LookCardProps
  * A fix to one copy could miss the other, the bug class CLAUDE.md §6 records.
  *
  * Classic now implements the same slots, and the screens render `slots.X`
- * with no branch. What it draws is unchanged: these are the inline blocks,
- * moved with their styles. Kept apart from `classicReader.tsx` because this
+ * with no branch. Kept apart from `classicReader.tsx` because this
  * half is in the startup bundle and must not pull in the reader.
  */
 export type BoardSlots = Pick<
@@ -28,8 +25,6 @@ export type BoardSlots = Pick<
   | 'headerStyle'
   | 'BoardHeader'
   | 'Empty'
-  | 'Search'
-  | 'Sheet'
   | 'NewGroup'
   | 'GroupHeader'
   | 'groupTitle'
@@ -45,7 +40,7 @@ function ClassicBoardHeader({ theme, fileCount, groupCount, onMenu }: BoardHeade
     <>
       <View style={styles.headerRow}>
         <Text style={[styles.appTitle, { color: theme.fg }]}>StackRead</Text>
-        <Pressable onPress={onMenu} hitSlop={12} accessibilityRole="button" accessibilityLabel="Library options">
+        <Pressable onPress={onMenu} style={styles.menuBtn} accessibilityRole="button" accessibilityLabel="Library options">
           <GlyphIcon name="more" glyph="⋯" color={theme.fgDim} size={26} glyphStyle={styles.gear} />
         </Pressable>
       </View>
@@ -56,11 +51,6 @@ function ClassicBoardHeader({ theme, fileCount, groupCount, onMenu }: BoardHeade
       </Text>
     </>
   )
-}
-
-/** The board teaches itself while it is empty. Classic offers adding files only. */
-function ClassicEmpty({ theme, onAddFiles }: EmptyBoardProps) {
-  return <EmptyBoard theme={theme} onAddFiles={onAddFiles} />
 }
 
 function ClassicNewGroup({ theme, onPress }: { theme: Theme; onPress: () => void }) {
@@ -86,8 +76,7 @@ function ClassicGroupHeader({ group, count, theme, title, onMenu }: GroupHeaderP
       <Text style={[styles.count, { color: theme.fgFaint }]}>{count === 0 ? 'empty' : `${count}`}</Text>
       <Pressable
         onPress={onMenu}
-        hitSlop={10}
-        style={styles.groupMenuBtn}
+        style={[styles.menuBtn, styles.groupMenuBtn]}
         accessibilityRole="button"
         accessibilityLabel={`Options for group ${group.title}`}
       >
@@ -105,9 +94,7 @@ function ClassicCard({ fileId, theme, onOpen, onMenu }: LookCardProps) {
 export const CLASSIC_BOARD: BoardSlots = {
   headerStyle: { paddingHorizontal: 16, marginBottom: 22 },
   BoardHeader: ClassicBoardHeader,
-  Empty: ClassicEmpty,
-  Search: LibrarySearch,
-  Sheet: ActionSheet,
+  Empty: EmptyBoard,
   NewGroup: ClassicNewGroup,
   GroupHeader: ClassicGroupHeader,
   groupTitle: (theme) => ({ color: theme.fg }),
@@ -130,8 +117,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   newGroupText: { fontSize: 14, fontWeight: '600' },
-  groupHeader: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, marginBottom: 10, gap: 8 },
+  groupHeader: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, gap: 8 },
   count: { fontSize: 13, fontVariant: ['tabular-nums'] },
-  groupMenuBtn: { marginLeft: 'auto', paddingHorizontal: 4 },
+  // 48 to touch; the dots still line up with the cards' edge.
+  menuBtn: { width: 48, height: 48, marginRight: -12, alignItems: 'center', justifyContent: 'center' },
+  groupMenuBtn: { marginLeft: 'auto' },
   groupMenuGlyph: { fontSize: 18, fontWeight: '700' },
 })

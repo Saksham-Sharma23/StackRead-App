@@ -1,13 +1,17 @@
 import { useCallback, type ComponentType } from 'react'
 import { StyleSheet, Text, View } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
+import type Reanimated from 'react-native-reanimated'
 import Animated, {
   FadeInDown,
   FadeOutDown,
+  measure,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
+  type AnimatedRef,
+  type SharedValue,
 } from 'react-native-reanimated'
 import * as Haptics from 'expo-haptics'
 
@@ -15,6 +19,7 @@ import type { FileEntry } from '../types'
 import type { OpenRect } from '../ui/openTransition'
 import { CARD, type Theme } from '../ui/theme'
 import { Duration, Ease, Scale, Spring, layoutTransition, useReducedMotion } from '../ui/motion'
+import { edgePull, landingSlot } from '../ui/dragEdge'
 import { FileCard } from './FileCard'
 import type { LookCardProps } from '../looks/skin'
 import { useSelection } from '../store/selection'
@@ -42,6 +47,19 @@ const SLOT = CARD.width + CARD.gap
  */
 const HOLD_SLOP = 8
 
+/** The row a card is dragged in, as the card sees it (GroupRow owns it). */
+export interface DragStrip {
+  ref: AnimatedRef<Reanimated.ScrollView>
+  /** Where the row is scrolled to. */
+  offset: SharedValue<number>
+  /** Where it was when the card was picked up. */
+  start: SharedValue<number>
+  /** How hard a card at the edge is pulling: -1 to 1, 0 when none is. */
+  pull: SharedValue<number>
+  /** How far the row has scrolled under the card since it was picked up. */
+  scrolled: SharedValue<number>
+}
+
 interface Props {
   /** The card's file, by id — the entry is subscribed by `FileCard` itself. */
   fileId: string
@@ -53,12 +71,13 @@ interface Props {
   onReorder: (from: number, to: number) => void
   /** Lets the row disable its own scrolling while a drag is in flight. */
   onDragStateChange: (dragging: boolean) => void
+  /** The row, so a card held at its edge can scroll it. */
+  strip: DragStrip
   /** False in long rows, where per-card layout bookkeeping costs more than it shows. */
   animateLayout?: boolean
   /**
-   * The card to draw, for the optional looks (TASKS3). Absent in Classic, which
-   * draws FileCard exactly as before. A look's card keeps FileCard's slot width,
-   * which `SLOT` above depends on.
+   * The look's card; FileCard when it has none. A look's card keeps FileCard's
+   * slot width, which `SLOT` above depends on.
    */
   Card?: ComponentType<LookCardProps>
   /** A long press released without dragging: show this file's preview. */
@@ -74,6 +93,7 @@ export function DraggableCard({
   onMenu,
   onReorder,
   onDragStateChange,
+  strip,
   animateLayout = true,
   Card,
   onPreview,
@@ -92,6 +112,13 @@ export function DraggableCard({
   const lifted = useSharedValue(0)
   /** 1 once the lifted card has actually started to move — a drag, not a hold. */
   const moved = useSharedValue(0)
+  /**
+   * 1 while a finger is dragging this card, so only this card follows the row's
+   * scroll. Not `moved`, which outlives the drag for `longPress` to read.
+   */
+  const riding = useSharedValue(0)
+  const stripLeft = useSharedValue(0)
+  const stripWidth = useSharedValue(0)
   /** Where the finger went down, so the drag can wait out `HOLD_SLOP`. */
   const downX = useSharedValue(0)
 
@@ -168,15 +195,25 @@ export function DraggableCard({
     })
     .onStart(() => {
       moved.value = 1
+      strip.start.value = strip.offset.value
+      strip.scrolled.value = 0
+      riding.value = 1
+      const box = measure(strip.ref)
+      stripLeft.value = box?.pageX ?? 0
+      stripWidth.value = box?.width ?? 0
     })
     .onUpdate((e) => {
       // X only. Vertical movement is deliberately ignored so the drag cannot
       // wander toward another group.
       offsetX.value = e.translationX
+      strip.pull.value = stripWidth.value > 0 ? edgePull(e.absoluteX, stripLeft.value, stripWidth.value) : 0
     })
     .onEnd(() => {
-      const slots = Math.round(offsetX.value / SLOT)
-      const target = Math.max(0, Math.min(count - 1, index + slots))
+      // The row's own scrolling moved the card too.
+      const travelled = offsetX.value + strip.scrolled.value
+      const target = landingSlot(index, travelled, SLOT, count)
+      riding.value = 0
+      offsetX.value = travelled
 
       lifted.value = withSpring(0, Spring.snappy)
 
@@ -194,12 +231,16 @@ export function DraggableCard({
 
       runOnJS(finish)(index, target)
     })
+    // However it ended, a cancelled touch included, the row stops.
+    .onFinalize(() => {
+      strip.pull.value = 0
+    })
 
   const gesture = Gesture.Simultaneous(longPress, pan)
 
   const style = useAnimatedStyle(() => ({
     transform: [
-      { translateX: offsetX.value },
+      { translateX: offsetX.value + (riding.value ? strip.scrolled.value : 0) },
       { scale: 1 + lifted.value * (Scale.lift - 1) },
     ],
     zIndex: lifted.value > 0 ? 10 : 0,
@@ -267,7 +308,7 @@ export function DraggableCard({
               style={[
                 styles.selectFrame,
                 { borderColor: selected ? theme.accent : 'transparent' },
-                kit?.selectFrame,
+                kit.selectFrame,
               ]}
             >
               <View
@@ -278,7 +319,7 @@ export function DraggableCard({
                     : { backgroundColor: theme.overlay, borderColor: '#fff' },
                 ]}
               >
-                {selected && <Text style={[styles.selectCheck, fonts?.strong]}>✓</Text>}
+                {selected && <Text style={[styles.selectCheck, { color: theme.onAccent }, fonts.strong]}>✓</Text>}
               </View>
             </View>
           )}
@@ -302,5 +343,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  selectCheck: { color: '#fff', fontSize: 14, fontWeight: '800' },
+  selectCheck: { fontSize: 14 },
 })

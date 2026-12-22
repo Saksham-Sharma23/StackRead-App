@@ -1,22 +1,29 @@
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
-import Animated, { interpolateColor, useAnimatedStyle } from 'react-native-reanimated'
+import Animated, { FadeIn } from 'react-native-reanimated'
 
-import type { Theme } from '../ui/theme'
-import { usePressAnimation } from '../ui/usePressAnimation'
-import { SheetShell } from './SheetShell'
-import { useLookFonts } from '../looks/registry'
-import type { LookFonts } from '../looks/skin'
 import type { IconName } from '../looks/Icon'
+import { useKit } from '../looks/kit'
+import { Duration, Ease } from '../ui/motion'
+import type { Theme } from '../ui/theme'
 import { GlyphIcon } from './GlyphIcon'
-
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
+import { SheetShell } from './SheetShell'
+import { Toggle } from './Toggle'
 
 /**
- * A bottom sheet of choices.
+ * A bottom sheet of choices: the card ⋯, group ⋯, library ⋯, Add and New group
+ * sheets, in every look.
  *
- * The Modal, backdrop and slide all live in `SheetShell`, including the reason
- * this is a `Modal` at all rather than an in-tree sheet library — Android's back
- * button.
+ * There were three of these, one for Classic, one for Folio and one for the
+ * rest, with three row layouts between them (AUDIT7 A2, U2). A row is now the
+ * same everywhere, here and in `PopoverMenu`: icon, label, and the value or
+ * switch on the right.
+ *
+ * Rows sit in rounded panels. Panels are derived, not declared, so no caller
+ * decides them: "Open" (the primary action) stands alone at the top,
+ * destructive actions stand alone at the bottom, and the rest share the middle.
+ *
+ * The Modal, backdrop and slide live in `SheetShell`, including why it is a
+ * `Modal` at all: Android's back button.
  */
 
 export interface SheetAction {
@@ -33,14 +40,10 @@ export interface SheetAction {
   /** Rendered dimmed and unpressable. */
   disabled?: boolean
   destructive?: boolean
-  /** Drawn by every sheet: the looks' as a tile, Classic's beside the label. */
   icon?: IconName
-  /** One-line description, drawn only by the optional looks' sheet (TASKS3). */
+  /** One-line description under the label. */
   detail?: string
-  /**
-   * An on/off setting's current value. Folio draws it as a switch; every other
-   * sheet shows `meta` ("On"/"Off"), so set both.
-   */
+  /** An on/off setting's current value, drawn as a switch in place of `meta`. */
   toggle?: boolean
   onPress: () => void
 }
@@ -54,95 +57,83 @@ export interface ActionSheetProps {
   onClose: () => void
 }
 
-/** One row. Split out so each can own its own press progress. */
-function Item({
-  action,
-  theme,
-  onClose,
-  fonts,
-}: {
-  action: SheetAction
-  theme: Theme
-  onClose: () => void
-  fonts: LookFonts | null
-}) {
-  // Tint rather than scale: a full-width row that shrinks on touch looks like
-  // it is detaching from the sheet.
-  const press = usePressAnimation({ scale: 1 })
+/** Rows arrive with a short staggered fade, capped so a long list is not a wait. */
+const rowIn = (i: number) => FadeIn.duration(Duration.fast).easing(Ease.enter).delay(Math.min(i, 8) * 22)
 
-  const tint = useAnimatedStyle(() => ({
-    backgroundColor: interpolateColor(
-      press.progress.value,
-      [0, 1],
-      ['transparent', theme.surfaceAlt],
-    ),
-  }))
+function panelsOf(actions: SheetAction[]): SheetAction[][] {
+  const primary = actions.filter((a) => a.key === 'open')
+  const danger = actions.filter((a) => a.destructive && a.key !== 'open')
+  const rest = actions.filter((a) => !a.destructive && a.key !== 'open')
+  return [primary, rest, danger].filter((p) => p.length > 0)
+}
 
+function Row({ action: a, first, index, theme, onClose }: { action: SheetAction; first: boolean; index: number; theme: Theme; onClose: () => void }) {
+  const { fonts, kit } = useKit()
+  const ink = a.destructive ? theme.danger : a.key === 'open' ? theme.accent : theme.fg
   return (
-    <AnimatedPressable
-      disabled={action.disabled}
-      onPress={() => {
-        onClose()
-        // Let the sheet start dismissing before the action mutates state.
-        requestAnimationFrame(action.onPress)
-      }}
-      {...press.pressProps}
-      android_ripple={{ color: theme.surfaceAlt }}
-      style={[styles.item, tint]}
-    >
-      {action.icon ? (
-        /* No text stand-in: a row reads fine without its icon until it loads. */
-        <GlyphIcon
-          name={action.icon}
-          color={action.disabled ? theme.fgFaint : action.destructive ? theme.danger : theme.fgDim}
-          size={20}
-        />
-      ) : null}
-      <Text
-        numberOfLines={1}
+    <Animated.View entering={rowIn(index)}>
+      <Pressable
+        disabled={a.disabled}
+        onPress={() => {
+          onClose()
+          // Let the sheet start dismissing before the action mutates state.
+          requestAnimationFrame(a.onPress)
+        }}
+        android_ripple={{ color: kit.press(theme) }}
+        accessibilityRole={a.toggle === undefined ? 'button' : 'switch'}
+        accessibilityState={{ disabled: a.disabled, checked: a.toggle }}
         style={[
-          styles.itemText,
-          {
-            color: action.disabled
-              ? theme.fgFaint
-              : action.destructive
-                ? theme.danger
-                : theme.fg,
-          },
-          fonts?.body,
+          styles.row,
+          a.detail ? styles.rowTall : null,
+          !first && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: kit.rule(theme) },
+          a.disabled && styles.disabled,
         ]}
       >
-        {action.label}
-      </Text>
-
-      {action.meta ? (
-        <Text style={[styles.itemMeta, { color: theme.fgDim }, fonts?.meta]}>{action.meta}</Text>
-      ) : null}
-    </AnimatedPressable>
+        {a.icon ? (
+          <View style={[styles.tile, { backgroundColor: kit.tile(theme), borderRadius: Math.min(8, kit.tileRadius) }]}>
+            <GlyphIcon name={a.icon} size={18} color={a.destructive ? theme.danger : theme.fg} strokeWidth={1.9} />
+          </View>
+        ) : null}
+        <View style={styles.text}>
+          <Text numberOfLines={1} style={[styles.label, { color: ink }, fonts.body]}>
+            {a.label}
+          </Text>
+          {a.detail ? <Text style={[styles.detail, { color: theme.fgDim }, fonts.body]}>{a.detail}</Text> : null}
+        </View>
+        {a.toggle !== undefined ? (
+          <Toggle on={a.toggle} theme={theme} />
+        ) : a.meta ? (
+          <Text style={[styles.meta, { color: theme.fgDim }, fonts.meta]}>{a.meta}</Text>
+        ) : null}
+      </Pressable>
+    </Animated.View>
   )
 }
 
 export function ActionSheet({ visible, title, subtitle, actions, theme, onClose }: ActionSheetProps) {
-  // An optional look's type (TASKS3); null in Classic, which keeps the system font.
-  const fonts = useLookFonts()
+  const { fonts, kit } = useKit()
+  let index = 0
   return (
     <SheetShell visible={visible} theme={theme} onClose={onClose}>
       {title ? (
         <View style={styles.head}>
-          <Text numberOfLines={1} style={[styles.title, { color: theme.fg }, fonts?.title]}>
+          <Text numberOfLines={1} style={[{ color: theme.fg }, kit.sheetTitle]} accessibilityRole="header">
             {title}
           </Text>
           {subtitle ? (
-            <Text numberOfLines={1} style={[styles.subtitle, { color: theme.fgFaint }, fonts?.body]}>
+            <Text numberOfLines={2} style={[styles.subtitle, { color: theme.fgDim }, fonts.body]}>
               {subtitle}
             </Text>
           ) : null}
         </View>
       ) : null}
-
-      <ScrollView style={styles.list} bounces={false}>
-        {actions.map((a) => (
-          <Item key={a.key} action={a} theme={theme} onClose={onClose} fonts={fonts} />
+      <ScrollView style={styles.list} contentContainerStyle={styles.panels} bounces={false}>
+        {panelsOf(actions).map((panel) => (
+          <View key={panel[0].key} style={kit.panel(theme)}>
+            {panel.map((a, i) => (
+              <Row key={a.key} action={a} first={i === 0} index={index++} theme={theme} onClose={onClose} />
+            ))}
+          </View>
         ))}
       </ScrollView>
     </SheetShell>
@@ -150,19 +141,17 @@ export function ActionSheet({ visible, title, subtitle, actions, theme, onClose 
 }
 
 const styles = StyleSheet.create({
-  head: { paddingHorizontal: 20, paddingBottom: 10 },
-  title: { fontSize: 16, fontWeight: '600' },
-  subtitle: { fontSize: 13, marginTop: 2 },
+  head: { paddingHorizontal: 20, paddingTop: 2, paddingBottom: 12, gap: 2 },
+  subtitle: { fontSize: 13, lineHeight: 18 },
   list: { flexGrow: 0 },
-  item: {
-    paddingVertical: 15,
-    paddingHorizontal: 20,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  // `flexShrink` so a long filename ellipsizes instead of pushing the size off
-  // the row; `flex: 1` so the size stays hard against the right edge.
-  itemText: { fontSize: 16, flexShrink: 1, flexGrow: 1 },
-  itemMeta: { fontSize: 13, fontVariant: ['tabular-nums'], flexShrink: 0 },
+  panels: { paddingHorizontal: 14, gap: 10, paddingBottom: 4 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, paddingHorizontal: 14 },
+  rowTall: { minHeight: 62, paddingVertical: 9 },
+  disabled: { opacity: 0.45 },
+  tile: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center' },
+  // `minWidth: 0` so a long filename ellipsizes instead of pushing the value off the row.
+  text: { flex: 1, minWidth: 0, gap: 2 },
+  label: { fontSize: 16 },
+  detail: { fontSize: 13, lineHeight: 18 },
+  meta: { fontSize: 14, fontVariant: ['tabular-nums'], flexShrink: 0 },
 })

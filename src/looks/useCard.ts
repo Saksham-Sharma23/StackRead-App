@@ -9,7 +9,7 @@ import { progressKey, storage } from '../storage/mmkv'
 import { useFileEntry } from '../store/selectors'
 import { useThumbnail } from '../components/useThumbnail'
 import { useSnippet } from '../components/useSnippet'
-import { cleanTitle } from './text'
+import { titleOf } from './text'
 
 /**
  * Everything a look's card needs to know about its file, gathered the same way
@@ -47,7 +47,7 @@ export function useCard(fileId: string, onOpen: (file: FileEntry, rect?: OpenRec
     progress,
     ref,
     open,
-    title: cleanTitle(file.name),
+    title: titleOf(file),
     format: badgeOf(file.storedName).label,
     size: file.size ? formatBytes(file.size) : '',
   }

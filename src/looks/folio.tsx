@@ -10,6 +10,7 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated'
 import { Image } from 'expo-image'
+import { StatusBar } from 'expo-status-bar'
 
 import { cardLabel } from '../components/cardLabel'
 import { PageScrubber } from '../components/PageScrubber'
@@ -37,27 +38,26 @@ import {
   type ReaderTopProps,
   type Skin,
 } from './skin'
-import { cleanTitle } from './text'
+import { ReaderTitle } from './readerTitle'
+import { titleOf } from './text'
 import { useCard } from './useCard'
 import { toneOf as tone, type Tone } from './folioTones'
-import { FolioActionSheet } from './folioSheets'
 import { FOLIO_KIT } from './folioKit'
 
 /**
  * FOLIO — the default look, Apple-style, in light and dark (Appearance →
  * Automatic / Light / Dark). Design: the "StackRead — new look" canvas.
  *
- * Built on the shared layout (layout.tsx) for everything it does not redraw —
- * the sheets, search, empty board — so every menu, sheet and action the other
- * looks have is here unchanged. What Folio redraws is presentation only:
+ * Built on the shared layout (layout.tsx) for everything it does not redraw,
+ * and takes the same sheets, menus and search as every look through its kit
+ * (folioKit.ts). What Folio redraws is presentation only:
  *
  * - a large "Library" title with one round ⋯ button;
  * - covers set in type (or the real cover, when the file has one) at the
  *   shared card slot, so drag-to-reorder maths is untouched (CARD.width + gap);
  * - a floating Add button that opens the same add / new-group choices;
- * - a floating reader bar — Back · File ▾ · Group ▾ · ⋯, the same pickers and
- *   menu as every look — and a bottom capsule with page, progress and the
- *   group's dots.
+ * - a floating reader bar, with the same title and menu as every look, and a
+ *   bottom capsule with page, progress and the group's dots.
  *
  * Type is Geist (UI) and Source Serif 4 (covers): both already bundled, so the
  * look needs no native rebuild.
@@ -98,26 +98,26 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
 
 const s = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
-  round: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  round: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
 
   headRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 12, paddingTop: 10 },
   caption: { ...FONTS.medium, fontSize: 13 },
   large: { ...FONTS.display, fontSize: 34, lineHeight: 41, letterSpacing: -0.9 },
 
-  groupHead: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 20, paddingRight: 8, paddingTop: 10, paddingBottom: 8 },
+  groupHead: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 20, paddingRight: 8, paddingTop: 6, paddingBottom: 4 },
   count: { ...FONTS.medium, fontSize: 15 },
-  groupMenu: { marginLeft: 'auto', width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  groupMenu: { marginLeft: 'auto', width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
 
   slot: { width: CARD.width, marginRight: CARD.gap, gap: 8 },
   cover: { width: CARD.width, height: COVER_H, borderRadius: COVER_R, overflow: 'hidden', padding: 12, paddingBottom: 15, justifyContent: 'space-between' },
   coverImg: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 },
-  badge: { ...FONTS.metaStrong, fontSize: 9.5, letterSpacing: 0.8, opacity: 0.65 },
+  badge: { ...FONTS.metaStrong, fontSize: 12, letterSpacing: 0.4, opacity: 0.8 },
   badgePill: { alignSelf: 'flex-start', paddingHorizontal: 7, paddingVertical: 3, borderRadius: 7, backgroundColor: 'rgba(0,0,0,0.45)' },
-  badgeOnImg: { ...FONTS.metaStrong, fontSize: 9.5, letterSpacing: 0.8, color: '#FFFFFF' },
+  badgeOnImg: { ...FONTS.metaStrong, fontSize: 12, letterSpacing: 0.4, color: '#FFFFFF' },
   coverTitle: { ...SERIF, fontSize: 17, lineHeight: 21, letterSpacing: -0.2 },
   track: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 3 },
   fill: { height: 3 },
-  menuHit: { position: 'absolute', top: 2, right: 2, width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  menuHit: { position: 'absolute', top: -2, right: -2, width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   menuDot: { width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
   name: { ...FONTS.strong, fontSize: 13, letterSpacing: -0.1, paddingHorizontal: 2 },
   meta: { ...FONTS.meta, fontSize: 12, paddingHorizontal: 2, marginTop: -6 },
@@ -133,17 +133,14 @@ const s = StyleSheet.create({
   fabText: { ...FONTS.strong, fontSize: 15 },
 
   rTop: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingBottom: 8 },
-  pill: { height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
-  side: { width: 44 },
-  picker: { flex: 1, minWidth: 0, flexDirection: 'row', gap: 6, paddingHorizontal: 12 },
-  pickText: { flex: 1, minWidth: 0, gap: 1 },
-  pickLabel: { ...FONTS.metaStrong, fontSize: 10, letterSpacing: 0.5 },
-  pickValue: { ...FONTS.strong, fontSize: 13.5, letterSpacing: -0.15 },
+  pill: { borderRadius: 16, justifyContent: 'center' },
+  side: { width: 48, height: 48, alignItems: 'center' },
+  titlePill: { height: 56, paddingHorizontal: 14 },
 
   rBottom: { paddingHorizontal: 14, gap: 10 },
   nextChip: { alignSelf: 'flex-end', flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7, paddingLeft: 12, paddingRight: 8, borderRadius: 16, maxWidth: '80%' },
   nextText: { alignItems: 'flex-end', flexShrink: 1 },
-  nextLabel: { ...FONTS.medium, fontSize: 11 },
+  nextLabel: { ...FONTS.medium, fontSize: 12 },
   nextName: { ...FONTS.strong, fontSize: 13, letterSpacing: -0.1 },
   nextCover: { width: 22, height: 30, borderRadius: 4 },
   lastChip: { alignSelf: 'flex-end', paddingHorizontal: 14, paddingVertical: 9, borderRadius: 16 },
@@ -250,7 +247,7 @@ function FolioCardImpl({ fileId, theme, onOpen, onMenu }: LookCardProps) {
         ref={c.ref}
         onPress={c.open}
         accessibilityRole="button"
-        accessibilityLabel={cardLabel(c.format, c.file.name, p)}
+        accessibilityLabel={cardLabel(c.format, c.title, p)}
         accessibilityHint="Opens the file. The options button on the cover has more."
         {...press.pressProps}
         style={[s.cover, { backgroundColor: tone[0], boxShadow: theme.dark ? undefined : LIFT }, press.animatedStyle]}
@@ -295,7 +292,7 @@ function FolioCardImpl({ fileId, theme, onOpen, onMenu }: LookCardProps) {
           </View>
         )}
       </AnimatedPressable>
-      <Pressable onPress={() => onMenu(c.file)} style={s.menuHit} accessibilityLabel={`Options for ${c.file.name}`}>
+      <Pressable onPress={() => onMenu(c.file)} style={s.menuHit} accessibilityLabel={`Options for ${c.title}`}>
         <View style={[s.menuDot, { backgroundColor: darkCover ? 'rgba(0,0,0,0.38)' : 'rgba(255,255,255,0.72)' }]}>
           <Icon name="more" size={15} color={darkCover ? '#FFFFFF' : '#1D1D1F'} strokeWidth={2.2} />
         </View>
@@ -362,34 +359,27 @@ function useChromeTheme(theme: Theme, format: FileFormat | undefined): Theme {
   return pageDark === theme.dark ? theme : folioTheme(pageDark)
 }
 
-/*
- * The reader's top bar: Back · File ▾ · Group ▾ · ⋯ — the same four controls,
- * callbacks and sheets as every look, drawn as floating pills over the page.
- */
-function Picker({ theme, label, value, onPress, a11y }: { theme: Theme; label: string; value: string; onPress: () => void; a11y: string }) {
-  return (
-    <Pressable onPress={onPress} style={[s.pill, s.picker, glass(theme)]} accessibilityRole="button" accessibilityLabel={`${a11y}: ${value}`}>
-      <View style={s.pickText}>
-        <Text style={[s.pickLabel, { color: theme.fgDim }]}>{label}</Text>
-        <Text numberOfLines={1} style={[s.pickValue, { color: theme.fg }]}>
-          {value}
-        </Text>
-      </View>
-      <Icon name="down" size={13} color={theme.fgDim} strokeWidth={2.4} />
-    </Pressable>
-  )
-}
-
+/** The reader's top bar: Back, the file and its group, ⋯, as floating pills over the page. */
 function ReaderTop(p: ReaderTopProps) {
   const theme = useChromeTheme(p.theme, p.file.format)
   return (
     <View pointerEvents="box-none" style={[s.rTop, { paddingTop: p.insetTop + 8 }]}>
-      <Pressable onPress={p.onBack} style={[s.pill, s.side, glass(theme)]} accessibilityLabel="Back to library">
+      {/* The page's colour decides the bars, so it decides the clock over them too (AUDIT7 U7). */}
+      <StatusBar style={theme.dark ? 'light' : 'dark'} />
+      <Pressable onPress={p.onBack} style={[s.pill, s.side, glass(theme)]} accessibilityRole="button" accessibilityLabel="Back to library">
         <Icon name="back" size={20} color={theme.fg} strokeWidth={2.2} />
       </Pressable>
-      <Picker theme={theme} label="FILE" value={cleanTitle(p.file.name)} onPress={p.onFile} a11y="Jump to file" />
-      <Picker theme={theme} label="GROUP" value={p.groupTitle} onPress={p.onGroup} a11y="Switch group" />
-      <Pressable onPress={p.onMenu} style={[s.pill, s.side, glass(theme)]} accessibilityLabel="More options">
+      <ReaderTitle
+        title={titleOf(p.file)}
+        group={p.groupTitle}
+        ink={theme.fg}
+        dim={theme.fgDim}
+        press={FOLIO_KIT.press(theme)}
+        onFile={p.onFile}
+        onGroup={p.onGroup}
+        style={[s.pill, s.titlePill, glass(theme)]}
+      />
+      <Pressable onPress={p.onMenu} style={[s.pill, s.side, glass(theme)]} accessibilityRole="button" accessibilityLabel="More options">
         <Icon name="more" size={20} color={theme.fg} />
       </Pressable>
     </View>
@@ -416,11 +406,11 @@ function ReaderBottom({ theme: appTheme, insetBottom, files, index, fileId, swip
   return (
     <View style={[s.rBottom, { paddingBottom: insetBottom + 12 }]} pointerEvents="box-none">
       {next ? (
-        <View style={[s.nextChip, glass(theme)]} accessibilityLabel={`Swipe left for ${cleanTitle(next.name)}`}>
+        <View style={[s.nextChip, glass(theme)]} accessibilityLabel={`Swipe left for ${titleOf(next)}`}>
           <View style={s.nextText}>
             <Text style={[s.nextLabel, { color: theme.fgDim }]}>Swipe for next</Text>
             <Text numberOfLines={1} style={[s.nextName, { color: theme.fg }]}>
-              {cleanTitle(next.name)}
+              {titleOf(next)}
             </Text>
           </View>
           <View style={[s.nextCover, { backgroundColor: toneOf(theme, next.format)[0], borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border }]} />
@@ -484,8 +474,7 @@ export const folioSkin: Skin = {
   NewGroup,
   Fab,
   ReaderTop,
-  // 8 above the pills + 48 pill + 8 below: see s.rTop and s.pill.
-  readerTopHeight: 64,
+  // 8 above the pills + 56 pill + 8 below: see s.rTop and s.titlePill.
+  readerTopHeight: 72,
   ReaderBottom,
-  Sheet: FolioActionSheet,
 }

@@ -26,9 +26,10 @@ phone is a lost library.
 - **Nothing was run on a phone**; none was connected. Speed, crashes and visual
   points need checking on one.
 - The review itself changed no app code. §9 lists what was not read.
-- **D1–D10, R1–R5 and S1–S3 were fixed afterwards** (22 December 2026); each section
-  says how. 975 tests pass, and R1, R2, R3 and R5 were also checked on the real
-  page in desktop Chrome. The fixes have not been run on a phone.
+- **Every D, R, S and U finding, and B1–B4, A2 and A6, were fixed afterwards**
+  (22 December 2026); each section says how. 1,033 tests pass, and R1, R2, R3, R5
+  and R8 were also checked on the real page in desktop Chrome. **None of it has
+  been run on a phone** (A5).
 
 **Severity**: **Critical** = data loss or damage in normal use · **High** =
 wrong result in normal use · **Medium** = wrong in a common case · **Low** =
@@ -55,16 +56,16 @@ edge case or tidiness. **Effort**: **S** under half a day · **M** 1–3 days ·
 | D8 | Medium | Missing files are skipped, but the backup still reports the full count | Read | S | **Fixed** |
 | D9 | Medium | If the database cannot open, the app looks empty, as if new | Read | S | **Fixed** |
 | D10 | Medium | "Add files" skips a different file that has the same name | Read | S | **Fixed** |
-| R6 | Medium | Find moves your saved place and does not return you | Read | S | Open |
-| R7 | Medium | Find misses chapters still loading, and stops at 500 matches | Read | M | Open |
-| R8 | Medium | Rotating or changing the font loses the place; large text files always do | Read | M | Open |
-| R9 | Medium | A failed search or image replaces a readable document with the error screen | Read | S | Open |
-| R10 | Medium | PDF search shows "no matches" when the search itself failed | Read | S | Open |
-| R11 | Medium | If the reader's web page crashes, it returns to where you opened, not where you were | Read | S | Open |
+| R6 | Medium | Find moves your saved place and does not return you | Read | S | **Fixed** |
+| R7 | Medium | Find misses chapters still loading, and stops at 500 matches | Read | M | **Fixed** |
+| R8 | Medium | Rotating or changing the font loses the place; large text files always do | Read | M | **Fixed** |
+| R9 | Medium | A failed search or image replaces a readable document with the error screen | Read | S | **Fixed** |
+| R10 | Medium | PDF search shows "no matches" when the search itself failed | Read | S | **Fixed** |
+| R11 | Medium | If the reader's web page crashes, it returns to where you opened, not where you were | Read | S | **Fixed** |
 | S2 | Medium | `mammoth` has a known hang that a crafted DOCX can trigger | Read | S | **Fixed** |
 | S3 | Low | Unsized files can fill the disk; missed crashes; unchecked settings; no app lock | Read | S | **Fixed** |
-| U1–U14 | see §4 | Consistency, readability and ease of use | mixed | | Open, except U8’s text colours |
-| B1–B4, A1–A6 | Low | Smaller faults and structure | Read | S–M | B1–B3 **fixed**; the rest open |
+| U1–U14 | see §4 | Consistency, readability and ease of use | mixed | | **Fixed** |
+| B1–B4, A1–A6 | Low | Smaller faults and structure | Read | S–M | B1–B4, A2, A6 **fixed**; A1 and A4 mostly; A3 as files are next changed; **A5 open** |
 
 ---
 
@@ -304,6 +305,23 @@ page. A ZIP whose index is damaged is still read whole, up to 100 MB.
   Use the latest one. The restart counter also never resets, so a long session
   can run out of retries.
 
+**Fixed.**
+
+- **R6.** A search starts from the page being read. Nothing is saved while Find is
+  open, nor after it closes until the reader scrolls from where it left them, and
+  the bar offers "Back to where you were". PDFs follow the same rule
+  ([searchHold.ts](src/renderers/searchHold.ts)).
+- **R7.** Every match is found and counted; only those near the current one are
+  drawn. While chapters are still arriving the bar says "Searching…", or a count
+  with a "+", and never "none".
+- **R8.** A place is now a character, not a paragraph. Rotation and a new font,
+  size, spacing or margin return to it. Plain text is laid out in blocks.
+- **R9.** Only a document that cannot be shown brings up the error screen.
+- **R10.** A page pdfium cannot read is passed over, and a search that fails says
+  "failed".
+- **R11.** A restarted page opens at the latest saved place. A death long after the
+  last one no longer counts towards the limit.
+
 ---
 
 ## 3. Security
@@ -412,6 +430,17 @@ colours, fonts and corners, and one set of parts draws everything. Then test tha
 every look fills every slot. This is the change that delivers "consistent in
 every theme"; fixing screens one at a time will drift again.
 
+**Fixed.** Every look now has a kit ([makeKit.ts](src/looks/makeKit.ts); Folio
+writes its own), and there is one of each shared part: switch, buttons, menus,
+prompts, toasts, library search, and the Display, file and group sheets.
+`looksKit.test.ts` checks that every kit is complete, that its colours reach 4.5 in
+every theme, and that no shared part asks which look it is in.
+
+- **U5.** Classic has Automatic, Light and Dark, and the reading fonts. All looks
+  share the same page colours.
+- **U6.** Each look keeps its own colours while others are tried.
+- **U7.** Each reader bar sets the status bar to suit its own background.
+
 ### Easy to read
 
 **U8. Faint text is too faint in all twelve palettes.** Accessibility guidance
@@ -438,13 +467,16 @@ everywhere), but the card preview and the error screen use plain white instead.
 On Terminal's accent that is 1.52, close to unreadable. Use the palette's colour,
 and add a contrast test so a new theme cannot fail.
 
-**Partly fixed.** Every palette's three text colours now reach 4.5 on all its
-surfaces, and `contrast.test.ts` holds them there. The parts that still draw plain
-white on the accent are open.
+**Fixed.** Every palette's three text colours now reach 4.5 on all its surfaces, and
+`contrast.test.ts` holds them there. Nothing draws plain white on the accent any
+more.
 
 **U9. Small text and small buttons.** Labels go down to 9.5–11 pt. Several
 buttons are 26–34 dp where Android advises 48: Classic's tools, the find bar
 arrows and the card menu. Use 12 pt and 48 dp as minimums.
+
+**Fixed**, for the controls named here. No text in the app is under 12 pt, and a
+test keeps it so. The tiny pictures of each look in Appearance are the exception.
 
 ### Easy to use
 
@@ -464,6 +496,21 @@ arrows and the card menu. Use 12 pt and 48 dp as minimums.
   spelling of Undo, and say "Remove" rather than "will be deleted" while it can
   still be undone. Dragging a card stops at the screen edge; it should scroll the
   row.
+
+**Fixed.**
+
+- **U10.** With a screen reader on, the bars neither hide themselves nor hide on a
+  tap.
+- **U11.** "Start over" and "Mark as unread" offer Undo for five seconds, and it
+  brings back the exact place and zoom.
+- **U12.** Cards, search, sheets and the reader show the cleaned title, or the
+  document's own when it has a real one. Only a file not opened before takes its
+  document's title, so a name the user knows never changes, and a renamed file keeps
+  the user's name. The real file name is in the card's menu and in File info.
+- **U13.** The reader bar is one title in every look: the file at full width, the
+  group in a small line above, each opening its list.
+- **U14.** A card held at the row's edge scrolls the row, faster nearer the edge.
+  The wording was already done with the first fixes.
 
 ### Smooth and immersive
 
@@ -611,6 +658,7 @@ reader. The worklet's own only decompresses for it. fflate still reads ODT, slid
 and zipped FB2 in memory, and ZIPs whose index is damaged.
 
 **A2. A kit for every look** (§4). This is the same lesson as "Classic is a skin".
+**Fixed.**
 
 **A3. Very large files.** `LibraryScreen.tsx`, `ReaderScreen.tsx`,
 `WebViewRenderer.tsx`, `prepare.ts` and `viewer.js` each hold many jobs. Split
@@ -621,12 +669,15 @@ Add a few whole journeys with real files: back up → restore → compare every 
 open → read → kill → reopen → same sentence. Run the device ones before each
 release.
 
+*Mostly done.* Backup and restore, opening from disk, places, Find and undo run as
+journeys through the shipped code. The device ones remain.
+
 **A5. No device pass has been recorded** for the work since AUDIT4. This is now
 the largest risk in the project, larger than any single finding here.
 
 **A6. Out-of-date comments.** `palettes.ts` says Folio is on trial;
 `FileRenderer` mentions a "next phase"; ROADMAP says the licence is Expo's
-template, which is already fixed; TASKS3 says Classic is the default.
+template, which is already fixed; TASKS3 says Classic is the default. **Fixed.**
 
 **Smaller faults, all Low**
 
@@ -638,7 +689,8 @@ template, which is already fixed; TASKS3 says Classic is the default.
   touches through to the board.
 - **B4.** Classic search results leave out the group name and the count.
 
-B1, B2 and B3 are **fixed**; back now cancels an import, backup or restore.
+All four are **fixed**. Back now cancels an import, backup or restore, and search
+results are grouped by group name with a count, in every look.
 
 ---
 
@@ -664,19 +716,19 @@ Classic; none shows Folio.
 
 **Stage 1 — trust** (before any new feature or wider release)
 1. ~~D1, D2 and D3: the indexed ZIP reader, with checks before anything is deleted.~~ Done.
-2. ~~R1: keep the place.~~ Done. Then R8.
+2. ~~R1: keep the place. Then R8.~~ Done.
 3. ~~D4, D5, S1–S3, R3, R4.~~ Done.
 4. A device pass: the open checklist, plus "back up → restore on a second phone"
    and "read to 70% → force-quit → reopen".
 
 **Stage 2 — safety and one consistent app**
-5. The Settings screen (§5), D6–D10, and automatic backup.
-6. A kit for every look, then U1–U7. Contrast and sizes: U8 and U9.
+5. The Settings screen (§5) and automatic backup. ~~D6–D10.~~ Done.
+6. ~~A kit for every look, then U1–U7. Contrast and sizes: U8 and U9.~~ Done.
 7. Trash and the missing-file check.
 
 **Stage 3 — better than ReadEra**
 8. ~~R2 and R5 on the new ZIP reader: every picture, any size of comic.~~ Done.
-9. Find (R6, R7), bookmarks, sort and filter, PDF night mode.
+9. ~~Find (R6, R7).~~ Done. Bookmarks, sort and filter, PDF night mode.
 10. Highlights, search inside documents, read aloud.
 
 **Ready to call reliable when:** the two journeys in A4 pass on two phones, a

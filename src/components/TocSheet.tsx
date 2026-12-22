@@ -28,7 +28,7 @@ function Entry({
     backgroundColor: interpolateColor(
       press.progress.value,
       [0, 1],
-      ['transparent', theme.surfaceAlt],
+      ['transparent', kit.press(theme)],
     ),
   }))
 
@@ -36,12 +36,11 @@ function Entry({
     <AnimatedPressable
       onPress={onPress}
       {...press.pressProps}
-      android_ripple={{ color: theme.surfaceAlt }}
+      android_ripple={{ color: kit.press(theme) }}
       style={[
         styles.item,
-        { paddingLeft: (kit ? 14 : 20) + entry.depth * 18 },
-        kit && styles.kitItem,
-        kit && !first && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: kit.rule(theme) },
+        { paddingLeft: 14 + entry.depth * 18 },
+        !first && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: kit.rule(theme) },
         tint,
       ]}
     >
@@ -49,11 +48,8 @@ function Entry({
         numberOfLines={2}
         style={[
           styles.itemText,
-          {
-            color: entry.depth === 0 ? theme.fg : theme.fgDim,
-            fontWeight: entry.depth === 0 ? '500' : '400',
-          },
-          fonts && (entry.depth === 0 ? fonts.medium : fonts.body),
+          { color: entry.depth === 0 ? theme.fg : theme.fgDim },
+          entry.depth === 0 ? fonts.medium : fonts.body,
         ]}
       >
         {entry.title}
@@ -89,19 +85,19 @@ export function TocSheet({
   return (
     <SheetShell visible={visible} theme={theme} onClose={onClose}>
       <View style={styles.head}>
-        <Text style={[styles.title, { color: theme.fg }, fonts?.title, kit?.sheetTitle]}>Chapters</Text>
-        <Text style={[styles.count, { color: theme.fgFaint }, fonts?.meta]}>
+        <Text style={[{ color: theme.fg }, kit.sheetTitle]}>Chapters</Text>
+        <Text style={[styles.count, { color: theme.fgFaint }, fonts.meta]}>
           {entries.length === 0 ? 'none' : `${entries.length}`}
         </Text>
       </View>
 
       {entries.length === 0 ? (
-        <Text style={[styles.empty, { color: theme.fgDim }, fonts?.body]}>
+        <Text style={[styles.empty, { color: theme.fgDim }, fonts.body]}>
           This file doesn’t include a chapter list.
         </Text>
       ) : (
-        <ScrollView style={styles.list} contentContainerStyle={kit && styles.kitList} bounces={false}>
-          <View style={kit?.panel(theme)}>
+        <ScrollView style={styles.list} contentContainerStyle={styles.listContent} bounces={false}>
+          <View style={kit.panel(theme)}>
           {entries.map((entry, i) => (
             <Entry
               key={`${entry.href}-${i}`}
@@ -130,12 +126,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingBottom: 8,
   },
-  title: { fontSize: 16, fontWeight: '600' },
   count: { fontSize: 13, fontVariant: ['tabular-nums'] },
   empty: { fontSize: 14, paddingHorizontal: 20, paddingVertical: 18 },
   list: { flexGrow: 0 },
-  item: { paddingVertical: 13, paddingRight: 20 },
+  item: { minHeight: 48, justifyContent: 'center', paddingVertical: 13, paddingRight: 14 },
   itemText: { fontSize: 15, lineHeight: 20 },
-  kitList: { paddingHorizontal: 14, paddingBottom: 4 },
-  kitItem: { paddingRight: 14 },
+  listContent: { paddingHorizontal: 14, paddingBottom: 4 },
 })

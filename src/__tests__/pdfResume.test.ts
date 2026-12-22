@@ -105,6 +105,8 @@ test('one resume frame per file and window, cleared with the file', () => {
   assert.ok(store.includes('item.name.startsWith(`${fileId}.`)'))
 
   const scroll = source('store/scroll.ts')
-  const forget = scroll.slice(scroll.indexOf('export function forgetFile'), scroll.indexOf('export function forgetAllScroll'))
-  assert.ok(forget.includes('pdfPositionKey(fileId)'), 'the stored position dies with the file id')
+  const keys = scroll.slice(scroll.indexOf('const placeKeys'))
+  assert.ok(keys.slice(0, keys.indexOf('\n})')).includes('pdfPositionKey(fileId)'), 'the stored position dies with the file id')
+  const forget = scroll.slice(scroll.indexOf('export function forgetFile('))
+  assert.ok(forget.slice(0, forget.indexOf('\n}')).includes('placeKeys(fileId)'))
 })

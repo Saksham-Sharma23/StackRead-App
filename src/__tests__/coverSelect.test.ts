@@ -68,6 +68,20 @@ test('EPUB 3 cover-image: reads container, OPF and the cover — nothing else', 
   assert.deepEqual(requested, ['META-INF/container.xml', 'OEBPS/content.opf', 'OEBPS/img/cover.jpg'])
 })
 
+test('the book’s own title comes with its cover, at no extra reading (AUDIT7 U12)', async () => {
+  const cover = '<item id="c" href="cover.jpg" properties="cover-image" media-type="image/jpeg"/>'
+  for (const [meta, title] of [
+    ['<dc:title id="t">Pride &amp; Prejudice</dc:title>', 'Pride & Prejudice'],
+    ['<dc:title><![CDATA[Emma]]></dc:title>', 'Emma'],
+    ['', undefined],
+  ] as const) {
+    const book = bigBook({ 'OEBPS/cover.jpg': new Uint8Array([1]) }, opf(cover, meta))
+    const { read, requested, entries } = recordingReader(book)
+    assert.equal((await findEpubCover(entries, read))?.title, title)
+    assert.equal(requested.length, 3)
+  }
+})
+
 test('EPUB 2 meta cover, in either attribute order', async () => {
   for (const meta of [
     '<meta name="cover" content="cov"/>',

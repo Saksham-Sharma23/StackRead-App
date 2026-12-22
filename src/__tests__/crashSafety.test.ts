@@ -77,13 +77,24 @@ test('A9: a dead WebView renderer is replaced, once', () => {
     renderer.indexOf('const handleRenderProcessGone'),
     renderer.indexOf('const handleMessage'),
   )
-  assert.ok(/setRendered\(false\)/.test(handler), 'nothing may keep talking to the dead view')
+  assert.match(handler, /startAgain\(\)/)
+  const startAgain = renderer.slice(renderer.indexOf('const startAgain'), renderer.indexOf('const retryOpen'))
+  assert.ok(/setRendered\(false\)/.test(startAgain), 'nothing may keep talking to the dead view')
   assert.ok(/rendererDeaths\.current > MAX_RENDERER_RESTARTS/.test(handler), 'a second death must not loop')
   assert.ok(
     /restRef\.current = source\.rest/.test(handler) && /loadRestRef\.current = source\.loadRest/.test(handler),
     'the fresh viewer must be re-fed the rest of the document',
   )
-  assert.ok(/setWebKey\(\(k\) => k \+ 1\)/.test(handler))
+  assert.ok(/setWebKey\(\(k\) => k \+ 1\)/.test(startAgain))
+
+  /*
+   * AUDIT7 R11: at the place saved now. The copy of the document inside the page's
+   * HTML has the place from when the file was opened, so it is dropped.
+   */
+  assert.ok(startAgain.includes('setInlinedPayload(null)') && startAgain.includes('inlineUntouchedRef.current = false'))
+  assert.ok(startAgain.includes('scroll: getScroll(file.id)') && startAgain.includes('anchor: getAnchor(file.id)'))
+  // And a page that then worked for a while is not on its last chance for good.
+  assert.match(handler, /at - lastDeath\.current > RESTART_FORGIVEN_MS\) rendererDeaths\.current = 0/)
 })
 
 test('A10: render errors are contained at the root and in the reader', () => {

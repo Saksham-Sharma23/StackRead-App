@@ -186,13 +186,16 @@ test('chrome auto-hide stands down for every mid-task state', () => {
    *
    * Matching the early-return line itself is what makes each term load-bearing.
    */
-  const guard = reader.match(/if \(!chromeVisible[^\n]*\) return/)?.[0]
+  const guard = reader.match(/if \(!chromeShown[^\n]*\) return/)?.[0]
   assert.ok(guard, 'the auto-hide early-return could not be found — has it been rewritten?')
 
-  for (const condition of ["sheet !== 'none'", 'searchOpen', 'seeking', '!documentLive']) {
+  for (const condition of ['screenReader', "sheet !== 'none'", 'searchOpen', 'seeking', '!documentLive']) {
     assert.ok(
       guard.includes(condition),
       `the auto-hide timer must stand down for ${condition} — otherwise it fires mid-task`,
     )
   }
+
+  // And a tap cannot hide them from a screen reader either (AUDIT7 U10).
+  assert.match(reader, /const chromeVisible = chromeShown \|\| screenReader/)
 })

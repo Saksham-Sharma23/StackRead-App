@@ -181,11 +181,12 @@ test('D11: cards say what they are and how far in, and their text is capped', ()
   assert.equal(cardLabel('EPUB', 'Book', 100), 'EPUB, Book, finished')
   assert.equal(cardLabel('MD', 'notes', 0), 'MD, notes')
   const card = source('components/FileCard.tsx')
-  assert.ok(card.includes('accessibilityLabel={cardLabel(badge.label, file.name, progress)}'))
+  assert.ok(card.includes('accessibilityLabel={cardLabel(badge.label, title, progress)}'))
   assert.ok(card.includes('maxFontSizeMultiplier={CARD_FONT_SCALE}'))
-  assert.ok(source('looks/layout.tsx').includes('accessibilityLabel={cardLabel(c.format, c.file.name, c.progress)}'))
+  assert.ok(source('looks/layout.tsx').includes('accessibilityLabel={cardLabel(c.format, c.title, c.progress)}'))
   assert.ok(source('components/AddTile.tsx').includes('accessibilityRole="button"'))
-  assert.ok(source('components/Dropdown.tsx').includes('accessibilityRole="button"'))
+  // The file and group names in the reader's bar, each a button (AUDIT7 U13).
+  assert.equal((source('looks/readerTitle.tsx').match(/accessibilityRole="button"/g) ?? []).length, 2)
 })
 
 /* -------------------------------------------------- E3 Classic is a skin */
@@ -197,7 +198,7 @@ test('E3: the screens render each chrome slot once, with Classic as a skin', () 
     assert.doesNotMatch(code, /\{skin \? \(/, `${path} still branches its structure on the look`)
     assert.doesNotMatch(code, /skin\?\.(Card|Sheet|Search)/, `${path} still falls back per slot`)
   }
-  assert.ok(source('screens/LibraryScreen.tsx').includes('const slots = skin ?? CLASSIC_BOARD'))
+  assert.ok(source('screens/LibraryScreen.tsx').includes('const slots = useSkin() ?? CLASSIC_BOARD'))
   assert.ok(source('screens/ReaderScreen.tsx').includes('const slots = skin ?? CLASSIC_READER'))
 
   // The rename field exists once.
@@ -206,17 +207,21 @@ test('E3: the screens render each chrome slot once, with Classic as a skin', () 
 
 test('E3: Classic fills every slot the screens use, and its reader half stays out of the board', () => {
   const board = source('looks/classicBoard.tsx')
-  for (const slot of ['headerStyle', 'BoardHeader', 'Empty', 'Search', 'Sheet', 'NewGroup', 'GroupHeader', 'groupTitle', 'Card', 'AddTile']) {
+  for (const slot of ['headerStyle', 'BoardHeader', 'Empty', 'NewGroup', 'GroupHeader', 'groupTitle', 'Card', 'AddTile']) {
     assert.match(board, new RegExp(`^  ${slot}[,:]`, 'm'), `CLASSIC_BOARD.${slot}`)
   }
   const reader = source('looks/classicReader.tsx')
-  for (const slot of ['ReaderTop', 'ReaderBottom', 'JumpSheet', 'GroupSheet', 'DisplaySheet']) {
+  for (const slot of ['ReaderTop', 'ReaderBottom']) {
     assert.match(reader, new RegExp(`^  ${slot}:`, 'm'), `CLASSIC_READER.${slot}`)
   }
   // The board is in the startup bundle; the reader's chrome must not be.
   assert.doesNotMatch(source('screens/LibraryScreen.tsx'), /classicReader/)
   // Imports only: the board's comment names its reader half on purpose.
-  assert.doesNotMatch(board, /^import .*(classicReader|ReaderSettingsSheet|PageDots)/m)
-  // Type-only imports of the looks' sheet types, so react-native-svg stays lazy.
-  assert.match(reader, /^import type \{ GroupSheetProps, JumpSheetProps \} from '\.\/sheets'$/m)
+  assert.doesNotMatch(board, /^import .*(classicReader|sheets|PageDots)/m)
+  /*
+   * The sheets are not slots any more (AUDIT7 A2): there is one of each, for
+   * every look, so there is nothing for a look to fill or forget.
+   */
+  assert.match(source('screens/ReaderScreen.tsx'), /<JumpSheet[\s\S]*<GroupSheet[\s\S]*<DisplaySheet/)
+  assert.doesNotMatch(source('looks/skin.ts'), /^  (Sheet|Search|JumpSheet|GroupSheet|DisplaySheet)\??:/m)
 })

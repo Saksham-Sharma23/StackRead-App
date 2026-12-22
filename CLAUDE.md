@@ -343,7 +343,15 @@ walked every file on every keystroke of a rename.
 book paints its first sections and the rest arrives after, so until then the page
 is not where the reader was. The viewer marks those reports `held` and the host
 does not save them. Anything new that saves a position from the viewer must
-respect it; `readingPlace.test.ts` runs the whole journey.
+respect it; `readingPlace.test.ts` runs the whole journey. **Find holds the place
+too** (R6): nothing is saved while it is open, nor after it closes until the reader
+moves (`find` in viewer.js, `searchHold.ts` for PDFs). And anything that moves every
+line, a new width or type size, goes through `beforeRelayout()` (R8).
+
+**A document's own title** (AUDIT7 U12) is `FileEntry.title`; show files through
+`titleOf(file)`, never `file.name`. It is set once, for a file never opened or
+renamed, and written when the reader closes: replacing the entry of the open file
+reloads its page.
 
 ### 5.6a Searching a document must take one pass
 
@@ -423,7 +431,7 @@ src/
                      library · libraryDiff · lifecycle · formats
   store/             Zustand stores; scroll is MMKV, not React
   ui/                theme · motion · perf · openTransition
-  __tests__/         Node's own runner — 975 tests. `support/` runs shipped modules
+  __tests__/         Node's own runner — 1,033 tests. `support/` runs shipped modules
                      on a stand-in device with real files (openFromDisk.test.ts)
 modules/pdf-text/    Expo module bridging pdfium text + search
 modules/incoming-files/  Expo module: files from "Open with" and "Share"
@@ -485,7 +493,7 @@ lines:
 R0–R6 of [TASKS2.md](TASKS2.md) are complete. [docs/history/AUDIT4.md](docs/history/AUDIT4.md) — crash
 paths, data integrity, security, release — has every A–E finding fixed and
 recorded in its status table; **none of it is yet verified on a device**, and
-its device checklist is the next step. 975 tests pass.
+its device checklist is the next step. 1,033 tests pass.
 
 TASKS2 **R7 (ship readiness)**: crash and error reporting is local and
 opt-in. A fatal crash offers to email a report on the next launch — a native
@@ -516,14 +524,9 @@ the stored look; a saved `folio: true` from that build loads as the look
 choice. Pinned by `folio.test.ts` and `appearance.test.ts`. Its palettes
 (`FOLIO_PALETTES`) are deliberately not in `THEME_NAMES`. It adds optional
 skin slots: `Fab` (the board's Add button → the Add sheet), `readerTopHeight`,
-and `kit` (`LookKit`, looks/folioKit.ts) — sheet titles, row panels, the one
-primary button (ink on page), fields, floating surfaces, the busy scrim and
-the select frame — which the shared parts (prompt, move, chapters, page text,
-jump/group/display sheets, undo toast, error and password screens, find bar,
-`BusyOverlay`, select frame, "+N more") take through `useKit()`
-(looks/kit.ts). A look without a kit draws them exactly as before, so a new
-shared part takes the kit too or it reads as a different app. Folio's reader
-bars follow the page's darkness for documents (`useChromeTheme`).
+and
+its own `kit` (looks/folioKit.ts; ink on page for the primary button, glass
+surfaces). Folio's reader bars follow the page's darkness for documents (`useChromeTheme`).
 `plugins/withDialogAccent.js` sets `colorAccent`, so Android's own dialogs and
 cursors take Folio's accent instead of AppCompat's teal (needs a native build).
 Folio's frosted glass is `expo-blur`, reached only through
@@ -537,7 +540,7 @@ The module is loaded via
 `requireOptionalNativeModule('ExpoBlur')` so a dev client built before it was
 added still launches (plain views, tint only). A static `expo-blur` import is
 pinned against by `folio.test.ts`. `SheetShell`, `CardPreview` and
-`PopoverMenu` each have a Folio branch; Folio's design is the "All screens"
+`PopoverMenu` draw glass when the kit's surface has a `glass` colour; Folio's design is the "All screens"
 page of the design canvas.
 
 Two rules AUDIT4 added that are easy to undo by accident:
@@ -558,3 +561,14 @@ And one from AUDIT5 E3:
    `skin ? <A/> : <B/>`. A new piece of chrome is a new slot with a Classic
    implementation, or it gets built twice and fixed once. Keep the reader half
    out of anything the board imports (startup bundle).
+
+And one from AUDIT7 A2:
+
+4. **A shared part has one design.** Whatever every look has (sheets, prompts,
+   menus, search, toasts, the error screen) is one component that takes its type,
+   colours and corners from `useKit()`, which is never null: `makeKit.ts` builds
+   a kit from a look's fonts and corner, and Folio writes its own. Never ask
+   `useLook()` in `components/`, and never write `kit ?`; if a look must differ,
+   add a field to `LookKit`. Buttons are `KitButton`, `StepButton` (48 dp) and
+   `Toggle`. No text under 12. `looksKit.test.ts` holds all of this, with the
+   contrast of every kit in every theme.

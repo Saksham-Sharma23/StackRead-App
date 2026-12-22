@@ -237,6 +237,8 @@ function reportPositionHarness() {
     var scheduleAnchorReport = function () {};
     // Nothing is being restored here; readingPlace.test.ts covers that.
     var restoring = function () { return false; };
+    // Nor is Find open; findInDocument.test.ts covers that.
+    var find = null;
     ${src}
     return reportPosition;
     `,

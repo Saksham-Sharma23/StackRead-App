@@ -4,6 +4,7 @@ import { ScrubArea, usePageScrub } from '../components/PageScrubber'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import Animated, { useAnimatedStyle, useSharedValue, withDelay, withSequence, withTiming } from 'react-native-reanimated'
 import { Image } from 'expo-image'
+import { StatusBar } from 'expo-status-bar'
 
 import { thumbUri } from '../storage/paths'
 import { usePageNav } from '../store/pageNav'
@@ -24,9 +25,10 @@ import {
   type ReaderTopProps,
   type Skin,
 } from './skin'
-import { cleanTitle, positionLabel } from './text'
+import { READER_TOP_H, ReaderTitle } from './readerTitle'
+import { positionLabel, titleOf } from './text'
 import { useCard } from './useCard'
-import { SHARED_SHEETS } from './sheets'
+import { makeKit } from './makeKit'
 import { LookEmptyBoard } from './emptyBoard'
 
 /**
@@ -74,33 +76,34 @@ export function makeLayout(spec: LookSpec): Skin {
 
   const styles = StyleSheet.create({
     flex: { flex: 1, minWidth: 0 },
-    iconBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+    iconBtn: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
     headRow: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 52 },
     logo: { width: 22, height: 22 },
     logoBack: { position: 'absolute', left: 8, top: 1, width: 13, height: 17, borderRadius: Math.min(corner, 3.5), opacity: 0.3 },
     logoFront: { position: 'absolute', left: 2, top: 4, width: 13, height: 17, borderRadius: Math.min(corner, 3.5) },
     brand: { ...F.display, fontSize: 19 * hs, letterSpacing: -0.3 },
-    sub: { ...F.metaStrong, fontSize: 11, letterSpacing: 0.6 },
+    sub: { ...F.metaStrong, fontSize: 12, letterSpacing: 0.6 },
 
-    groupHead: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 20, paddingRight: 8, paddingTop: 12, paddingBottom: 6 },
+    groupHead: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 20, paddingRight: 8, paddingTop: 4, paddingBottom: 2 },
     chip: { width: 10, height: 10, borderRadius: small },
     groupTitleWrap: { flexShrink: 1 },
     count: { ...F.meta, fontSize: 12 },
-    groupMenu: { marginLeft: 'auto', width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+    groupMenu: { marginLeft: 'auto', width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
 
     slot: { width: CARD.width, marginRight: CARD.gap },
     card: { width: CARD.width, height: CARD_H, borderRadius: corner, borderWidth: StyleSheet.hairlineWidth * 2, padding: 12, paddingBottom: 14, gap: 6, overflow: 'hidden' },
-    no: { ...F.metaStrong, fontSize: 11 },
+    no: { ...F.metaStrong, fontSize: 12 },
     thumb: { height: 64, borderRadius: Math.max(0, corner - 6) },
     cardTitle: { ...F.title, fontSize: 15 * hs, lineHeight: 19 * hs, letterSpacing: -0.15 },
-    snip: { ...F.body, fontSize: 11, lineHeight: 15 },
+    snip: { ...F.body, fontSize: 12, lineHeight: 16 },
     foot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-    fmt: { ...F.metaStrong, fontSize: 10, letterSpacing: 0.6 },
-    size: { ...F.meta, fontSize: 10 },
+    fmt: { ...F.metaStrong, fontSize: 12, flexShrink: 1 },
+    size: { ...F.meta, fontSize: 12 },
     read: { flexDirection: 'row', alignItems: 'center', gap: 3 },
     track: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 3 },
     fill: { height: 3 },
-    cardMenu: { position: 'absolute', top: 6, right: 4, width: 30, height: 28, alignItems: 'center', justifyContent: 'center' },
+    // 48 to touch, with the dots where the card's own padding puts them.
+    cardMenu: { position: 'absolute', top: 0, right: 0, width: 48, height: 48, paddingTop: 11, paddingRight: 11, alignItems: 'flex-end' },
     ring: { position: 'absolute', top: -3, left: -3, width: CARD.width + 6, height: CARD_H + 6, borderRadius: corner + 3, borderWidth: 2 },
 
     addTile: { width: 96, height: CARD_H, marginRight: CARD.gap, borderRadius: corner, borderWidth: 1, borderStyle: 'dashed', alignItems: 'center', justifyContent: 'center', gap: 6 },
@@ -108,15 +111,7 @@ export function makeLayout(spec: LookSpec): Skin {
     newGroup: { flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', marginHorizontal: 20, marginTop: 4, height: 50, borderRadius: corner, borderWidth: 1, borderStyle: 'dashed' },
     newGroupText: { ...F.medium, fontSize: 15 },
 
-    // Classic's bar geometry: 10 side padding, 9 between items, 34-high fields.
-    rTop: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, gap: 8, borderBottomWidth: StyleSheet.hairlineWidth * 2 },
-    backBtn: { width: 32, height: 44, alignItems: 'center', justifyContent: 'center' },
-    moreBtn: { width: 36, height: 44, alignItems: 'center', justifyContent: 'center' },
-    pickWrap: { flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 },
-    pickLabel: { ...F.medium, fontSize: 12 },
-    pickField: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6, height: 34, paddingLeft: 10, paddingRight: 7, borderRadius: Math.min(corner, 8), borderWidth: 1 },
-    pickDot: { width: 7, height: 7, borderRadius: Math.min(corner, 4) },
-    pickValue: { ...F.medium, fontSize: 13, flex: 1 },
+    rTop: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, gap: 4, borderBottomWidth: StyleSheet.hairlineWidth * 2 },
 
     rBottom: { paddingHorizontal: 20, paddingTop: 12, gap: 10, borderTopWidth: StyleSheet.hairlineWidth * 2 },
     nextRow: { flexDirection: 'row', gap: 16 },
@@ -131,7 +126,7 @@ export function makeLayout(spec: LookSpec): Skin {
     scrubThumb: { position: 'absolute', width: 14, height: 14, borderRadius: corner >= 4 ? 7 : 2, marginLeft: -7, borderWidth: 2 },
     // Grows under the finger, so a held thumb reads as held.
     scrubThumbHeld: { width: 20, height: 20, borderRadius: corner >= 4 ? 10 : 3, marginLeft: -10 },
-    caption: { ...F.meta, fontSize: 11, textAlign: 'center' },
+    caption: { ...F.meta, fontSize: 12, textAlign: 'center' },
   })
 
   function Logo({ theme }: { theme: Theme }) {
@@ -150,7 +145,7 @@ export function makeLayout(spec: LookSpec): Skin {
           <Logo theme={theme} />
           <Text style={[styles.brand, { color: theme.fg }]}>StackRead</Text>
           <View style={styles.flex} />
-          <Pressable onPress={onMenu} hitSlop={10} style={styles.iconBtn} accessibilityLabel="Library options">
+          <Pressable onPress={onMenu} style={styles.iconBtn} accessibilityLabel="Library options">
             <Icon name="more" color={theme.fgDim} />
           </Pressable>
         </View>
@@ -169,7 +164,7 @@ export function makeLayout(spec: LookSpec): Skin {
         <View style={[styles.chip, { backgroundColor: groupTint(theme, group.id) }]} />
         <View style={styles.groupTitleWrap}>{title}</View>
         <Text style={[styles.count, { color: theme.fgFaint }]}>{count === 0 ? 'empty' : count}</Text>
-        <Pressable onPress={onMenu} hitSlop={10} style={styles.groupMenu} accessibilityLabel={`Options for group ${group.title}`}>
+        <Pressable onPress={onMenu} style={styles.groupMenu} accessibilityLabel={`Options for group ${group.title}`}>
           <Icon name="more" size={20} color={theme.fgFaint} />
         </Pressable>
       </View>
@@ -224,7 +219,7 @@ export function makeLayout(spec: LookSpec): Skin {
           ref={c.ref}
           onPress={c.open}
           accessibilityRole="button"
-          accessibilityLabel={cardLabel(c.format, c.file.name, c.progress)}
+          accessibilityLabel={cardLabel(c.format, c.title, c.progress)}
           accessibilityHint="Opens the file. The options button beside it has more."
           {...press.pressProps}
           android_ripple={{ color: theme.border }}
@@ -251,7 +246,7 @@ export function makeLayout(spec: LookSpec): Skin {
           ) : null}
           <View style={styles.flex} />
           <View style={styles.foot}>
-            <Text style={[styles.fmt, { color: theme.fgFaint }]}>{c.format}</Text>
+            <Text numberOfLines={1} style={[styles.fmt, { color: theme.fgFaint }]}>{c.format}</Text>
             {p >= 100 ? (
               <View style={styles.read}>
                 <Icon name="check" size={12} color={tint} strokeWidth={2.2} />
@@ -267,7 +262,7 @@ export function makeLayout(spec: LookSpec): Skin {
             </View>
           )}
         </AnimatedPressable>
-        <Pressable onPress={() => onMenu(c.file)} hitSlop={8} style={styles.cardMenu} accessibilityLabel={`Options for ${c.file.name}`}>
+        <Pressable onPress={() => onMenu(c.file)} style={styles.cardMenu} accessibilityLabel={`Options for ${c.title}`}>
           <Icon name="more" size={16} color={theme.fgFaint} />
         </Pressable>
       </View>
@@ -292,64 +287,26 @@ export function makeLayout(spec: LookSpec): Skin {
     )
   }
 
-  /**
-   * One of the reader's two pickers — Classic's `Dropdown`, in the look's
-   * colours, type and corners: a small label, then a bordered field holding the
-   * current value and a chevron.
-   */
-  function Picker({ theme, label, value, dot, flex, onPress, a11y }: {
-    theme: Theme
-    label: string
-    value: string
-    dot?: string
-    flex: number
-    onPress: () => void
-    a11y: string
-  }) {
-    return (
-      <View style={[styles.pickWrap, { flex }]}>
-        <Text style={[styles.pickLabel, { color: theme.fgDim }]}>{label}</Text>
-        <Pressable
-          onPress={onPress}
-          android_ripple={{ color: theme.border }}
-          style={[styles.pickField, { borderColor: theme.border, backgroundColor: theme.surface }]}
-          accessibilityRole="button"
-          accessibilityLabel={a11y}
-        >
-          {dot ? <View style={[styles.pickDot, { backgroundColor: dot }]} /> : null}
-          <Text numberOfLines={1} style={[styles.pickValue, { color: theme.fg }]}>
-            {value}
-          </Text>
-          <Icon name="down" size={14} color={theme.fgDim} />
-        </Pressable>
-      </View>
-    )
-  }
-
-  /*
-   * The reader's top bar: back · File ▾ · Group ▾ · ⋯ — Classic's layout, so
-   * the two pickers are on screen in every look. Display is in the ⋯ menu, as
-   * it is in Classic.
-   */
   function ReaderTop(p: ReaderTopProps) {
     const { theme } = p
     return (
-      <View style={[styles.rTop, { paddingTop: p.insetTop, height: p.insetTop + 52, backgroundColor: theme.bg, borderBottomColor: theme.border }]}>
-        <Pressable onPress={p.onBack} style={styles.backBtn} accessibilityLabel="Back to library">
+      <View style={[styles.rTop, { paddingTop: p.insetTop, height: p.insetTop + READER_TOP_H, backgroundColor: theme.bg, borderBottomColor: theme.border }]}>
+        {/* From the theme the bar is drawn in, so the two always agree (AUDIT7 U7). */}
+        <StatusBar style={theme.dark ? 'light' : 'dark'} />
+        <Pressable onPress={p.onBack} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="Back to library">
           <Icon name="back" color={theme.fg} />
         </Pressable>
-        {/* Equal widths, as in Classic's bar. */}
-        <Picker theme={theme} label="File" value={cleanTitle(p.file.name)} flex={1} onPress={p.onFile} a11y="Jump to file" />
-        <Picker
-          theme={theme}
-          label="Group"
-          value={p.groupTitle}
+        <ReaderTitle
+          title={titleOf(p.file)}
+          group={p.groupTitle}
           dot={groupTint(theme, p.groupId)}
-          flex={1}
-          onPress={p.onGroup}
-          a11y="Switch group"
+          ink={theme.fg}
+          dim={theme.fgDim}
+          press={theme.border}
+          onFile={p.onFile}
+          onGroup={p.onGroup}
         />
-        <Pressable onPress={p.onMenu} style={styles.moreBtn} accessibilityLabel="More options">
+        <Pressable onPress={p.onMenu} style={styles.iconBtn} accessibilityRole="button" accessibilityLabel="More options">
           <Icon name="more" color={theme.fg} />
         </Pressable>
       </View>
@@ -375,12 +332,12 @@ export function makeLayout(spec: LookSpec): Skin {
           <View style={[styles.nextSide, styles.flex]}>
             {prev && <Icon name="back" size={14} color={theme.fgDim} />}
             <Text numberOfLines={1} style={[styles.nextText, { color: theme.fgDim }]}>
-              {prev ? cleanTitle(prev.name) : ''}
+              {prev ? titleOf(prev) : ''}
             </Text>
           </View>
           <View style={[styles.nextSide, styles.flex, styles.alignEnd]}>
             <Text numberOfLines={1} style={[styles.nextText, { color: theme.fgDim }]}>
-              {next ? cleanTitle(next.name) : ''}
+              {next ? titleOf(next) : ''}
             </Text>
             {next && <Icon name="right" size={14} color={theme.fgDim} />}
           </View>
@@ -406,6 +363,7 @@ export function makeLayout(spec: LookSpec): Skin {
   return {
     fonts: F,
     corner,
+    kit: makeKit({ fonts: F, corner }),
     headerStyle: { paddingHorizontal: 20, marginBottom: 2 },
     BoardHeader,
     Empty: LookEmptyBoard,
@@ -419,6 +377,5 @@ export function makeLayout(spec: LookSpec): Skin {
     NewGroup,
     ReaderTop,
     ReaderBottom,
-    ...SHARED_SHEETS,
   }
 }

@@ -153,19 +153,42 @@ export function setPan(fileId: string, x: number, y: number): void {
   storage.set(key, value)
 }
 
+/** Everything kept about where a file was left: positions as numbers, and the two written as text. */
+const placeKeys = (fileId: string) => ({
+  numbers: [scrollKey(fileId), zoomKey(fileId), progressKey(fileId), locationKey(fileId)],
+  texts: [panKey(fileId), pdfPositionKey(fileId)],
+})
+
 export function forgetFile(fileId: string): void {
-  for (const key of [
-    scrollKey(fileId),
-    zoomKey(fileId),
-    panKey(fileId),
-    progressKey(fileId),
-    locationKey(fileId),
-    pdfPositionKey(fileId),
-  ]) {
+  const { numbers, texts } = placeKeys(fileId)
+  for (const key of [...numbers, ...texts]) {
     storage.remove(key)
     // Or a later write of the same value would be skipped as "unchanged" and
     // the key would stay deleted while the app believed it had been rewritten.
     delete mirror[key]
+  }
+}
+
+/**
+ * Forgets a file's place and returns what puts it back (AUDIT7 U11).
+ *
+ * "Start over" and "Mark as unread" sit in a menu a slip of the finger away
+ * from "File info", and used to erase the place in a 900-page book at once.
+ */
+export function forgetFileUndoably(fileId: string): () => void {
+  const { numbers, texts } = placeKeys(fileId)
+  // Read by type: a number asked of a key that holds text is not `undefined`.
+  const kept: [string, number | string | undefined][] = [
+    ...numbers.map((key): [string, number | undefined] => [key, storage.getNumber(key)]),
+    ...texts.map((key): [string, string | undefined] => [key, storage.getString(key)]),
+  ]
+  forgetFile(fileId)
+  return () => {
+    for (const [key, value] of kept) {
+      if (value === undefined) continue
+      storage.set(key, value)
+      mirror[key] = value
+    }
   }
 }
 

@@ -3,6 +3,7 @@ import Animated, { FadeIn } from 'react-native-reanimated'
 
 import { CARD, type Theme } from '../ui/theme'
 import { Duration, Ease, useReducedMotion } from '../ui/motion'
+import { KitButton } from './KitButton'
 
 /**
  * What the board shows before there is anything on it.
@@ -39,12 +40,14 @@ interface Props {
   theme: Theme
   /** Opens the picker for the starter group. */
   onAddFiles: () => void
+  /** Opens the New group sheet, which offers folder and ZIP import. */
+  onImport: () => void
 }
 
 /** Ghost cards per row. Enough to imply the row continues past the edge. */
 const ROW = [0, 1, 2, 3]
 
-export function EmptyBoard({ theme, onAddFiles }: Props) {
+export function EmptyBoard({ theme, onAddFiles, onImport }: Props) {
   const reduced = useReducedMotion()
 
   return (
@@ -109,14 +112,11 @@ export function EmptyBoard({ theme, onAddFiles }: Props) {
         A group is just a label, so moving a file between groups never touches the file itself.
       </Text>
 
-      <Text
-        style={[styles.cta, { color: theme.accent }]}
-        onPress={onAddFiles}
-        accessibilityRole="button"
-        accessibilityLabel="Add your first files"
-      >
-        Add your first files
-      </Text>
+      {/* The two ways in every look offers; Classic had only the first, as a line of text (AUDIT7 U9). */}
+      <View style={styles.actions}>
+        <KitButton theme={theme} label="Add files" primary onPress={onAddFiles} />
+        <KitButton theme={theme} label="Import a folder or ZIP" onPress={onImport} />
+      </View>
     </View>
   )
 }
@@ -136,6 +136,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   title: { fontSize: 19, fontWeight: '700', letterSpacing: -0.3 },
-  body: { fontSize: 13.5, lineHeight: 20, textAlign: 'center' },
-  cta: { fontSize: 15, fontWeight: '600', paddingVertical: 10, marginTop: 2 },
+  body: { fontSize: 14, lineHeight: 20, textAlign: 'center' },
+  actions: { alignSelf: 'stretch', gap: 10, marginTop: 8 },
 })

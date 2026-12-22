@@ -126,10 +126,9 @@ interface PendingItem extends Origin {
    * forced through with `undefined as unknown as …` — a cast that existed
    * purely to hide a shape the type could have described directly.
    *
-   * That distinguishes it from the two casts that remain: `Dropdown`'s
-   * `interpolateColor` tuples and `useFullscreen`'s dynamic import are both
-   * bridging a *third-party* signature, where there is nothing to fix on this
-   * side. This one was lying about our own data, and describing it honestly
+   * That distinguishes it from the cast that remains: `useFullscreen`'s
+   * dynamic import bridges a *third-party* signature, where there is nothing
+   * to fix on this side. This one was lying about our own data, and describing it honestly
    * costs nothing — `clearTimeout(undefined)` is a documented no-op, so every
    * consumer already tolerated it.
    */

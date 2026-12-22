@@ -22,6 +22,7 @@ import { usePressAnimation } from '../ui/usePressAnimation'
 import { useFileEntry } from '../store/selectors'
 import { useThumbnail } from './useThumbnail'
 import { useSnippet } from './useSnippet'
+import { titleOf } from '../looks/text'
 import { GlyphIcon } from './GlyphIcon'
 import { CARD_FONT_SCALE, cardLabel } from './cardLabel'
 
@@ -136,6 +137,7 @@ function FileCardImpl({ fileId, theme, onOpen, onMenu, dragging }: Props) {
   const menuPress = usePressAnimation({ scale: 0.88 })
 
   const badge = badgeOf(file.storedName)
+  const title = titleOf(file)
   const renderable = isRenderable(file.storedName)
 
   /*
@@ -208,7 +210,7 @@ function FileCardImpl({ fileId, theme, onOpen, onMenu, dragging }: Props) {
         ref={cardRef}
         onPress={handleOpen}
         accessibilityRole="button"
-        accessibilityLabel={cardLabel(badge.label, file.name, progress)}
+        accessibilityLabel={cardLabel(badge.label, title, progress)}
         accessibilityHint="Opens the file. The options button beside it has more."
         {...press.pressProps}
         android_ripple={{ color: theme.border }}
@@ -265,15 +267,16 @@ function FileCardImpl({ fileId, theme, onOpen, onMenu, dragging }: Props) {
               entering={FadeIn.duration(Duration.medium).easing(Ease.enter)}
               style={[styles.snippet, { backgroundColor: theme.surfaceAlt }]}
             >
-              <Text
-                style={[styles.snippetText, { color: theme.fgDim }]}
-                numberOfLines={7}
-                maxFontSizeMultiplier={CARD_FONT_SCALE}
-              >
-                {snippet}
-              </Text>
+              {/* Above the tag, not under it: the tag used to sit on the last lines (AUDIT7 U12). */}
+              <View style={styles.snippetBox}>
+                <Text style={[styles.snippetText, { color: theme.fgDim }]} maxFontSizeMultiplier={CARD_FONT_SCALE}>
+                  {snippet}
+                </Text>
+              </View>
               <View style={[styles.snippetTag, { backgroundColor: badge.color }]}>
-                <Text style={styles.snippetTagText}>{badge.label}</Text>
+                <Text style={styles.snippetTagText} maxFontSizeMultiplier={CARD_FONT_SCALE}>
+                  {badge.label}
+                </Text>
               </View>
             </Animated.View>
           ) : (
@@ -299,21 +302,22 @@ function FileCardImpl({ fileId, theme, onOpen, onMenu, dragging }: Props) {
         )}
 
         <Text numberOfLines={2} maxFontSizeMultiplier={CARD_FONT_SCALE} style={[styles.name, { color: theme.fg }]}>
-          {file.name}
+          {title}
         </Text>
       </AnimatedPressable>
 
       {/* Sits outside the Pressable so a menu tap never opens the file. */}
-      <AnimatedPressable
+      <Pressable
         onPress={() => onMenu(file)}
         {...menuPress.pressProps}
-        hitSlop={10}
-        android_ripple={{ color: 'rgba(255,255,255,0.2)', borderless: true, radius: 18 }}
-        style={[styles.menuBtn, { backgroundColor: theme.overlay }, menuPress.animatedStyle]}
-        accessibilityLabel={`Options for ${file.name}`}
+        style={styles.menuBtn}
+        accessibilityRole="button"
+        accessibilityLabel={`Options for ${title}`}
       >
-        <GlyphIcon name="more" glyph="⋯" color="#fff" size={18} glyphStyle={styles.menuGlyph} />
-      </AnimatedPressable>
+        <Animated.View style={[styles.menuDot, { backgroundColor: theme.overlay }, menuPress.animatedStyle]}>
+          <GlyphIcon name="more" glyph="⋯" color="#fff" size={18} glyphStyle={styles.menuGlyph} />
+        </Animated.View>
+      </Pressable>
     </Animated.View>
   )
 }
@@ -370,28 +374,15 @@ const styles = StyleSheet.create({
    */
   snippet: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, padding: 9 },
   /*
-   * Small, but not as small as it could be.
-   *
-   * The temptation is to shrink this until more lines fit. Past about 9pt it
-   * stops being readable text and becomes texture — at which point a rendered
-   * thumbnail would have done the same job for far more work. Seven lines at
-   * this size is a real paragraph.
+   * 12pt, the smallest text in the app (AUDIT7 U9). It was 9.5, to fit more
+   * lines; four or five that can be read say more than seven that cannot. The
+   * box clips whatever does not fit.
    */
-  snippetText: { fontSize: 9.5, lineHeight: 13 },
-  /*
-   * The format is still named, just quietly — a corner tag rather than the full
-   * badge. The snippet says what the file is about; this says what it is,
-   * without taking the space that answers the more useful question.
-   */
-  snippetTag: {
-    position: 'absolute',
-    right: 6,
-    bottom: 6,
-    paddingHorizontal: 5,
-    paddingVertical: 2,
-    borderRadius: 4,
-  },
-  snippetTagText: { color: '#fff', fontSize: 8, fontWeight: '700', letterSpacing: 0.3 },
+  snippetBox: { flex: 1, overflow: 'hidden' },
+  snippetText: { fontSize: 12, lineHeight: 16 },
+  // The format, quietly: the snippet already says what the file is about.
+  snippetTag: { alignSelf: 'flex-end', marginTop: 4, paddingHorizontal: 5, paddingVertical: 1, borderRadius: 4 },
+  snippetTagText: { color: '#fff', fontSize: 12, fontWeight: '600' },
   badge: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6 },
   badgeText: { color: '#fff', fontWeight: '700', fontSize: 12, letterSpacing: 0.5 },
   soonPill: {
@@ -402,19 +393,12 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: 999,
   },
-  soonText: { color: '#fff', fontSize: 10, fontWeight: '600' },
+  soonText: { color: '#fff', fontSize: 12, fontWeight: '600' },
   progressTrack: { height: 3, borderRadius: 2, marginTop: 7, overflow: 'hidden' },
   progressFill: { height: 3, borderRadius: 2 },
   name: { fontSize: 12, lineHeight: 15, marginTop: 5 },
-  menuBtn: {
-    position: 'absolute',
-    top: 6,
-    right: 6,
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  // 48 to touch, around a dot small enough not to hide the cover.
+  menuBtn: { position: 'absolute', top: -4, right: -4, width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+  menuDot: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   menuGlyph: { fontSize: 15, fontWeight: '700', lineHeight: 17 },
 })

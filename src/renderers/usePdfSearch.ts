@@ -3,10 +3,12 @@ import { useEffect, useRef, useState } from 'react'
 import type { FileEntry } from '../types'
 import { fileUri } from '../storage/paths'
 import { useSearch } from '../store/search'
+import { noteError } from '../ui/crashLog'
 import { usePageNav } from '../store/pageNav'
 import { isAvailable, search } from '../../modules/pdf-text/src'
 import { getPdfPassword } from '../store/pdfPasswords'
 import type { SearchHit } from '../search/types'
+import type { SearchHold } from './searchHold'
 
 /**
  * Drives find-in-document for the PDF renderer.
@@ -41,9 +43,20 @@ export interface PdfMatches {
   current: number
 }
 
+/** The first hit at or after a page, or the first of all: never one far behind. */
+export function firstHitFrom(hits: readonly SearchHit[], page: number): number {
+  const at = hits.findIndex((hit) => (hit.page ?? 0) >= page)
+  return Math.max(0, at)
+}
+
 const NO_MATCHES: PdfMatches = { hits: [], current: -1 }
 
-export function usePdfSearch(file: FileEntry, active: boolean): PdfMatches {
+export function usePdfSearch(
+  file: FileEntry,
+  active: boolean,
+  /** Set while the page is where Find put it, so that place is not saved. */
+  hold: { current: SearchHold | null },
+): PdfMatches {
   const request = useSearch((s) => s.request[file.id])
   const step = useSearch((s) => s.step[file.id])
 
@@ -58,6 +71,16 @@ export function usePdfSearch(file: FileEntry, active: boolean): PdfMatches {
    * of the store at report time would be circular.
    */
   const activeQuery = useRef('')
+  const truncated = useRef(false)
+  /** The page being read when the search began, and whether a match has left it. */
+  const start = useRef(1)
+  const away = useRef(false)
+
+  /** Moves the page for Find, not for the reader. */
+  const goTo = useRef((page: number) => {
+    if (hold.current) hold.current.landed = null
+    usePageNav.getState().requestJump(file.id, page)
+  }).current
 
   /*
    * Guards against a slow search landing after the query moved on.
@@ -88,17 +111,37 @@ export function usePdfSearch(file: FileEntry, active: boolean): PdfMatches {
       index.current = 0
       activeQuery.current = ''
       setMatches(NO_MATCHES)
-      useSearch.getState().report(file.id, { query: '', total: 0, current: 0 })
+      if (request.closed && hold.current) {
+        // Until they move from here, if a match brought them here.
+        if (away.current) hold.current.open = false
+        else hold.current = null
+      }
+      useSearch.getState().report(file.id, { query: '', total: 0, current: 0, away: !request.closed && away.current })
       return
     }
 
+    /*
+     * The first letters typed: this is where they are reading. A search begun
+     * again before they moved from the last one's match still belongs to the
+     * place that one was begun from.
+     */
+    if (!hold.current) {
+      start.current = usePageNav.getState().byFile[file.id]?.current ?? 1
+      away.current = false
+      hold.current = { open: true, landed: null }
+    } else {
+      hold.current.open = true
+    }
+
     if (!isAvailable()) {
-      // The dev client predates the native module, or this is iOS. Reported as
-      // a real (empty) result rather than left silent, so the bar can say so
-      // instead of appearing to still be working.
-      useSearch.getState().report(file.id, { query, total: 0, current: 0 })
+      // The dev client predates the native module, or this is iOS. Said rather
+      // than left silent, or the bar would appear to still be working.
+      useSearch.getState().report(file.id, { query, total: 0, current: 0, failed: true })
       return
     }
+
+    // A long document takes seconds, which looked the same as finding nothing.
+    useSearch.getState().report(file.id, { query, total: 0, current: 0, pending: true, away: away.current })
 
     let cancelled = false
 
@@ -108,27 +151,39 @@ export function usePdfSearch(file: FileEntry, active: boolean): PdfMatches {
         const result = await search(fileUri(file.storedName), file.id, { text: query }, getPdfPassword(file.id))
         if (cancelled || mine !== generation.current) return
 
+        // From where they were, not from page 1 (AUDIT7 R6).
+        const at = firstHitFrom(result.hits, start.current)
         hits.current = result.hits
-        index.current = 0
+        index.current = at
         activeQuery.current = query
-        setMatches(result.hits.length ? { hits: result.hits, current: 0 } : NO_MATCHES)
+        truncated.current = result.truncated
+        setMatches(result.hits.length ? { hits: result.hits, current: at } : NO_MATCHES)
+
+        const page = result.hits[at]?.page
+        if (page) {
+          away.current = true
+          goTo(page)
+        }
 
         useSearch.getState().report(file.id, {
           query,
           total: result.hits.length,
-          current: result.hits.length ? 1 : 0,
+          current: result.hits.length ? at + 1 : 0,
           truncated: result.truncated,
+          away: away.current,
         })
-
-        // Land on the first hit, matching what the viewer does on a new search.
-        const first = result.hits[0]
-        if (first?.page) usePageNav.getState().requestJump(file.id, first.page)
-      } catch {
-        // A PDF whose text cannot be read is a real case — a scan with no text
-        // layer. Reported as no matches rather than as an error, because that
-        // is what it means to the reader.
+      } catch (e) {
+        /*
+         * Said as what it is (AUDIT7 R10). It used to be reported as no matches,
+         * on the thought that a scan with no text ends here; it does not, it is
+         * searched and has none. This is a document that could not be read, and
+         * "none" told the reader their word was not in it.
+         */
+        noteError(e, 'search:pdf')
         if (!cancelled && mine === generation.current) {
-          useSearch.getState().report(file.id, { query, total: 0, current: 0 })
+          hits.current = []
+          setMatches(NO_MATCHES)
+          useSearch.getState().report(file.id, { query, total: 0, current: 0, failed: true, away: away.current })
         }
       }
     })()
@@ -136,26 +191,49 @@ export function usePdfSearch(file: FileEntry, active: boolean): PdfMatches {
     return () => {
       cancelled = true
     }
-  }, [active, request, file.id, file.storedName])
+  }, [active, request, file.id, file.storedName, hold, goTo])
 
-  // Next/previous. Wraps in both directions, as the viewer's does.
+  /*
+   * Next, previous, and back to where the reader was. Each once: this effect also
+   * runs when the file becomes the one on screen again, and the last press of an
+   * arrow must not count twice.
+   */
+  const taken = useRef(step)
   useEffect(() => {
-    if (!active || !step || !hits.current.length) return
+    if (!active || !step || step === taken.current) return
+    taken.current = step
 
     const count = hits.current.length
+    if (step.delta === 0) {
+      away.current = false
+      goTo(start.current)
+      useSearch.getState().report(file.id, {
+        query: activeQuery.current,
+        total: count,
+        current: count ? index.current + 1 : 0,
+        truncated: truncated.current,
+      })
+      return
+    }
+    if (!count) return
+
+    // Wraps in both directions, as the viewer's does.
     const next = ((index.current + step.delta) % count + count) % count
     index.current = next
 
     const hit = hits.current[next]
-    if (hit?.page) usePageNav.getState().requestJump(file.id, hit.page)
+    away.current = true
+    if (hit?.page) goTo(hit.page)
     setMatches({ hits: hits.current, current: next })
 
     useSearch.getState().report(file.id, {
       query: activeQuery.current,
       total: count,
       current: next + 1,
+      truncated: truncated.current,
+      away: true,
     })
-  }, [active, step, file.id])
+  }, [active, step, file.id, goTo])
 
   // A closed search bar clears its highlights with its count.
   const open = useSearch((s) => s.open)

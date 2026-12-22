@@ -9,7 +9,7 @@ import { getScroll, setScroll, setProgress, getAnchor, setAnchor } from '../stor
 import { usePageNav } from '../store/pageNav'
 import { useSearch } from '../store/search'
 import { useReaderSettings, type ReaderSettings } from '../store/readerSettings'
-import { useLook, useTheme, type Theme } from '../ui/theme'
+import { useTheme, type Theme } from '../ui/theme'
 import { useAppearance } from '../store/appearance'
 import { useReaderTap } from '../store/readerTap'
 import { lookPageColors, readingFontFamily } from '../looks/readingFonts'
@@ -83,51 +83,22 @@ type Payload = {
 }
 
 /**
- * The subset of reader settings the viewer needs, resolved against the theme.
- *
- * `lookFont` is non-null only while an optional look is active (TASKS3 L5):
- * then the page takes the redesign's reading palettes and the chosen reading
- * font. In Classic the colours below are computed exactly as before, and the
- * three look-only fields go out empty, which the viewer reads as "use your own".
+ * The subset of reader settings the viewer needs, with the page's colours.
+ * The same reading palettes and fonts in every look (AUDIT7 U5): Classic had
+ * its own, so a chosen page or font changed when the look did.
  */
-function viewerSettings(s: ReaderSettings, theme: Theme, lookFont: string | null = null) {
-  if (lookFont !== null) {
-    const p = lookPageColors(s.theme, theme.dark)
-    return {
-      fontSize: s.fontSize,
-      lineHeight: s.lineHeight,
-      margin: s.margin,
-      paper: p.page,
-      ink: p.ink,
-      fontFamily: lookFont,
-      link: p.link,
-      code: p.code,
-    }
+function viewerSettings(s: ReaderSettings, theme: Theme, fontFamily: string) {
+  const p = lookPageColors(s.theme, theme.dark)
+  return {
+    fontSize: s.fontSize,
+    lineHeight: s.lineHeight,
+    margin: s.margin,
+    paper: p.page,
+    ink: p.ink,
+    fontFamily,
+    link: p.link,
+    code: p.code,
   }
-  // Classic never offers mist or dusk, but one can be stored from a look.
-  const t = s.theme === 'mist' ? 'light' : s.theme === 'dusk' ? 'dark' : s.theme
-  s = { ...s, theme: t }
-  const paper =
-    s.theme === 'sepia'
-      ? '#f4ecd8'
-      : s.theme === 'black'
-        ? '#000000'
-        : s.theme === 'dark'
-          ? '#17171b'
-          : s.theme === 'light'
-            ? '#ffffff'
-            : theme.surface
-
-  const ink =
-    s.theme === 'sepia'
-      ? '#4a3f2f'
-      : s.theme === 'black' || s.theme === 'dark'
-        ? '#e8e8ee'
-        : s.theme === 'light'
-          ? '#14141a'
-          : theme.fg
-
-  return { fontSize: s.fontSize, lineHeight: s.lineHeight, margin: s.margin, paper, ink, fontFamily: '', link: '', code: '' }
 }
 
 /** The colours the viewer page takes from the app theme. */
@@ -236,6 +207,14 @@ function readCached(fileId: string, storedName: string): Prepared | undefined {
  */
 const MAX_RENDERER_RESTARTS = 1
 
+/**
+ * How long a page must have worked since the last death for the next one not to
+ * count as the second (AUDIT7 R11). The count used to last as long as the book
+ * was open, so an evening's reading with two unrelated deaths hours apart ended
+ * on the error screen. A document that is itself the cause dies again at once.
+ */
+const RESTART_FORGIVEN_MS = 60_000
+
 function allowOnlyBundledContent(req: { url: string }): boolean {
   return req.url === 'about:blank' || req.url.startsWith('data:')
 }
@@ -262,16 +241,13 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
   const readerTheme = useReaderSettings((s) => s.theme)
 
   /*
-   * The optional looks' reading font (TASKS3 L5). In Classic it is always the
-   * viewer's own, and nothing below sends anything new.
+   * The reading font (TASKS3 L5).
    *
    * `fontCss` is the loaded @font-face block: null until known, '' for "none".
    * The family is only named in the settings once its faces have arrived, so
    * a document never re-flows twice — once into a fallback, then into the font.
    */
-  const look = useLook()
-  const storedFont = useAppearance((s) => s.readingFont)
-  const readingFont = look === 'classic' ? 'default' : storedFont
+  const readingFont = useAppearance((s) => s.readingFont)
   const [fontCss, setFontCss] = useState<string | null>(readingFont === 'default' ? '' : null)
   useEffect(() => {
     if (readingFont === 'default') {
@@ -286,7 +262,7 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
       live = false
     }
   }, [readingFont])
-  const lookFont = look === 'classic' ? null : fontCss ? readingFontFamily(readingFont) : ''
+  const lookFont = fontCss ? readingFontFamily(readingFont) : ''
 
   /**
    * The cache hit this mount started from, if there was one.
@@ -326,16 +302,18 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
   /**
    * The payload embedded in the document, if this mount started warm.
    *
-   * Captured once, at mount, and never updated — it names the object that went
-   * into the HTML, so the push effect below can compare against it by identity
-   * and skip a redundant re-render of a document the viewer already has.
+   * Captured at mount — it names the object that went into the HTML, so the push
+   * effect below can compare against it by identity and skip a redundant
+   * re-render of a document the viewer already has. Dropped, never replaced, when
+   * the page has to be started again (`startAgain`): it holds the reading place
+   * from when the file was opened.
    *
    * Only a warm mount inlines. A cold one still gets an empty shell and the
    * message path, deliberately: the WebView can be constructing itself while
    * `prepareFile` runs, and rebuilding `source` when the parse lands would
    * throw that overlap away and reload the whole page.
    */
-  const inlinedPayload = useRef(payload).current
+  const [inlinedPayload, setInlinedPayload] = useState(payload)
 
   /**
    * Whether this renderer is the one on screen, readable from a callback.
@@ -358,20 +336,43 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
   const [retry, setRetry] = useState(0)
   /** A protected Word or Excel file waiting for its password (AUDIT5). */
   const [locked, setLocked] = useState<'open' | 'ask' | 'wrong'>('open')
-  const retryOpen = useCallback(() => {
-    rendererDeaths.current = 0
-    /*
-     * A fresh WebView must boot before anything is pushed to it (AUDIT6 A4).
-     * Left true from the old one, a payload that was ready first was posted to
-     * a page not yet listening, and its `boot` then changed nothing.
-     */
+
+  /**
+   * Replaces the page with a fresh one, which must boot before anything is pushed
+   * to it (AUDIT6 A4). Left true from the old one, a payload that was ready first
+   * was posted to a page not yet listening, and its `boot` then changed nothing.
+   *
+   * The fresh page gets the document by message, at the place saved now. Its HTML
+   * could carry the document as it did at mount, but that copy also carries the
+   * place from then, so a page that died after an hour's reading went back to
+   * where the hour began (AUDIT7 R11).
+   */
+  const startAgain = useCallback(() => {
     viewerCurrentRef.current = false
+    inlineUntouchedRef.current = false
     setBooted(false)
     setRendered(false)
-    setError(null)
+    setInlinedPayload(null)
+    const source = sourceRef.current
+    setPayload(
+      (p) =>
+        p && {
+          ...p,
+          scroll: getScroll(file.id),
+          anchor: getAnchor(file.id),
+          settings: settingsRef.current,
+          streaming: source ? hasMoreText(source) : p.streaming,
+        },
+    )
     setWebKey((k) => k + 1)
+  }, [file.id])
+
+  const retryOpen = useCallback(() => {
+    rendererDeaths.current = 0
+    startAgain()
+    setError(null)
     setRetry((n) => n + 1)
-  }, [])
+  }, [startAgain])
 
   /*
    * Readiness is two distinct states, not one.
@@ -1155,17 +1156,19 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
   useEffect(() => {
     if (!rendered || !searchRequest || !webRef.current) return
     webRef.current.postMessage(
-      JSON.stringify({ type: 'search', query: searchRequest.query }),
+      JSON.stringify({ type: 'search', query: searchRequest.query, closed: searchRequest.closed }),
     )
   }, [rendered, searchRequest])
 
-  // Next/previous match. Nonce'd, so pressing next twice on a single-match
-  // document delivers twice rather than being deduplicated into one.
+  // Next/previous match, and back to where the reader was. Nonce'd, so pressing
+  // next twice on a single-match document delivers twice rather than being
+  // deduplicated into one; and each once, like the jumps above.
+  const sentStep = useRef(searchStep)
   useEffect(() => {
-    if (!rendered || !searchStep || !webRef.current) return
-    webRef.current.postMessage(
-      JSON.stringify({ type: searchStep.delta > 0 ? 'searchNext' : 'searchPrev' }),
-    )
+    if (!rendered || !searchStep || searchStep === sentStep.current || !webRef.current) return
+    sentStep.current = searchStep
+    const type = searchStep.delta === 0 ? 'searchBack' : searchStep.delta > 0 ? 'searchNext' : 'searchPrev'
+    webRef.current.postMessage(JSON.stringify({ type }))
   }, [rendered, searchStep])
 
   // Serve seek requests from the scrollbar. Nonce'd in the store, so dragging
@@ -1204,19 +1207,21 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
    * `injectJavaScript`/`postMessage` on it and the page stayed blank.
    *
    * So: stop everything that talks to it, re-seed delivery from the cached
-   * document, and mount a fresh WebView. It boots the same HTML (island
-   * included), the boot handshake pushes the payload if there was no island,
-   * and the drains re-run on `ready`. A second death shows the error view.
+   * document, and mount a fresh WebView. The boot handshake pushes the payload
+   * and the drains re-run on `ready`. A second death soon after shows the error
+   * view.
    */
   const [webKey, setWebKey] = useState(0)
   const rendererDeaths = useRef(0)
+  const lastDeath = useRef(0)
 
   const handleRenderProcessGone = useCallback(() => {
+    const at = Date.now()
+    if (at - lastDeath.current > RESTART_FORGIVEN_MS) rendererDeaths.current = 0
+    lastDeath.current = at
     rendererDeaths.current += 1
 
-    viewerCurrentRef.current = false
-    setBooted(false)
-    setRendered(false)
+    startAgain()
 
     if (rendererDeaths.current > MAX_RENDERER_RESTARTS) {
       setError('The page renderer stopped working while showing this file.')
@@ -1230,10 +1235,7 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
       loadRestRef.current = source.loadRest ?? null
       streamImagesRef.current = source.streamImages ?? null
     }
-    // The fresh view starts from the same HTML, island and all.
-    inlineUntouchedRef.current = inlinedPayload !== null
-    setWebKey((k) => k + 1)
-  }, [inlinedPayload])
+  }, [startAgain])
 
   const handleMessage = useCallback(
     (e: WebViewMessageEvent) => {
@@ -1319,6 +1321,9 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
           total: msg.total ?? 0,
           current: msg.current ?? 0,
           truncated: msg.truncated,
+          pending: msg.pending,
+          away: msg.away,
+          failed: msg.failed,
         })
       } else if (msg.type === 'warn') {
         // A partial failure — one image, one batch. The document is still on

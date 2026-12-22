@@ -68,8 +68,8 @@ export const PALETTES: Record<ThemeName, Palette> = Object.fromEntries(
 ) as Record<ThemeName, Palette>
 
 /**
- * FOLIO's two palettes — the Apple-style look trialled behind its own switch
- * (Library ⋯ → Folio look).
+ * FOLIO's two palettes — the Apple-style look, and the default one
+ * (Library ⋯ → Appearance).
  *
  * Kept out of `THEME_NAMES` on purpose: Folio follows the phone between exactly
  * these two, so they must not appear on the Appearance screen's colour rows,

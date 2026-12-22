@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated'
 
@@ -6,11 +7,16 @@ import { badgeOf } from '../storage/formats'
 import type { FileEntry } from '../types'
 import type { Theme } from '../ui/theme'
 import { Duration, Ease, layoutTransition } from '../ui/motion'
-import { useLookFonts } from '../looks/registry'
+import { ext, groupTint } from '../looks/skin'
+import { useKit } from '../looks/kit'
+import { titleOf } from '../looks/text'
+import { useFileCount, useGroupsSorted } from '../store/selectors'
+import { count } from '../ui/plural'
 import { GlyphIcon } from './GlyphIcon'
+import { StepButton } from './StepButton'
 
 /**
- * Find a file by name, anywhere in the library.
+ * Find a file by name, anywhere in the library. One for every look.
  *
  * ## Why this exists
  *
@@ -22,16 +28,15 @@ import { GlyphIcon } from './GlyphIcon'
  * The index is already SQLite, so this costs one FTS5 virtual table and answers
  * from an index rather than scanning. See `storage/db.ts`.
  *
- * ## Why results are a flat list, not a board
+ * ## Why results are a list, not a board
  *
  * The board's whole meaning is the 2-D arrangement: a row is a group, and
- * horizontal position is reading order within it. Search results have neither
- * property — they are ranked by relevance and span every group — so drawing
- * them as rows would imply a structure that is not there. A list says "these
- * matched", which is what happened.
+ * horizontal position is reading order within it. Search results are ranked by
+ * relevance, so drawing them as rows would imply an order that is not there.
  *
- * Each row names its group, because "which group is this in" is the question a
- * search result most often raises next.
+ * They are listed under their group's name, best match first, because "which
+ * group is this in" is the question a search result most often raises next.
+ * Classic's own list did not say (AUDIT7 A2).
  */
 
 export interface LibrarySearchProps {
@@ -56,10 +61,11 @@ export function LibrarySearch({
   onShowMore,
   onOpenFile,
 }: LibrarySearchProps) {
-  // An optional look's type (TASKS3); null in Classic.
-  const fonts = useLookFonts()
+  const { fonts, kit, corner } = useKit()
+  const groups = useGroupsSorted()
+  const fileCount = useFileCount()
   const searching = query.trim().length > 0
-  const shown = results.files.slice(0, limit)
+  const shown = useMemo(() => results.files.slice(0, limit), [results.files, limit])
 
   /*
    * Counted against the *database* total, not against the rows in hand.
@@ -71,25 +77,55 @@ export function LibrarySearch({
    */
   const extra = results.total - shown.length
 
+  // In order of first appearance, so the best match still leads.
+  const sections = useMemo(() => {
+    const byGroup = new Map<string, FileEntry[]>()
+    for (const file of shown) {
+      const list = byGroup.get(file.groupId)
+      if (list) list.push(file)
+      else byGroup.set(file.groupId, [file])
+    }
+    return [...byGroup.entries()]
+  }, [shown])
+
+  /*
+   * How many groups, only when every match is on screen (AUDIT7 B4). It counted
+   * the groups of the rows shown beside the total of all of them, so "214 files
+   * in 2 groups" was the first page's groups against the whole library's files.
+   */
+  const found = count(results.total, 'file') + (extra <= 0 && sections.length > 1 ? ` in ${sections.length} groups` : '')
+
+  const term = query.trim().split(/\s+/)[0]?.toLowerCase() ?? ''
+  const highlight = (title: string) => {
+    const at = term ? title.toLowerCase().indexOf(term) : -1
+    if (at < 0) return title
+    return (
+      <>
+        {title.slice(0, at)}
+        <Text style={{ color: theme.accent }}>{title.slice(at, at + term.length)}</Text>
+        {title.slice(at + term.length)}
+      </>
+    )
+  }
+
   return (
     <View style={styles.wrap}>
-      <View style={[styles.field, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}>
-        <GlyphIcon name="search" glyph="⌕" color={theme.fgFaint} size={18} glyphStyle={styles.glyph} />
+      <View style={[styles.field, kit.field(theme), searching && { borderColor: theme.accent }]}>
+        <GlyphIcon name="search" glyph="⌕" color={theme.fgFaint} size={18} />
         <TextInput
           value={query}
           onChangeText={onQueryChange}
-          placeholder="Search your library"
+          placeholder={`Search ${count(fileCount, 'file')}`}
           placeholderTextColor={theme.fgFaint}
-          style={[styles.input, { color: theme.fg }, fonts?.body]}
+          accessibilityLabel="Search your library"
+          style={[styles.input, { color: theme.fg }, fonts.body]}
           autoCorrect={false}
           autoCapitalize="none"
           returnKeyType="search"
           selectionColor={theme.accent}
         />
         {searching && (
-          <Pressable onPress={() => onQueryChange('')} hitSlop={10}>
-            <Text style={[styles.clear, { color: theme.fgDim }]}>✕</Text>
-          </Pressable>
+          <StepButton theme={theme} icon="x" glyph="✕" size={18} label="Clear search" onPress={() => onQueryChange('')} />
         )}
       </View>
 
@@ -97,14 +133,20 @@ export function LibrarySearch({
         <Animated.View
           entering={FadeIn.duration(Duration.fast).easing(Ease.enter)}
           exiting={FadeOut.duration(Duration.fast).easing(Ease.exit)}
-          style={[styles.results, { backgroundColor: theme.surface, borderColor: theme.border }]}
+          style={[styles.results, kit.panel(theme), { borderColor: theme.border }]}
         >
-          {shown.length === 0 ? (
-            <Text style={[styles.empty, { color: theme.fgFaint }, fonts?.body]}>No files match</Text>
-          ) : (
-            shown.map((file) => {
-              const badge = badgeOf(file.storedName)
-              return (
+          <Text style={[styles.found, { color: theme.fgDim }, fonts.meta]} accessibilityLiveRegion="polite">
+            {shown.length === 0 ? 'No files match' : found}
+          </Text>
+          {sections.map(([groupId, files]) => (
+            <Animated.View key={groupId} layout={layoutTransition()}>
+              <View style={styles.group}>
+                {ext(theme) && <View style={[styles.dot, { backgroundColor: groupTint(theme, groupId) }]} />}
+                <Text numberOfLines={1} style={[styles.groupName, { color: theme.fgDim }, fonts.medium]} accessibilityRole="header">
+                  {groups.find((g) => g.id === groupId)?.title ?? ''}
+                </Text>
+              </View>
+              {files.map((file) => (
                 <AnimatedPressable
                   key={file.id}
                   /*
@@ -123,26 +165,33 @@ export function LibrarySearch({
                   exiting={FadeOut.duration(Duration.instant).easing(Ease.exit)}
                   layout={layoutTransition()}
                   onPress={() => onOpenFile(file)}
-                  android_ripple={{ color: theme.border }}
+                  android_ripple={{ color: kit.press(theme) }}
+                  accessibilityRole="button"
                   style={styles.row}
                 >
                   {/*
-                    The format badge rather than a thumbnail: a result row is
-                    scanned, not browsed, and a 320px cover would make the list
-                    a second board — which is exactly what it should not be.
+                    The format rather than a thumbnail: a result row is scanned,
+                    not browsed, and a 320px cover would make the list a second
+                    board — which is exactly what it should not be.
                   */}
-                  <View style={[styles.badge, { backgroundColor: badge.color }]}>
-                    <Text style={styles.badgeText} numberOfLines={1}>
-                      {badge.label}
+                  <View style={[styles.format, { backgroundColor: kit.tile(theme), borderRadius: Math.min(corner, 8) }]}>
+                    <Text style={[styles.formatText, { color: theme.fgDim }, fonts.metaStrong]} numberOfLines={1}>
+                      {badgeOf(file.storedName).label}
                     </Text>
                   </View>
-                  <Text style={[styles.name, { color: theme.fg }, fonts?.body]} numberOfLines={1}>
-                    {file.name}
-                  </Text>
+                  <View style={styles.names}>
+                    <Text style={[styles.title, { color: theme.fg }, fonts.body]} numberOfLines={1}>
+                      {highlight(titleOf(file))}
+                    </Text>
+                    {/* The query matches the file's real name, so the row shows what matched. */}
+                    <Text style={[styles.fileName, { color: theme.fgDim }, fonts.meta]} numberOfLines={1}>
+                      {file.name}
+                    </Text>
+                  </View>
                 </AnimatedPressable>
-              )
-            })
-          )}
+              ))}
+            </Animated.View>
+          ))}
 
           {extra > 0 && (
             /*
@@ -151,8 +200,8 @@ export function LibrarySearch({
               a count with no way past it is a third: the user is told the file
               exists and given no route to it.
             */
-            <Pressable onPress={onShowMore} android_ripple={{ color: theme.border }}>
-              <Text style={[styles.more, { color: theme.accent }]}>
+            <Pressable onPress={onShowMore} android_ripple={{ color: kit.press(theme) }} accessibilityRole="button" style={styles.more}>
+              <Text style={[styles.moreText, { color: theme.accent }, fonts.medium]}>
                 Showing {shown.length} of {results.total} — show more
               </Text>
             </Pressable>
@@ -165,22 +214,19 @@ export function LibrarySearch({
 
 const styles = StyleSheet.create({
   wrap: { marginTop: 12, gap: 8 },
-  field: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    borderWidth: 1,
-  },
-  glyph: { fontSize: 16 },
-  input: { flex: 1, fontSize: 15, paddingVertical: 9 },
-  clear: { fontSize: 14, fontWeight: '600' },
-  results: { borderRadius: 10, borderWidth: 1, overflow: 'hidden' },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10 },
-  badge: { minWidth: 42, paddingHorizontal: 6, paddingVertical: 3, borderRadius: 5, alignItems: 'center' },
-  badgeText: { color: '#fff', fontSize: 10, fontWeight: '700' },
-  name: { flex: 1, fontSize: 14 },
-  empty: { fontSize: 13, padding: 14, textAlign: 'center' },
-  more: { fontSize: 12, paddingHorizontal: 12, paddingBottom: 10, paddingTop: 2 },
+  field: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 48, paddingLeft: 14, borderWidth: 1 },
+  input: { flex: 1, fontSize: 15, minHeight: 48, paddingVertical: 0 },
+  results: { borderWidth: StyleSheet.hairlineWidth, paddingBottom: 4 },
+  found: { fontSize: 13, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 4, fontVariant: ['tabular-nums'] },
+  group: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingTop: 10, paddingBottom: 4 },
+  dot: { width: 8, height: 8, borderRadius: 2 },
+  groupName: { fontSize: 13, flexShrink: 1 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, minHeight: 54, paddingVertical: 6 },
+  format: { minWidth: 48, height: 34, paddingHorizontal: 5, alignItems: 'center', justifyContent: 'center' },
+  formatText: { fontSize: 12 },
+  names: { flex: 1, minWidth: 0, gap: 1 },
+  title: { fontSize: 15 },
+  fileName: { fontSize: 12 },
+  more: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 14 },
+  moreText: { fontSize: 14 },
 })

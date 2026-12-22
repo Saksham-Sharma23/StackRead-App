@@ -500,7 +500,7 @@ test('the row still uses a plain ScrollView', () => {
    * window exists so that decision can stand at large row sizes — it must not
    * quietly become the thing it was avoiding.
    */
-  assert.ok(src.includes('<ScrollView'), 'the row must stay a plain ScrollView')
+  assert.ok(src.includes('<Animated.ScrollView'), 'the row must stay a plain ScrollView')
 
   // Matched as JSX, not as prose: the docstring legitimately mentions the
   // FlatList on the vertical axis while explaining why this row is not one.

@@ -14,6 +14,8 @@ import { TocSheet } from '../components/TocSheet'
 import { PdfTextSheet } from '../components/PdfTextSheet'
 import { fileUri } from '../storage/paths'
 import { CLASSIC_READER } from '../looks/classicReader'
+import { READER_TOP_H } from '../looks/readerTitle'
+import { DisplaySheet, GroupSheet, JumpSheet } from '../looks/sheets'
 import { PopoverMenu, type MenuItem } from '../components/PopoverMenu'
 import { usePageNav } from '../store/pageNav'
 import { useSearch } from '../store/search'
@@ -31,6 +33,8 @@ import { TextPromptSheet } from '../components/TextPromptSheet'
 import { useReaderTap } from '../store/readerTap'
 import { Spring } from '../ui/motion'
 import { useFullscreen } from '../ui/useFullscreen'
+import { useScreenReader } from '../ui/useScreenReader'
+import { takeDocumentTitles } from '../store/documentTitles'
 import { loadIconsNow } from '../ui/icons'
 
 /**
@@ -56,16 +60,6 @@ interface Props {
  * this one would have had to be added to each of them by hand.
  */
 type Sheet = 'none' | 'file' | 'group' | 'toc' | 'display' | 'menu' | 'look' | 'text' | 'goto'
-
-/**
- * Height of the top bar's content, below the status-bar inset.
- *
- * `8` top padding + `34` control + `10` bottom padding. Named because three
- * things must agree on it — the bar itself, the search bar that opens beneath
- * it, and the overflow menu that drops from it — and it was previously written
- * as a bare `52` at one of those sites with nothing tying it to the other two.
- */
-const TOP_BAR_H = 52
 
 /*
  * The reader is a lazy chunk, loaded when a file opens — so the icon set can
@@ -97,7 +91,6 @@ const KEEP_AWAKE_TAG = 'stackread-reader'
 
 export function ReaderScreen({ initialFile, onClose }: Props) {
   const theme = useTheme()
-  /** The optional look's chrome (TASKS3); undefined in Classic. */
   const skin = useSkin()
   /** Every chrome slot, from the look or from Classic's own skin (AUDIT5 E3). */
   const slots = skin ?? CLASSIC_READER
@@ -130,7 +123,7 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
 
   const [sheet, setSheet] = useState<Sheet>('none')
   const [seeking, setSeeking] = useState(false)
-  const [chromeVisible, setChromeVisible] = useState(true)
+  const [chromeShown, setChromeShown] = useState(true)
   const chrome = useSharedValue(1)
 
   /*
@@ -151,9 +144,15 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
    * dedicated button would mean two ways to hide overlapping things and four
    * combined states to reason about, three of which nobody wants.
    *
+   * With a screen reader on, the bars stay (AUDIT7 U10): once hidden, Back and
+   * the menu can be neither found nor heard, and the tap that brings them back
+   * belongs to the screen reader.
+   *
    * Sheets are the exception. While one is open the system bars must come back,
    * or the sheet sits under the navigation bar where it cannot be dismissed.
    */
+  const screenReader = useScreenReader()
+  const chromeVisible = chromeShown || screenReader
   const immersive = !chromeVisible && sheet === 'none'
   useFullscreen(immersive)
 
@@ -201,7 +200,8 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
     () => () => {
       // The file on screen as the reader closes was read until now.
       if (previousId.current) openedAt.current[previousId.current] = Date.now()
-      useLibrary.getState().markOpened(openedAt.current)
+      // With the titles the documents gave themselves, for the same single write.
+      useLibrary.getState().markOpened(openedAt.current, takeDocumentTitles())
     },
     [],
   )
@@ -350,7 +350,7 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
         }
       }
     }
-    setChromeVisible((v) => !v)
+    setChromeShown((v) => !v)
   }, [])
 
   const toggleChrome = useCallback((x?: number, y?: number) => {
@@ -374,7 +374,7 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
    * Three conditions gate it, and each rules out a case where hiding would be
    * actively wrong:
    *
-   *  - `chromeVisible` — nothing to hide otherwise, and re-running the timer on
+   *  - `chromeShown` — nothing to hide otherwise, and re-running the timer on
    *    every tick would keep rescheduling itself.
    *  - `sheet === 'none' && !searchOpen` — a sheet or the search bar is the user
    *    mid-task. `immersive` already excludes sheets for the same reason.
@@ -394,11 +394,11 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
    * images.
    */
   useEffect(() => {
-    if (!chromeVisible || sheet !== 'none' || searchOpen || seeking || !documentLive) return
+    if (!chromeShown || screenReader || sheet !== 'none' || searchOpen || seeking || !documentLive) return
 
-    const t = setTimeout(() => setChromeVisible(false), CHROME_IDLE_MS)
+    const t = setTimeout(() => setChromeShown(false), CHROME_IDLE_MS)
     return () => clearTimeout(t)
-  }, [chromeVisible, sheet, searchOpen, seeking, documentLive])
+  }, [chromeShown, screenReader, sheet, searchOpen, seeking, documentLive])
 
   // Drive the animation from an effect, never from inside a setState updater —
   // React may re-run an updater during render, and writing a shared value there
@@ -566,12 +566,6 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
         />
       </View>
 
-      {/*
-        An optional look (TASKS3) draws its own top and bottom chrome: a
-        breadcrumb instead of the two dropdowns, and its own position bar
-        instead of the dots. Same sheets, same callbacks. Classic falls through
-        to the original bars below, unchanged.
-      */}
       {/* One slot, whichever look draws it: Classic is a skin too (AUDIT5 E3). */}
       <Animated.View pointerEvents={chromeVisible ? 'auto' : 'none'} style={[styles.lookTop, chromeStyle]}>
         <slots.ReaderTop
@@ -602,7 +596,7 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
         <SearchBar
           fileId={current.id}
           theme={theme}
-          topOffset={insets.top + (skin?.readerTopHeight ?? TOP_BAR_H)}
+          topOffset={insets.top + (skin?.readerTopHeight ?? READER_TOP_H)}
           /*
            * PDF search now runs on the pdfium text engine already in the build,
            * so the only remaining unsupported case is a build whose native
@@ -637,7 +631,7 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
         />
       </Animated.View>
 
-      <slots.JumpSheet
+      <JumpSheet
         visible={sheet === 'file'}
         theme={theme}
         files={files}
@@ -647,7 +641,7 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
         onPick={setIndex}
         onClose={() => setSheet('none')}
       />
-      <slots.GroupSheet
+      <GroupSheet
         visible={sheet === 'group'}
         theme={theme}
         groups={groups}
@@ -694,7 +688,7 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
         onClose={() => setSheet('none')}
       />
 
-      <slots.DisplaySheet visible={sheet === 'display'} theme={theme} onClose={() => setSheet('none')} />
+      <DisplaySheet visible={sheet === 'display'} theme={theme} onClose={() => setSheet('none')} />
 
       {/*
         Anchored under the `⋯` button rather than presented as a sheet: these are
@@ -702,8 +696,8 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
         consequential than they are.
 
         `right` matches the bar's own `paddingHorizontal`, so the card's edge
-        lines up with the button's, and `top` clears the bar via the same
-        constant the bar is built from.
+        lines up with the button's, and `top` clears the bar via the height
+        the bar itself is built from.
       */}
       {/* The same Appearance screen as the board's ⋯ sheet, over the document. */}
       <AppearanceScreen visible={sheet === 'look'} onClose={() => setSheet('none')} />
@@ -712,7 +706,7 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
         visible={sheet === 'menu'}
         items={menuItems}
         theme={theme}
-        top={insets.top + (skin?.readerTopHeight ?? TOP_BAR_H)}
+        top={insets.top + (skin?.readerTopHeight ?? READER_TOP_H)}
         right={10}
         onClose={() => setSheet('none')}
       />

@@ -5,7 +5,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   View,
   useColorScheme,
@@ -21,11 +20,16 @@ import { Duration, Ease } from '../ui/motion'
 import { usePressAnimation } from '../ui/usePressAnimation'
 import { loadIconsNow } from '../ui/icons'
 import { GlyphIcon } from '../components/GlyphIcon'
-import { LOOK_CHOICES, chooseLook, setFolioMode, skinFor, useLookFonts, useSkin } from '../looks/registry'
+import { StatusBar } from 'expo-status-bar'
+import { StepButton } from '../components/StepButton'
+import { Toggle } from '../components/Toggle'
+import { LOOK_CHOICES, chooseLook, setMode, skinFor } from '../looks/registry'
+import { useKit } from '../looks/kit'
+import { CLASSIC_CORNER, CLASSIC_FONTS } from '../looks/makeKit'
 import {
-  folioIsDark,
   folioTheme,
   isLookLocked,
+  modeIsDark,
   paletteTheme,
   previewTheme,
   type FolioMode,
@@ -50,10 +54,9 @@ import { face, type LookFonts } from '../looks/skin'
  *    one; every one of the eight app themes is offered as a swatch.
  *  - **Reading font** — the five reading faces, each named in its own type.
  *
- * Folio (the default) has its own colours in light and dark, so its Colours
- * section is just Automatic / Light / Dark. Classic keeps its own light/dark
- * colours and the reader's own font, and the screen says so instead of
- * offering controls that would do nothing.
+ * Folio (the default) and Classic have their own colours in light and dark, so
+ * their Colours section is just Automatic / Light / Dark. The reading font is
+ * for every look (AUDIT7 U5).
  *
  * ## Pro
  *
@@ -74,8 +77,7 @@ const FONT_SAMPLE = 'The quick brown fox jumps over the lazy dog.'
 
 export function AppearanceScreen({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const theme = useTheme()
-  const fonts = useLookFonts()
-  const corner = useSkin()?.corner ?? 12
+  const { fonts, kit } = useKit()
   const insets = useSafeAreaInsets()
   const systemDark = useColorScheme() === 'dark'
 
@@ -116,29 +118,23 @@ export function AppearanceScreen({ visible, onClose }: { visible: boolean; onClo
     set('readingFont', font)
   }
 
-  const pickMode = (mode: FolioMode) => {
-    if (mode === stored.folioMode) return
-    void Haptics.selectionAsync()
-    setFolioMode(mode)
-  }
+  const look = stored.look
+  const mode = look === 'folio' ? stored.folioMode : look === 'classic' ? stored.classicMode : null
 
-  const classic = stored.look === 'classic'
-  const folio = stored.look === 'folio'
+  const pickMode = (next: FolioMode) => {
+    if (next === mode || (look !== 'folio' && look !== 'classic')) return
+    void Haptics.selectionAsync()
+    setMode(look, next)
+  }
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent>
+      {/* Over a document this takes the clock from the reader's bars, and gives it back. */}
+      {visible ? <StatusBar style={theme.dark ? 'light' : 'dark'} /> : null}
       <View style={[styles.root, { backgroundColor: theme.bg, paddingTop: insets.top }]}>
         <View style={styles.bar}>
-          <Pressable
-            onPress={onClose}
-            hitSlop={12}
-            accessibilityRole="button"
-            accessibilityLabel="Back"
-            style={styles.back}
-          >
-            <GlyphIcon name="back" glyph="‹" color={theme.fg} size={26} />
-          </Pressable>
-          <Text style={[styles.barTitle, { color: theme.fg }, fonts?.title]}>Appearance</Text>
+          <StepButton theme={theme} icon="back" glyph="‹" size={24} label="Back" onPress={onClose} />
+          <Text style={[styles.barTitle, { color: theme.fg }, fonts.title]}>Appearance</Text>
         </View>
 
         <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}>
@@ -151,8 +147,7 @@ export function AppearanceScreen({ visible, onClose }: { visible: boolean; onClo
                 look={choice.look}
                 label={choice.label}
                 themeName={previewTheme(choice.look, stored, systemDark, choice)}
-                systemDark={systemDark}
-                folioDark={folioIsDark(stored.folioMode, systemDark)}
+                ownDark={modeIsDark(choice.look === 'classic' ? stored.classicMode : stored.folioMode, systemDark)}
                 fonts={fonts}
                 selected={choice.look === stored.look}
                 locked={isLookLocked(choice.look, isPro)}
@@ -164,30 +159,19 @@ export function AppearanceScreen({ visible, onClose }: { visible: boolean; onClo
 
           {/* -------------------------------------------------------- colours */}
           <SectionTitle theme={theme} fonts={fonts} title="Colours" />
-          {classic ? (
-            <Note theme={theme} fonts={fonts}>
-              Classic follows your phone’s light and dark setting. Pick another look to choose its colours.
-            </Note>
-          ) : folio ? (
+          {mode !== null ? (
             <Animated.View entering={FadeIn.duration(Duration.medium).easing(Ease.enter)}>
-              <ModeRow theme={theme} fonts={fonts} corner={corner} mode={stored.folioMode} systemDark={systemDark} onPick={pickMode} />
+              <ModeRow theme={theme} mode={mode} systemDark={systemDark} onPick={pickMode} />
             </Animated.View>
           ) : (
             <Animated.View entering={FadeIn.duration(Duration.medium).easing(Ease.enter)}>
-              <View style={[styles.toggleRow, { borderColor: theme.border }]}>
-                <View style={styles.toggleText}>
-                  <Text style={[styles.rowLabel, { color: theme.fg }, fonts?.body]}>Match phone light / dark</Text>
-                  <Text style={[styles.rowDetail, { color: theme.fgFaint }, fonts?.meta]}>
-                    Switches between two themes with your phone
-                  </Text>
-                </View>
-                <Switch
-                  value={stored.followSystem}
-                  onValueChange={(on) => set('followSystem', on)}
-                  trackColor={{ true: theme.accent, false: theme.border }}
-                  thumbColor="#ffffff"
-                />
-              </View>
+              <SwitchRow
+                theme={theme}
+                label="Match phone light / dark"
+                detail="Switches between two themes with your phone"
+                on={stored.followSystem}
+                onChange={(on) => set('followSystem', on)}
+              />
 
               {stored.followSystem ? (
                 <>
@@ -223,12 +207,7 @@ export function AppearanceScreen({ visible, onClose }: { visible: boolean; onClo
 
           {/* --------------------------------------------------- reading font */}
           <SectionTitle theme={theme} fonts={fonts} title="Reading font" detail="For books and documents" />
-          {classic ? (
-            <Note theme={theme} fonts={fonts}>
-              Classic reads in each book’s own typeface. Pick another look to choose a reading font.
-            </Note>
-          ) : (
-            <View style={[styles.fontList, { borderColor: theme.border }]}>
+            <View style={[styles.fontList, kit.panel(theme)]}>
               {READING_FONT_CHOICES.map((choice) => (
                 <FontRow
                   key={choice.font}
@@ -241,28 +220,22 @@ export function AppearanceScreen({ visible, onClose }: { visible: boolean; onClo
                 />
               ))}
             </View>
-          )}
 
           {/* --------------------------------------------- developer Pro switch */}
           {__DEV__ ? (
             <>
               <SectionTitle theme={theme} fonts={fonts} title="Developer" />
-              <View style={[styles.toggleRow, { borderColor: theme.border }]}>
-                <View style={styles.toggleText}>
-                  <Text style={[styles.rowLabel, { color: theme.fg }, fonts?.body]}>Pro (development builds only)</Text>
-                  <Text style={[styles.rowDetail, { color: theme.fgFaint }, fonts?.meta]}>
-                    {PAYWALL_ENABLED
-                      ? 'Unlocks the looks without a purchase'
-                      : 'The paywall is off, so every look is open either way'}
-                  </Text>
-                </View>
-                <Switch
-                  value={devPro}
-                  onValueChange={setDevPro}
-                  trackColor={{ true: theme.accent, false: theme.border }}
-                  thumbColor="#ffffff"
-                />
-              </View>
+              <SwitchRow
+                theme={theme}
+                label="Pro (development builds only)"
+                detail={
+                  PAYWALL_ENABLED
+                    ? 'Unlocks the looks without a purchase'
+                    : 'The paywall is off, so every look is open either way'
+                }
+                on={devPro}
+                onChange={setDevPro}
+              />
             </>
           ) : null}
         </ScrollView>
@@ -275,17 +248,47 @@ export default AppearanceScreen
 
 /* ------------------------------------------------------------------ parts */
 
-function SectionTitle({ theme, fonts, title, detail }: { theme: Theme; fonts: LookFonts | null; title: string; detail?: string }) {
+function SectionTitle({ theme, fonts, title, detail }: { theme: Theme; fonts: LookFonts; title: string; detail?: string }) {
   return (
     <View style={styles.section}>
-      <Text style={[styles.sectionTitle, { color: theme.fg }, fonts?.title]}>{title}</Text>
-      {detail ? <Text style={[styles.sectionDetail, { color: theme.fgFaint }, fonts?.meta]}>{detail}</Text> : null}
+      <Text style={[styles.sectionTitle, { color: theme.fg }, fonts.title]}>{title}</Text>
+      {detail ? <Text style={[styles.sectionDetail, { color: theme.fgDim }, fonts.meta]}>{detail}</Text> : null}
     </View>
   )
 }
 
-function Note({ theme, fonts, children }: { theme: Theme; fonts: LookFonts | null; children: string }) {
-  return <Text style={[styles.note, { color: theme.fgDim }, fonts?.body]}>{children}</Text>
+/** A setting that is on or off. The whole row is the switch, for a thumb and for TalkBack. */
+function SwitchRow({
+  theme,
+  label,
+  detail,
+  on,
+  onChange,
+}: {
+  theme: Theme
+  label: string
+  detail: string
+  on: boolean
+  onChange: (on: boolean) => void
+}) {
+  const { fonts, kit } = useKit()
+  return (
+    <View style={[styles.switchPanel, kit.panel(theme)]}>
+      <Pressable
+        onPress={() => onChange(!on)}
+        android_ripple={{ color: kit.press(theme) }}
+        accessibilityRole="switch"
+        accessibilityState={{ checked: on }}
+        style={styles.switchRow}
+      >
+        <View style={styles.toggleText}>
+          <Text style={[styles.rowLabel, { color: theme.fg }, fonts.body]}>{label}</Text>
+          <Text style={[styles.rowDetail, { color: theme.fgDim }, fonts.meta]}>{detail}</Text>
+        </View>
+        <Toggle on={on} theme={theme} />
+      </Pressable>
+    </View>
+  )
 }
 
 /**
@@ -298,8 +301,7 @@ const LookTile = memo(function LookTile({
   look,
   label,
   themeName,
-  systemDark,
-  folioDark,
+  ownDark,
   fonts,
   selected,
   locked,
@@ -309,11 +311,10 @@ const LookTile = memo(function LookTile({
   look: Look
   label: string
   themeName: ThemeName | null
-  systemDark: boolean
-  /** What Folio draws in its current mode, so its tile shows exactly that. */
-  folioDark: boolean
+  /** What Folio or Classic draws in its own mode, so its tile shows exactly that. */
+  ownDark: boolean
   /** The screen's type (the look in use), for the label under the tile. */
-  fonts: LookFonts | null
+  fonts: LookFonts
   selected: boolean
   locked: boolean
   theme: Theme
@@ -324,8 +325,8 @@ const LookTile = memo(function LookTile({
   const tileTheme = themeName
     ? paletteTheme(themeName)
     : look === 'folio'
-      ? folioTheme(folioDark)
-      : systemDark
+      ? folioTheme(ownDark)
+      : ownDark
         ? CLASSIC_THEMES.dark
         : CLASSIC_THEMES.light
 
@@ -344,31 +345,31 @@ const LookTile = memo(function LookTile({
           { borderColor: selected ? theme.accent : theme.border, borderWidth: selected ? 2 : StyleSheet.hairlineWidth },
         ]}
       >
-        <MiniBoard theme={tileTheme} fonts={skin?.fonts ?? null} corner={skin?.corner ?? 14} />
+        <MiniBoard theme={tileTheme} fonts={skin?.fonts ?? CLASSIC_FONTS} corner={skin?.corner ?? CLASSIC_CORNER} />
         {locked ? (
-          <View style={[styles.lock, { backgroundColor: theme.overlay }]}>
-            <Text style={[styles.lockText, fonts?.metaStrong]}>PRO</Text>
+          <View style={[styles.lock, { backgroundColor: 'rgba(0,0,0,0.72)' }]}>
+            <Text style={[styles.lockText, fonts.metaStrong]}>PRO</Text>
           </View>
         ) : null}
       </View>
       <View style={styles.tileLabelRow}>
         {selected ? <GlyphIcon name="check" color={theme.accent} size={16} /> : null}
-        <Text style={[styles.tileLabel, { color: selected ? theme.fg : theme.fgDim }, fonts?.strong]}>{label}</Text>
+        <Text style={[styles.tileLabel, { color: selected ? theme.fg : theme.fgDim }, fonts.strong]}>{label}</Text>
       </View>
-      <Text style={[styles.tileTheme, { color: theme.fgFaint }, fonts?.meta]}>{themeName ?? 'Light & dark'}</Text>
+      <Text style={[styles.tileTheme, { color: theme.fgDim }, fonts.meta]}>{themeName ?? 'Light & dark'}</Text>
     </AnimatedPressable>
   )
 })
 
 /** A board in miniature: wordmark, then two groups of three cards with progress. */
-function MiniBoard({ theme, fonts, corner }: { theme: Theme; fonts: LookFonts | null; corner: number }) {
+function MiniBoard({ theme, fonts, corner }: { theme: Theme; fonts: LookFonts; corner: number }) {
   const groups = (theme as LookTheme).ext?.groups
   const tint = (i: number) => (groups ? groups[i % groups.length] : theme.accent)
   const radius = Math.max(2, Math.round(corner / 2.5))
 
   return (
     <View style={[styles.mini, { backgroundColor: theme.bg }]}>
-      <Text numberOfLines={1} style={[styles.miniTitle, { color: theme.fg }, fonts?.display, styles.miniTitleSize]}>
+      <Text numberOfLines={1} style={[styles.miniTitle, { color: theme.fg }, fonts.display, styles.miniTitleSize]}>
         StackRead
       </Text>
       {[0, 1].map((row) => (
@@ -411,12 +412,12 @@ function SwatchRow({
   /** Whether this is the theme on screen right now (the light or dark half). */
   active: boolean
   theme: Theme
-  fonts: LookFonts | null
+  fonts: LookFonts
   onPick: (name: ThemeName) => void
 }) {
   return (
     <View style={styles.swatchBlock}>
-      <Text style={[styles.swatchLabel, { color: theme.fgDim }, fonts?.meta]}>
+      <Text style={[styles.swatchLabel, { color: theme.fgDim }, fonts.meta]}>
         {label}
         {active && label !== 'Theme' ? '  · now' : ''}
       </Text>
@@ -439,7 +440,7 @@ function SwatchRow({
                   <View style={[styles.swatchDot, { backgroundColor: p.accent }]} />
                 </View>
               </View>
-              <Text style={[styles.swatchName, { color: selected ? theme.fg : theme.fgFaint }, fonts?.meta]}>{name}</Text>
+              <Text style={[styles.swatchName, { color: selected ? theme.fg : theme.fgDim }, fonts.meta]}>{name}</Text>
             </Pressable>
           )
         })}
@@ -448,7 +449,7 @@ function SwatchRow({
   )
 }
 
-/** Folio's Automatic / Light / Dark, as one segmented control. */
+/** Automatic / Light / Dark, as one segmented control, for Folio and Classic. */
 const MODES: { mode: FolioMode; label: string }[] = [
   { mode: 'system', label: 'Automatic' },
   { mode: 'light', label: 'Light' },
@@ -457,19 +458,16 @@ const MODES: { mode: FolioMode; label: string }[] = [
 
 function ModeRow({
   theme,
-  fonts,
-  corner,
   mode,
   systemDark,
   onPick,
 }: {
   theme: Theme
-  fonts: LookFonts | null
-  corner: number
   mode: FolioMode
   systemDark: boolean
   onPick: (mode: FolioMode) => void
 }) {
+  const { fonts, corner } = useKit()
   return (
     <View style={styles.modeBlock}>
       <View style={[styles.segment, { backgroundColor: theme.surfaceAlt, borderRadius: corner }]} accessibilityRole="radiogroup">
@@ -487,12 +485,12 @@ function ModeRow({
                 sel && { backgroundColor: theme.surface, boxShadow: theme.dark ? undefined : '0px 1px 3px rgba(0,0,0,0.12)' },
               ]}
             >
-              <Text style={[styles.segmentText, { color: sel ? theme.fg : theme.fgDim }, sel ? fonts?.strong : fonts?.medium]}>{m.label}</Text>
+              <Text style={[styles.segmentText, { color: sel ? theme.fg : theme.fgDim }, sel ? fonts.strong : fonts.medium]}>{m.label}</Text>
             </Pressable>
           )
         })}
       </View>
-      <Text style={[styles.rowDetail, styles.modeDetail, { color: theme.fgFaint }, fonts?.meta]}>
+      <Text style={[styles.rowDetail, styles.modeDetail, { color: theme.fgDim }, fonts.meta]}>
         {mode === 'system' ? `Follows your phone — ${systemDark ? 'dark' : 'light'} now` : `Always ${mode}, whatever the phone is set to`}
       </Text>
     </View>
@@ -513,20 +511,20 @@ function FontRow({
   family?: string
   selected: boolean
   theme: Theme
-  fonts: LookFonts | null
+  fonts: LookFonts
   onPress: () => void
 }) {
   return (
     <Pressable
       onPress={onPress}
-      android_ripple={{ color: theme.surfaceAlt }}
+      android_ripple={{ color: theme.border }}
       accessibilityRole="button"
       accessibilityState={{ selected }}
       style={styles.fontRow}
     >
       <View style={styles.fontText}>
-        <Text style={[styles.fontName, { color: theme.fg }, family ? face(family) : fonts?.strong]}>{label}</Text>
-        <Text numberOfLines={1} style={[styles.fontSample, { color: theme.fgDim }, family ? face(family) : fonts?.body]}>
+        <Text style={[styles.fontName, { color: theme.fg }, family ? face(family) : fonts.strong]}>{label}</Text>
+        <Text numberOfLines={1} style={[styles.fontSample, { color: theme.fgDim }, family ? face(family) : fonts.body]}>
           {family ? FONT_SAMPLE : 'Each book’s own typeface'}
         </Text>
       </View>
@@ -541,21 +539,19 @@ const TILE_W = 132
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  bar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 10 },
-  back: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
-  barTitle: { fontSize: 20, fontWeight: '700' },
+  bar: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 6, paddingVertical: 4 },
+  barTitle: { fontSize: 20 },
 
   section: { paddingHorizontal: 20, marginTop: 22, marginBottom: 10 },
-  sectionTitle: { fontSize: 16, fontWeight: '600' },
-  sectionDetail: { fontSize: 12, marginTop: 2 },
-  note: { fontSize: 14, lineHeight: 20, paddingHorizontal: 20 },
+  sectionTitle: { fontSize: 16 },
+  sectionDetail: { fontSize: 13, marginTop: 2 },
 
   tiles: { paddingHorizontal: 16, gap: 12 },
   tile: { width: TILE_W },
   tileFrame: { borderRadius: 14, overflow: 'hidden' },
   tileLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 8 },
-  tileLabel: { fontSize: 14, fontWeight: '600' },
-  tileTheme: { fontSize: 11, marginTop: 1 },
+  tileLabel: { fontSize: 14 },
+  tileTheme: { fontSize: 12, marginTop: 1 },
   lock: {
     position: 'absolute',
     top: 8,
@@ -564,10 +560,10 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     borderRadius: 6,
   },
-  lockText: { color: '#fff', fontSize: 10, fontWeight: '700', letterSpacing: 0.6 },
+  lockText: { color: '#fff', fontSize: 12, letterSpacing: 0.6 },
 
   mini: { height: 168, padding: 10, gap: 9 },
-  miniTitle: { fontWeight: '700' },
+  miniTitle: {},
   // After the look's own display style, so its size cannot overflow the tile.
   miniTitleSize: { fontSize: 13, lineHeight: 17 },
   miniRow: { gap: 5 },
@@ -580,36 +576,28 @@ const styles = StyleSheet.create({
   miniTrack: { marginTop: 'auto', height: 2.5, borderRadius: 1, overflow: 'hidden' },
   miniFill: { height: 2.5 },
 
-  toggleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginHorizontal: 16,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
-    gap: 12,
-  },
+  switchPanel: { marginHorizontal: 16 },
+  switchRow: { flexDirection: 'row', alignItems: 'center', minHeight: 62, paddingHorizontal: 14, paddingVertical: 10, gap: 12 },
   toggleText: { flex: 1 },
   rowLabel: { fontSize: 15 },
   modeBlock: { marginHorizontal: 16 },
   segment: { flexDirection: 'row', padding: 3, gap: 3 },
-  segmentItem: { flex: 1, height: 36, alignItems: 'center', justifyContent: 'center' },
+  segmentItem: { flex: 1, height: 48, alignItems: 'center', justifyContent: 'center' },
   segmentText: { fontSize: 14 },
   modeDetail: { marginTop: 8, marginHorizontal: 4 },
-  rowDetail: { fontSize: 12, marginTop: 2 },
+  rowDetail: { fontSize: 13, marginTop: 2 },
 
   swatchBlock: { marginTop: 14 },
-  swatchLabel: { fontSize: 12, fontWeight: '600', paddingHorizontal: 20, marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.6 },
+  swatchLabel: { fontSize: 13, paddingHorizontal: 20, marginBottom: 8 },
   swatches: { paddingHorizontal: 14, gap: 6 },
   swatch: { width: 64, alignItems: 'center', gap: 5 },
   swatchRing: { padding: 3, borderRadius: 30, borderWidth: 2 },
   swatchDisc: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   swatchCard: { position: 'absolute', left: 8, right: 8, top: 10, bottom: 10, borderRadius: 4 },
   swatchDot: { width: 12, height: 12, borderRadius: 6 },
-  swatchName: { fontSize: 11 },
+  swatchName: { fontSize: 12 },
 
-  fontList: { marginHorizontal: 16, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  fontList: { marginHorizontal: 16 },
   fontRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 12, gap: 12 },
   fontText: { flex: 1 },
   fontName: { fontSize: 16 },

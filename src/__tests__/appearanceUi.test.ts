@@ -50,11 +50,13 @@ test('the screen offers looks, every colour theme, the follow toggle and the rea
   const screen = code('screens/AppearanceScreen.tsx')
   assert.match(screen, /LOOK_CHOICES\.map\(\(choice\) => \(\s*\n\s*<LookTile/)
   assert.match(screen, /THEME_NAMES\.map\(\(name\) =>/, 'all eight app themes as swatches')
-  assert.match(screen, /value=\{stored\.followSystem\}/)
+  assert.match(screen, /on=\{stored\.followSystem\}/)
+  assert.match(screen, /<ModeRow [^>]*mode=\{mode\}/, 'light or dark for Folio and Classic')
+  assert.doesNotMatch(screen, /<Note\b/, 'no look is offered an explanation in place of a choice (AUDIT7 U5)')
   assert.match(screen, /pickTheme\('lightTheme', n\)/)
   assert.match(screen, /pickTheme\('darkTheme', n\)/)
   assert.match(screen, /READING_FONT_CHOICES\.map\(/)
-  assert.match(screen, /<MiniBoard theme=\{tileTheme\} fonts=\{skin\?\.fonts \?\? null\} corner=\{skin\?\.corner \?\? 14\}/,
+  assert.match(screen, /<MiniBoard theme=\{tileTheme\} fonts=\{skin\?\.fonts \?\? CLASSIC_FONTS\} corner=\{skin\?\.corner \?\? CLASSIC_CORNER\}/,
     'each tile is drawn in the look’s own type, corners and colours')
   assert.match(screen, /if \(isLookLocked\(look, isPro\)\)/, 'a locked look explains instead of applying')
   assert.match(screen, /\{__DEV__ \? \(\s*\n\s*<>\s*\n\s*<SectionTitle theme=\{theme\} fonts=\{fonts\} title="Developer"/, 'the Pro switch is development-only')
@@ -94,8 +96,8 @@ test('every Classic icon keeps its text glyph as the stand-in', () => {
     ['looks/classicReader.tsx', /glyph="⋯" icon="more"/],
     ['screens/ReaderScreen.tsx', /glyph: 'Aa', icon: 'type'/],
     ['screens/ReaderScreen.tsx', /glyph: '☰', icon: 'toc'/],
-    ['components/SearchBar.tsx', /glyph="✕"\s*\n\s*icon="x"/],
-    ['components/Dropdown.tsx', /<GlyphIcon name="down" glyph="⌄"/],
+    ['components/SearchBar.tsx', /icon="x" glyph="✕"/],
+    ['looks/readerTitle.tsx', /<GlyphIcon name="down" glyph="⌄"/],
     ['components/FileCard.tsx', /<GlyphIcon name="more" glyph="⋯"/],
     ['looks/classicBoard.tsx', /<GlyphIcon name="more" glyph="⋯" color=\{theme\.fgDim\} size=\{20\}/],
     ['components/AddTile.tsx', /<GlyphIcon name="plus" glyph="\+"/],

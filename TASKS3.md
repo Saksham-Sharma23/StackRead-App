@@ -3,7 +3,8 @@
 Adds the redesign in [design/redesign-plugin](design/redesign-plugin/README.md)
 (Figma: <https://www.figma.com/design/7P4WuTpeVgA7D4B9j4NV1b>) as **optional
 looks and colour themes**, sold later as Pro. The app as it is today becomes the
-**Classic** look, and stays the default.
+**Classic** look, and stays the default. *(Since changed: **Folio** is the
+default, and Classic is a free choice. See CLAUDE.md, Current state.)*
 
 **Status: L0–L8 built (L2 on 2026-11-07, with Classic icons and the card
 preview) — 626 tests pass. Needs a native rebuild (L1: SVG module and 28
@@ -19,7 +20,8 @@ and its tests already exist.
 
 ## Rules for every phase
 
-1. **Classic does not change.** It is the default, and it is what anyone without
+1. **Classic does not change.** *(Superseded by AUDIT7 A2: shared parts have one
+   design, dressed by each look's kit, Classic's included.)* It is the default, and it is what anyone without
    Pro sees. Today's components are not restyled. Where a screen has to choose
    between Classic and another look, the switch sits in the screen, and the
    Classic branch renders exactly what it renders today. If an existing component

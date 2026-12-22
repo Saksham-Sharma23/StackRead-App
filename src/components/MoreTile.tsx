@@ -47,14 +47,14 @@ export function MoreTile({
       onPress={onPress}
       {...press.pressProps}
       android_ripple={{ color: theme.border }}
-      style={[styles.tile, { borderColor: theme.border }, kit && { borderRadius: kit.tileRadius }, press.animatedStyle]}
+      style={[styles.tile, { borderColor: theme.border }, { borderRadius: kit.tileRadius }, press.animatedStyle]}
       accessibilityLabel={`Show ${count} more file${count === 1 ? '' : 's'} in this group`}
     >
       <View style={styles.inner}>
-        <Text style={[styles.count, { color: theme.fgDim }, fonts?.title]} numberOfLines={1}>
+        <Text style={[styles.count, { color: theme.fgDim }, fonts.title]} numberOfLines={1}>
           +{count}
         </Text>
-        <Text style={[styles.label, { color: theme.fgFaint }, fonts?.medium]}>more</Text>
+        <Text style={[styles.label, { color: theme.fgFaint }, fonts.medium]}>more</Text>
       </View>
     </AnimatedPressable>
   )
@@ -64,7 +64,6 @@ const styles = StyleSheet.create({
   tile: {
     width: CARD.width,
     height: CARD.height,
-    borderRadius: CARD.radius,
     borderWidth: 1.5,
     borderStyle: 'dashed',
     marginRight: CARD.gap,
@@ -74,6 +73,6 @@ const styles = StyleSheet.create({
   inner: { alignItems: 'center', gap: 2 },
   // Tabular figures so the width does not jump between +9 and +10 as the row
   // is expanded — the tile stays under the finger that is tapping it.
-  count: { fontSize: 20, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  count: { fontSize: 20, fontVariant: ['tabular-nums'] },
   label: { fontSize: 12 },
 })

@@ -424,7 +424,7 @@ export function ScrollPageIndicator({
         publisher label rather than as the thing holding the layout together.
       */}
       <Animated.View style={[styles.badge, badge]} pointerEvents="none">
-        <Text numberOfLines={1} style={[styles.badgeText, fonts?.metaStrong]}>
+        <Text numberOfLines={1} style={[styles.badgeText, fonts.metaStrong]}>
           {/*
             While a seek is outstanding the badge shows where the reader is
             *going*, not the page being left — the label is dropped in that
@@ -434,7 +434,7 @@ export function ScrollPageIndicator({
           {dragging || pendingPage !== null
             ? (dragging ? dragPage : pendingPage)
             : (pos?.label ?? current)}
-          <Text style={[styles.badgeTotal, fonts?.meta]}>{` / ${total}`}</Text>
+          <Text style={[styles.badgeTotal, fonts.meta]}>{` / ${total}`}</Text>
         </Text>
 
         {/*
@@ -447,7 +447,7 @@ export function ScrollPageIndicator({
         {!dragging && pendingPage === null && pos?.percent != null && (
           <>
             <View style={styles.badgeDivider} />
-            <Text style={[styles.badgePercent, fonts?.meta]}>{pos.percent}%</Text>
+            <Text style={[styles.badgePercent, fonts.meta]}>{pos.percent}%</Text>
           </>
         )}
       </Animated.View>

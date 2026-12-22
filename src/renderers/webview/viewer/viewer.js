@@ -128,6 +128,22 @@
     pendingHref = null;
   }
 
+  /*
+   * Find-in-document's hold on the reading place, or null (AUDIT7 R6).
+   *
+   * Finding a word is a look elsewhere, not reading on. So the first letters
+   * typed remember where the reader was, `spot`; nothing is saved while Find is
+   * open; and closing it keeps the hold until they scroll from where it left
+   * them, which is when they have chosen to read there.
+   *
+   *   open  the bar is showing
+   *   spot  where they were, for "Back to where you were"
+   *   from  the text at the top of the screen then: the search starts here
+   *   away  a match has moved the page since
+   *   at    scroll offset when the bar closed
+   */
+  var find = null;
+
   /** A4 proportion, used only to space the painted separators. */
   var PAGE_ASPECT = 1.414;
   /** Comfortable reading measure. */
@@ -182,10 +198,11 @@
       fitButton.setAttribute('aria-pressed', 'false');
       fitButton.addEventListener('click', function (e) {
         e.stopPropagation();
+        beforeRelayout();
         var on = el.classList.toggle('sr-fit');
         fitButton.textContent = on ? 'Actual width' : 'Fit columns';
         fitButton.setAttribute('aria-pressed', on ? 'true' : 'false');
-        measure();
+        afterRelayout();
         setupTables();
       });
       document.body.appendChild(fitButton);
@@ -643,6 +660,9 @@
     lastPercent = percent;
     lastScrollY = scrollY;
 
+    // Find has closed and the reader has scrolled on from there: reading again.
+    if (find && !find.open && Math.abs(window.scrollY - find.at) > 2) find = null;
+
     post({
       type: 'pos',
       current: current,
@@ -650,7 +670,7 @@
       label: currentLabel(),
       percent: percent,
       scrollY: scrollY,
-      held: restoring()
+      held: restoring() || find !== null
     });
 
     scheduleAnchorReport();
@@ -659,8 +679,8 @@
   /*
    * The anchor is reported on settle, never per frame.
    *
-   * Computing it walks the text index and measures a Range per probe -- ~11
-   * measurements for a binary search, each forcing layout. That is nothing
+   * Computing it walks the text index and measures a Range per probe -- some
+   * thirty measurements for its binary searches, each forcing layout. That is nothing
    * once, and ruinous sixty times a second. A reading position only needs to be
    * durable, not live: the scroll offset already tracks the finger, and this
    * lands a moment after the finger stops.
@@ -672,8 +692,9 @@
       anchorTimer = null;
       // Not their place, so not a position to keep; the restore reports again.
       if (restoring()) return;
-      var offset = anchorAtTop();
-      if (offset >= 0) post({ type: 'anchor', offset: offset });
+      // Taken even while Find holds the place: a rotation returns to it.
+      var here = currentSpot();
+      if (!find && here.offset >= 0) post({ type: 'anchor', offset: here.offset });
     }, 250);
   }
 
@@ -688,9 +709,26 @@
     });
   }, { passive: true });
 
+  /*
+   * A new width moves every line, so the reader is taken back to theirs
+   * (AUDIT7 R8). By now the page is already laid out at the new width, so the
+   * place is the one kept when they last stopped scrolling.
+   *
+   * Only a new width. The keyboard and the reader's own bars change the height
+   * all the time, and moving the text for those would be a jolt, not a fix.
+   */
+  function pageWidth() { return document.documentElement.clientWidth; }
+  var laidOutWidth = pageWidth();
+
   window.addEventListener('resize', function () {
-    measure();
-    reportPosition(true);
+    if (pageWidth() === laidOutWidth) {
+      measure();
+      reportPosition(true);
+      return;
+    }
+    laidOutWidth = pageWidth();
+    if (spot && !moving && !restoring()) moving = { spot: spot, touch: touchId };
+    afterRelayout();
   });
 
   /** Scrolls to a page, serving seek requests from the native scrollbar. */
@@ -711,6 +749,7 @@
     }
 
     dropRestore();
+    leaveFind();
     window.scrollTo(0, y);
     reportPosition(true);
   }
@@ -778,6 +817,7 @@
     // Satisfied: drop any competing restore so the two cannot fight over the
     // scroll position as later batches land.
     dropRestore();
+    leaveFind();
 
     // Not offsetTop, which counts from the nearest table cell or positioned box:
     // a note inside a table scrolled to the top of the book.
@@ -808,10 +848,32 @@
   var textAll = '';
   var textIndexStale = true;
 
-  /** Current match set and where we are in it. */
+  /** Which of `textNodes` are worth measuring: not blank, not in a hidden sheet. */
+  var textSolid = [];
+
+  /*
+   * The current matches: where each starts in the text, in order.
+   *
+   * All of them are found and counted, but only those around the current one are
+   * drawn (AUDIT7 R7). Drawing is what costs, since each one rewrites the
+   * document, and it used to be the limit on finding too: a common word stopped
+   * at 500, which could be long before the page being read.
+   *
+   * The limit left is a guard for memory. A one-letter search of the longest
+   * novel stays under it.
+   */
+  var MAX_MATCHES = 1000000;
+  var MAX_PAINTED = 500;
   var matches = [];
+  var matchLength = 0;
   var matchIndex = -1;
   var matchQuery = '';
+  var matchOpts = null;
+  var matchesCut = false;
+
+  /** The drawn matches: the mark elements of each from `paintedFrom` on. */
+  var marks = [];
+  var paintedFrom = 0;
 
   /**
    * Walks every text node under the paper element, in document order.
@@ -823,14 +885,23 @@
   function buildTextIndex() {
     textNodes = [];
     textStarts = [];
+    textSolid = [];
     var parts = [];
     var offset = 0;
+    var sheets = el.querySelectorAll('.sr-sheet').length > 1;
 
     var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null, false);
     var node;
     while ((node = walker.nextNode())) {
       var value = node.nodeValue;
       if (!value) continue;
+      /*
+       * Half the text nodes of a typical book are the line breaks between its
+       * tags. They have no place on the page, and a search over positions that
+       * landed on one used to take a wrong turn and answer with some earlier
+       * paragraph.
+       */
+      if (/\S/.test(value) && !(sheets && inHiddenSheet(node))) textSolid.push(textNodes.length);
       textNodes.push(node);
       textStarts.push(offset);
       parts.push(value);
@@ -861,24 +932,6 @@
     return { index: found, offset: pos - textStarts[found] };
   }
 
-  /**
-   * Builds a Range spanning [start, start+length) of the flat text.
-   *
-   * A match can straddle several text nodes -- "the cat" where a bold "cat"
-   * starts a new node -- so start and end are resolved independently rather
-   * than assuming one node holds both.
-   */
-  function rangeFor(start, length) {
-    var from = nodeAt(start);
-    var to = nodeAt(start + length - 1);
-    if (!from || !to) return null;
-
-    var range = document.createRange();
-    range.setStart(textNodes[from.index], from.offset);
-    range.setEnd(textNodes[to.index], to.offset + 1);
-    return range;
-  }
-
   function isSearchWordChar(ch) {
     if (!ch) return false;
     // Unicode-aware rather than \w, which is ASCII-only and would make whole
@@ -886,39 +939,20 @@
     return /[\p{L}\p{N}]/u.test(ch);
   }
 
-  /**
-   * Finds every match and paints them.
-   *
-   * Highlights are applied by wrapping each match in a mark element, from the
-   * LAST match backwards. Wrapping mutates the DOM and invalidates every offset
-   * after the point of mutation, so going forwards would corrupt the positions
-   * of all subsequent matches. Backwards, each wrap only disturbs text after
-   * itself, which has already been handled.
-   */
-  function runSearch(query, opts) {
-    clearHighlights();
-    matchQuery = query || '';
+  /** Finds every match of the current query in what has arrived so far. */
+  function findMatches() {
     matches = [];
-    matchIndex = -1;
-
-    if (!matchQuery) {
-      post({ type: 'search', total: 0, current: 0, query: '' });
-      return;
-    }
-
+    matchesCut = false;
     if (textIndexStale) buildTextIndex();
 
-    var matchCase = !!(opts && opts.matchCase);
-    var wholeWord = !!(opts && opts.wholeWord);
-    var limit = (opts && opts.limit) || 500;
+    var matchCase = !!(matchOpts && matchOpts.matchCase);
+    var wholeWord = !!(matchOpts && matchOpts.wholeWord);
 
-    var haystack = matchCase ? textAll : textAll.toLowerCase();
-    var needle = matchCase ? matchQuery : matchQuery.toLowerCase();
+    var haystack = matchCase ? textAll : lower(textAll);
+    var needle = matchCase ? matchQuery : lower(matchQuery);
+    matchLength = needle.length;
 
     var from = 0;
-    var truncated = false;
-    var found = [];
-
     for (;;) {
       var at = haystack.indexOf(needle, from);
       if (at === -1) break;
@@ -931,42 +965,191 @@
         if (isSearchWordChar(before) || isSearchWordChar(after)) continue;
       }
 
-      if (found.length >= limit) { truncated = true; break; }
-      found.push(at);
+      if (matches.length >= MAX_MATCHES) { matchesCut = true; break; }
+      matches.push(at);
+    }
+  }
+
+  /** Lower case of the same length: one letter, the Turkish dotted I, grows by one. */
+  function lower(s) {
+    return s.replace(/\u0130/g, 'i').toLowerCase();
+  }
+
+  /**
+   * Runs a search and goes to its first match from where the reader was.
+   *
+   * Not the first in the book: that is usually hundreds of pages from the one
+   * they are after (AUDIT7 R6). Every letter typed starts again from the same
+   * place, so a longer word is not looked for from wherever its first letters
+   * happened to match.
+   */
+  function runSearch(query, opts) {
+    clearHighlights();
+    matchQuery = query || '';
+
+    if (!matchQuery) {
+      if (opts && opts.closed) closeFind();
+      postSearch();
+      return;
     }
 
-    // Painted last-first: see the note above about offsets shifting.
-    for (var i = found.length - 1; i >= 0; i--) {
-      var range = rangeFor(found[i], needle.length);
-      if (!range) continue;
-      try {
-        var mark = document.createElement('mark');
-        mark.className = 'sr-hit';
-        range.surroundContents(mark);
-        matches.unshift(mark);
-      } catch (e) {
-        /*
-         * surroundContents throws when the range partially selects a non-text
-         * node -- a match spanning a tag boundary, like "the <em>cat</em>".
-         * Skipping it loses one highlight rather than the whole search; the
-         * count below reports what was actually painted, so navigation stays
-         * consistent with what is on screen.
-         */
-      }
+    if (!find || !find.open) openFind();
+    matchOpts = opts;
+    findMatches();
+    goToFirst();
+  }
+
+  /** Remembers where the reader is before a match moves the page. */
+  function openFind() {
+    // A place not reached yet is still the reader's, though the page is elsewhere.
+    var waiting = restoring();
+    var here = waiting ? null : spotAt(window.scrollY);
+    // Opened again before they scrolled: the place it is holding is the older one.
+    if (find) {
+      find.open = true;
+    } else {
+      find = {
+        open: true,
+        away: false,
+        at: 0,
+        spot: !waiting ? currentSpot() : { offset: pendingAnchor > 0 ? pendingAnchor : -1, dy: 0, y: pendingScroll }
+      };
     }
+    find.from = here ? here.offset : waiting ? Math.max(0, find.spot.offset) : 0;
+  }
 
-    // The index describes a DOM that has just been rewritten by the wrapping.
-    textIndexStale = true;
+  function closeFind() {
+    if (!find) return;
+    find.open = false;
+    find.at = window.scrollY;
+    // No match took them anywhere, so wherever they are is where they read.
+    if (!find.away) {
+      find = null;
+      reportPosition(true);
+    }
+  }
 
+  /** The reader asked for a page or a chapter: a closed Find holds nothing. */
+  function leaveFind() {
+    if (find && !find.open) find = null;
+  }
+
+  /** "Back to where you were." */
+  function backFromFind() {
+    if (!find) return;
+    dropRestore();
+    find.away = false;
+    if (find.spot.offset >= textAll.length && !streamingDone) pendingAnchor = find.spot.offset;
+    else returnTo(find.spot);
+    postSearch();
+    reportPosition(true);
+  }
+
+  /** What the find bar shows. */
+  function postSearch() {
     post({
       type: 'search',
+      query: matchQuery,
       total: matches.length,
-      current: matches.length ? 1 : 0,
-      truncated: truncated,
-      query: matchQuery
+      current: matchIndex + 1,
+      truncated: matchesCut,
+      // More of the document is on its way, and may hold more matches.
+      pending: matchQuery !== '' && !streamingDone,
+      away: find !== null && find.away
     });
+  }
 
-    if (matches.length) goToMatch(0);
+  /**
+   * The first match from where the reader was, or the document's first once
+   * there are none after that. Until everything has arrived there still may be,
+   * so then it waits, and -1 is the answer.
+   */
+  function firstMatch() {
+    var from = find ? find.from : 0;
+    for (var i = 0; i < matches.length; i++) if (matches[i] >= from) return i;
+    return matches.length && streamingDone ? 0 : -1;
+  }
+
+  function goToFirst() {
+    var first = firstMatch();
+    if (first >= 0) goToMatch(first);
+    else postSearch();
+  }
+
+  function stepMatch(delta) {
+    if (matchIndex >= 0) goToMatch(matchIndex + delta);
+    else goToMatch(delta > 0 ? Math.max(0, firstMatch()) : -1);
+  }
+
+  /**
+   * The rest of the document has arrived while a search was open: counts it in,
+   * without moving a reader who already has a match in front of them.
+   */
+  function refreshSearch() {
+    if (!matchQuery) return;
+    var at = matchIndex >= 0 ? matches[matchIndex] : -1;
+    unpaint();
+    matchIndex = -1;
+    findMatches();
+    if (at < 0) { goToFirst(); return; }
+    // Text is only ever added at the end, so the same match starts at the same place.
+    matchIndex = matches.indexOf(at);
+    paintAround(matchIndex);
+    markCurrent(true);
+    postSearch();
+  }
+
+  /**
+   * Draws the matches around one of them.
+   *
+   * Highlights are applied by wrapping each match in a mark element, from the
+   * LAST match backwards. Wrapping mutates the DOM and invalidates every offset
+   * after the point of mutation, so going forwards would corrupt the positions
+   * of all subsequent matches. Backwards, each wrap only disturbs text after
+   * itself, which has already been handled.
+   */
+  function paintAround(index) {
+    unpaint();
+    if (textIndexStale) buildTextIndex();
+    paintedFrom = Math.max(0, Math.min(index - MAX_PAINTED / 2, matches.length - MAX_PAINTED));
+    var to = Math.min(matches.length, paintedFrom + MAX_PAINTED);
+    for (var i = to - 1; i >= paintedFrom; i--) marks[i - paintedFrom] = paintMatch(matches[i]);
+    // The index describes a DOM that has just been rewritten by the wrapping.
+    textIndexStale = true;
+  }
+
+  /**
+   * Wraps one match, piece by piece: "the cat" with a bold "cat" is two pieces of
+   * text in two elements, and one mark cannot hold both. Such a match used to be
+   * left out of the results altogether.
+   */
+  function paintMatch(start) {
+    var end = start + matchLength;
+    var pieces = [];
+    var last = nodeAt(end - 1);
+    for (var n = last ? last.index : -1; n >= 0; n--) {
+      var from = Math.max(0, start - textStarts[n]);
+      var to = Math.min(end, n + 1 < textStarts.length ? textStarts[n + 1] : textAll.length) - textStarts[n];
+      // The line break between two table cells is not somewhere a mark can go.
+      if (/\S/.test(textAll.slice(textStarts[n] + from, textStarts[n] + to))) {
+        try {
+          var range = document.createRange();
+          range.setStart(textNodes[n], from);
+          range.setEnd(textNodes[n], to);
+          var mark = document.createElement('mark');
+          mark.className = 'sr-hit';
+          range.surroundContents(mark);
+          pieces.unshift(mark);
+        } catch (e) { /* one undrawn piece; the match still counts */ }
+      }
+      if (textStarts[n] <= start) break;
+    }
+    return pieces;
+  }
+
+  function markCurrent(on) {
+    var pieces = marks[matchIndex - paintedFrom] || [];
+    for (var i = 0; i < pieces.length; i++) pieces[i].className = on ? 'sr-hit sr-hit-current' : 'sr-hit';
   }
 
   /** Scrolls to one match and marks it current. */
@@ -976,20 +1159,26 @@
     // Wraps in both directions: past the last match is the first.
     var next = ((index % matches.length) + matches.length) % matches.length;
 
-    if (matchIndex >= 0 && matches[matchIndex]) {
-      matches[matchIndex].className = 'sr-hit';
-    }
+    markCurrent(false);
+    if (!marks[next - paintedFrom]) paintAround(next);
     matchIndex = next;
-    var mark = matches[next];
-    mark.className = 'sr-hit sr-hit-current';
+    markCurrent(true);
 
-    // Centred rather than scrolled to the top edge: a match at the very top of
-    // the viewport reads as cut off, and gives no context above it.
     dropRestore();
-    var top = mark.getBoundingClientRect().top + window.scrollY;
-    window.scrollTo(0, Math.max(0, top - window.innerHeight * 0.4));
+    if (find) find.away = true;
 
-    post({ type: 'search', total: matches.length, current: next + 1, query: matchQuery });
+    var mark = marks[next - paintedFrom][0];
+    if (mark) {
+      // In a workbook, the match may be on a sheet that is not showing.
+      var sheet = mark.closest && mark.closest('.sr-sheet');
+      if (sheet && !sheet.classList.contains('active')) showSheet(sheet.getAttribute('data-sheet'));
+      // Centred rather than scrolled to the top edge: a match at the very top of
+      // the viewport reads as cut off, and gives no context above it.
+      var top = mark.getBoundingClientRect().top + window.scrollY;
+      window.scrollTo(0, Math.max(0, top - window.innerHeight * 0.4));
+    }
+
+    postSearch();
     reportPosition(true);
   }
 
@@ -1011,56 +1200,45 @@
    * later that needs to name a spot.
    */
 
-  /**
-   * Character offset of the text currently at the top of the viewport.
+  /*
+   * A place is a *character*, not a paragraph (AUDIT7 R8). It used to be the
+   * start of the run of text it was in, which for a long paragraph is a screen
+   * or more above, and for a plain text file was always 0: one run of text.
    *
-   * Found by walking the flat text index and asking each node where it sits.
-   * That is O(nodes) and far too slow for a scroll frame -- so this is called
-   * only when a position is *stored*, never on the reporting path.
-   *
-   * Returns -1 when there is no usable anchor: an empty document, or one whose
-   * nodes are all inside collapsed elements. Callers fall back to scrollY.
+   * The line it is taken from, and put back to, is a little below the top edge:
+   * the one straddling the edge is what the reader is looking at, and anchoring
+   * to the line above drifted the restore upward a little more on every reopen.
    */
-  function anchorAtTop() {
-    if (textIndexStale) buildTextIndex();
-    if (!textNodes.length) return -1;
+  function readingLine() { return window.innerHeight * 0.15; }
 
-    // A little below the top edge: the line straddling the boundary is the one
-    // the reader is looking at, and anchoring to the line above it drifts the
-    // restore upward a little more on every reopen.
-    var targetY = window.scrollY + window.innerHeight * 0.15;
-
-    /*
-     * Binary search over nodes by vertical position.
-     *
-     * Text nodes are in document order, and document order is (for ordinary
-     * flowing text) increasing vertical position -- so the array is sorted by
-     * the key being searched. Floats and absolutely positioned elements can
-     * violate that; the result is then a slightly wrong anchor rather than a
-     * broken one, which is an acceptable trade for not walking every node.
-     */
-    var lo = 0;
-    var hi = textNodes.length - 1;
-    var best = 0;
-
-    while (lo <= hi) {
-      var mid = (lo + hi) >>> 1;
-      var y = nodeTop(textNodes[mid]);
-      if (y === null) { lo = mid + 1; continue; }
-      if (y <= targetY) { best = mid; lo = mid + 1; }
-      else hi = mid - 1;
+  /**
+   * Largest index in [low, high] whose top is at or above `y`, or -1.
+   *
+   * Text is in document order, and document order is (for ordinary flowing
+   * text) increasing vertical position, so it is sorted by the key searched.
+   * Floats can violate that; the result is then a slightly wrong place rather
+   * than a broken one, an acceptable trade for not measuring every node.
+   *
+   * What has no box answers null, and is passed over to the next that has one.
+   */
+  function lastAbove(low, high, topOf, y) {
+    var best = -1;
+    while (low <= high) {
+      var mid = (low + high) >>> 1;
+      var at = mid;
+      var top = topOf(at);
+      while (top === null && at < high) top = topOf(++at);
+      if (top !== null && top <= y) { best = at; low = at + 1; }
+      else high = mid - 1;
     }
-
-    return textStarts[best];
+    return best;
   }
 
   /**
    * Top of a text node in document coordinates, or null if it has no box.
    *
    * A Range is the only way to measure a text node: it has no offsetTop of its
-   * own, and using its parent element would collapse every line of a long
-   * paragraph to the same position -- which is precisely the resolution this
-   * needs to keep.
+   * own, and its parent element can hold many of them.
    */
   function nodeTop(node) {
     try {
@@ -1075,17 +1253,170 @@
     }
   }
 
+  /** The line one character sits on: { top, height }, or null if it has no box. */
+  function charLine(node, at) {
+    try {
+      var range = document.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, at + 1);
+      var rect = range.getBoundingClientRect();
+      if (!rect || (rect.top === 0 && rect.bottom === 0)) return null;
+      return { top: rect.top + window.scrollY, height: rect.bottom - rect.top };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /** The line of a character, or of the nearest one after it that is drawn. */
+  function lineNear(node, at) {
+    var length = node.nodeValue.length;
+    for (var i = Math.min(at, length - 1); i < length; i++) {
+      var line = charLine(node, i);
+      if (line) return line;
+    }
+    var top = nodeTop(node);
+    return top === null ? null : { top: top, height: 0 };
+  }
+
+  /** Height of the document, from the last measure (see scrollRange). */
+  function pageEnd() { return scrollRange + window.innerHeight; }
+
+  /** How far below `top` the next text after node `index` begins. */
+  function gapAfter(index, top) {
+    var k = lastAbove(0, textSolid.length - 1, function (i) { return textSolid[i]; }, index) + 1;
+    for (; k < textSolid.length; k++) {
+      var next = nodeTop(textNodes[textSolid[k]]);
+      if (next !== null) return next - top;
+    }
+    return pageEnd() - top;
+  }
+
   /**
-   * Scrolls so the text at the given offset is at the top of the viewport.
+   * The text at height `y` of the document, or null if there is none.
+   *
+   *   offset  first character of the line there
+   *   dy      how far below the top of that line `y` is
+   *   line    the line's height, and
+   *   gap     the distance to the next text: `dy` can be most of a picture
+   *
+   * Far too slow for a scroll frame, so it runs when a place is *kept*.
+   */
+  function spotAt(y) {
+    if (textIndexStale) buildTextIndex();
+    if (!textSolid.length) return null;
+
+    // Two pixels of slack: a place put back lands within a rounding of its own
+    // line, and must be read as that line and not the one before.
+    var k = lastAbove(0, textSolid.length - 1, function (i) { return nodeTop(textNodes[textSolid[i]]); }, y + 2);
+    var index = textSolid[Math.max(0, k)];
+    var node = textNodes[index];
+    var topOf = function (i) { var line = charLine(node, i); return line && line.top; };
+
+    var at = Math.max(0, lastAbove(0, node.nodeValue.length - 1, topOf, y + 2));
+    var line = lineNear(node, at);
+    if (!line) return null;
+    var first = lastAbove(0, at, topOf, line.top - 1) + 1;
+    while (first < at && !charLine(node, first)) first++;
+
+    return { offset: textStarts[index] + first, dy: y - line.top, line: line.height, gap: gapAfter(index, line.top) };
+  }
+
+  /**
+   * Where the reader is, kept until they scroll.
+   *
+   * Kept, not worked out each time, because putting a place back is not exact:
+   * the sentence that was mid-line is now at the start of one. Dragging the text
+   * size through ten steps would otherwise walk up the page.
+   */
+  var spot = null;
+
+  function currentSpot() {
+    if (!spot || Math.abs(window.scrollY - spot.y) > 2) spot = takeSpot();
+    return spot;
+  }
+
+  function takeSpot() {
+    var y = window.scrollY;
+    var line = y + readingLine();
+    var s = spotAt(line) || { offset: -1, dy: 0 };
+    s.y = y;
+    s.top = y <= 0;
+    s.sheet = shownSheet();
+    // Comics and slides: the page, and how far down it.
+    if (mode === 'items' && itemTops.length) {
+      s.item = anchorIndexAt(itemTops, line) - 1;
+      s.part = (line - itemTops[s.item]) / itemHeight(s.item);
+    }
+    return s;
+  }
+
+  function itemHeight(i) {
+    var end = i + 1 < itemTops.length ? itemTops[i + 1] : pageEnd();
+    return Math.max(1, end - itemTops[i]);
+  }
+
+  /** Puts a place back at the reading line. False if its text cannot be found. */
+  function returnTo(s) {
+    if (s.sheet && s.sheet !== shownSheet()) showSheet(s.sheet);
+
+    var y = s.y;
+    if (s.top) {
+      y = 0;
+    } else if (s.item >= 0 && s.item < itemTops.length) {
+      y = itemTops[s.item] + s.part * itemHeight(s.item) - readingLine();
+    } else if (s.offset >= 0) {
+      if (textIndexStale) buildTextIndex();
+      var at = nodeAt(s.offset);
+      var line = at && lineNear(textNodes[at.index], at.offset);
+      if (!line) return false;
+      var dy = s.dy;
+      // Well past its text is inside a picture, which has been resized too.
+      if (s.line && dy > s.line * 2) dy = dy * gapAfter(at.index, line.top) / Math.max(1, s.gap);
+      else if (line.height) dy = Math.min(dy, line.height * 2);
+      y = line.top + dy - readingLine();
+    }
+
+    window.scrollTo(0, Math.max(0, y));
+    s.y = window.scrollY;
+    spot = s;
+    // The page moved, not the reader.
+    if (find && !find.open) find.at = window.scrollY;
+    return true;
+  }
+
+  /**
+   * Around anything that moves every line: note the place, change the page,
+   * return to it (AUDIT7 R8). Measuring alone kept the scroll offset, which
+   * after a change of text size is another chapter.
+   *
+   * Several changes can come before the page is laid out again, as when a
+   * slider is dragged; the place is the one from before the first.
+   */
+  var moving = null;
+
+  function beforeRelayout() {
+    if (!moving && !restoring()) moving = { spot: currentSpot(), touch: touchId };
+  }
+
+  function afterRelayout() {
+    var was = moving;
+    moving = null;
+    measure();
+    // Not from under a finger: a font can finish loading as they start to read.
+    if (was && was.touch === touchId && !restoring()) returnTo(was.spot);
+    reportPosition(true);
+  }
+
+  /**
+   * Scrolls so the text at the given offset is at the reading line.
    *
    * Returns true when it landed, false when the offset is past what has
    * arrived -- which is a real case with progressive delivery, and the caller
    * parks the request until more content lands.
    */
   function scrollToAnchor(offset) {
-    if (typeof offset !== 'number' || offset < 0) return false;
+    if (typeof offset !== 'number' || !(offset >= 0)) return false;
     if (textIndexStale) buildTextIndex();
-    if (!textNodes.length) return false;
 
     // nodeAt answers with the last node for anything past the end, which is
     // right for a finished document and wrong for one still arriving: it sent
@@ -1093,36 +1424,36 @@
     // called that a success (AUDIT7 R1).
     if (!streamingDone && offset >= textAll.length) return false;
 
-    var pos = nodeAt(offset);
-    if (!pos) return false;
-
-    var node = textNodes[pos.index];
-    var y = nodeTop(node);
-    if (y === null) return false;
-
-    // Same 15% bias as when the anchor was taken, so storing and restoring are
-    // inverse operations rather than each drifting by a fraction of a screen.
-    window.scrollTo(0, Math.max(0, y - window.innerHeight * 0.15));
-    return true;
+    return returnTo({ offset: offset, dy: 0 });
   }
 
   /** Removes every highlight and restores the text nodes it split. */
-  function clearHighlights() {
-    var marks = el.querySelectorAll('mark.sr-hit');
-    for (var i = 0; i < marks.length; i++) {
-      var mark = marks[i];
+  function unpaint() {
+    var drawn = el.querySelectorAll('mark.sr-hit');
+    var parents = [];
+    for (var i = 0; i < drawn.length; i++) {
+      var mark = drawn[i];
       var parent = mark.parentNode;
       if (!parent) continue;
       while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
       parent.removeChild(mark);
-      // Rejoins the text nodes the wrap split, so a second search sees the
-      // document as one node per run rather than three, and offsets stay
-      // comparable between searches.
-      parent.normalize();
+      if (parents[parents.length - 1] !== parent) parents.push(parent);
     }
+    // Rejoins the text nodes the wrap split, so a second search sees the
+    // document as one node per run rather than three, and offsets stay
+    // comparable between searches.
+    for (var p = 0; p < parents.length; p++) parents[p].normalize();
+    marks = [];
+    paintedFrom = 0;
+    if (drawn.length) textIndexStale = true;
+  }
+
+  function clearHighlights() {
+    unpaint();
     matches = [];
     matchIndex = -1;
-    textIndexStale = true;
+    matchesCut = false;
+    matchQuery = '';
   }
 
   function cssEscape(s) {
@@ -1245,7 +1576,12 @@
       tag.textContent = css;
       // A book's fonts change every line break once they have loaded.
       if (document.fonts && document.fonts.ready) {
-        document.fonts.ready.then(function () { measure(); reportPosition(true); });
+        document.fonts.ready.then(function () {
+          // The text was laid out in a stand-in until now; whatever that moved,
+          // the place is the one from before.
+          if (spot && !moving && !restoring()) moving = { spot: spot, touch: touchId };
+          afterRelayout();
+        });
       }
     } catch (e) {
       post({ type: 'warn', message: 'book stylesheet: ' + String(e) });
@@ -1259,10 +1595,10 @@
       el.id = 'sr-font';
       document.head.appendChild(el);
     }
+    beforeRelayout();
     el.textContent = css || '';
-    var settle = function () { measure(); reportPosition(true); };
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(settle);
-    else requestAnimationFrame(settle);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(afterRelayout);
+    else requestAnimationFrame(afterRelayout);
   }
 
   /**
@@ -1283,6 +1619,7 @@
   /** Applies reader typography without touching the document itself. */
   function applySettings(s) {
     if (!s) return;
+    if (shown) beforeRelayout();
     var root = document.documentElement.style;
     if (s.fontSize) root.setProperty('--sr-font-size', s.fontSize + 'px');
     if (s.lineHeight) root.setProperty('--sr-line-height', String(s.lineHeight));
@@ -1309,7 +1646,7 @@
     if (s.code != null) root.setProperty('--sr-code', s.code);
 
     // Geometry depends on type size, so re-measure after the style lands.
-    requestAnimationFrame(function () { measure(); reportPosition(true); });
+    requestAnimationFrame(afterRelayout);
   }
 
   /**
@@ -1393,22 +1730,35 @@
 
   // ---------------------------------------------------------------- render --
 
+  /** The name of the workbook sheet on show, or null when there is only one or none. */
+  function shownSheet() {
+    var sheet = mode === 'flow' ? el.querySelector('.sr-sheet.active') : null;
+    return sheet ? sheet.getAttribute('data-sheet') : null;
+  }
+
+  function inHiddenSheet(node) {
+    var sheet = node.parentNode.closest('.sr-sheet');
+    return sheet !== null && !sheet.classList.contains('active');
+  }
+
+  function showSheet(name) {
+    var all = el.querySelectorAll('.sr-tab, .sr-sheet');
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].getAttribute('data-sheet') === name) all[i].classList.add('active');
+      else all[i].classList.remove('active');
+    }
+    // Which text has a place on the page has changed, and with it the reader's.
+    textIndexStale = true;
+    spot = null;
+    measure();
+  }
+
   /** Sheet tab switching, for multi-sheet workbooks. */
   document.addEventListener('click', function (e) {
     var tab = e.target;
     if (!tab.classList || !tab.classList.contains('sr-tab')) return;
-
-    var tabs = el.querySelectorAll('.sr-tab');
-    var sheets = el.querySelectorAll('.sr-sheet');
-    for (var i = 0; i < tabs.length; i++) tabs[i].classList.remove('active');
-    for (var j = 0; j < sheets.length; j++) sheets[j].classList.remove('active');
-
-    tab.classList.add('active');
-    var wanted = el.querySelector('.sr-sheet[data-sheet="' + tab.getAttribute('data-sheet') + '"]');
-    if (wanted) wanted.classList.add('active');
-
+    showSheet(tab.getAttribute('data-sheet'));
     window.scrollTo(0, 0);
-    measure();
     reportPosition(true);
   });
 
@@ -1475,6 +1825,31 @@
     followInternalLink(resolveHref(base, href));
   }, true);
 
+  /** Whether a document is on the page. */
+  var shown = false;
+
+  /** Characters of plain text in one block, up to the end of its line. */
+  var TEXT_BLOCK = 4000;
+
+  /**
+   * Shows plain text as blocks of whole lines (AUDIT7 R8).
+   *
+   * As one run of text, a long file had to be laid out whole for every place
+   * measured in it. Each block ends with its line break, so the text reads,
+   * searches and copies exactly as before.
+   */
+  function showText(text) {
+    el.textContent = '';
+    for (var from = 0; from < text.length;) {
+      var end = text.length - from > TEXT_BLOCK ? text.indexOf('\n', from + TEXT_BLOCK) + 1 : 0;
+      if (!end) end = text.length;
+      var block = document.createElement('div');
+      block.textContent = text.slice(from, end);
+      el.appendChild(block);
+      from = end;
+    }
+  }
+
   function render(payload) {
     /*
      * Nothing to render is not an error.
@@ -1487,6 +1862,11 @@
      */
     if (!payload) return;
     try {
+      shown = false;
+      clearHighlights();
+      find = null;
+      spot = null;
+      moving = null;
       mode = payload.mode || 'paper';
       contentPages = payload.totalPages || 0;
       streamingDone = !payload.streaming;
@@ -1501,12 +1881,12 @@
       if (payload.format === 'text') {
         el.classList.add('plain');
         if (payload.mono) el.classList.add('mono');
-        el.textContent = payload.encoding
-          ? decodeText(payload.content, payload.encoding)
-          : payload.content;
+        showText(payload.encoding ? decodeText(payload.content, payload.encoding) : payload.content);
       } else {
         el.innerHTML = sanitize(payload.content);
       }
+      textIndexStale = true;
+      shown = true;
       // Before measuring: each picture's space is part of the layout.
       resetPictures(payload.lazyPictures === true);
       collectPictures();
@@ -1600,6 +1980,7 @@
       reportPosition(true);
       post({ type: 'ready' });
     } catch (e) {
+      shown = false;
       el.innerHTML = '<div id="err">Could not display this file.<br>' + escapeHtml(String(e)) + '</div>';
       post({ type: 'error', message: String(e) });
     }
@@ -1609,9 +1990,18 @@
   window.addEventListener('message', function (e) { handle(e.data); });
   document.addEventListener('message', function (e) { handle(e.data); });
 
+  /**
+   * Runs one message from the host.
+   *
+   * Only a document that cannot be shown is an error, which replaces the page
+   * with an error screen. render() says that itself. A search, a jump or a font
+   * that fails leaves the document as readable as it was (AUDIT7 R9), so it is a
+   * warning, and for a search the find bar says so.
+   */
   function handle(raw) {
+    var msg = null;
     try {
-      var msg = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      msg = typeof raw === 'string' ? JSON.parse(raw) : raw;
       if (!msg) return;
       if (msg.type === 'seek') seekToPage(msg.page);
       else if (msg.type === 'seekHref') seekToHref(msg.href);
@@ -1621,12 +2011,13 @@
       else if (msg.type === 'tap') hostTap(msg);
       else if (msg.type === 'image') attachImage(msg.token, msg.mime, msg.data);
       else if (msg.type === 'search') runSearch(msg.query, msg);
-      else if (msg.type === 'searchNext') goToMatch(matchIndex + 1);
-      else if (msg.type === 'searchPrev') goToMatch(matchIndex - 1);
-      else if (msg.type === 'searchClear') clearHighlights();
+      else if (msg.type === 'searchNext') stepMatch(1);
+      else if (msg.type === 'searchPrev') stepMatch(-1);
+      else if (msg.type === 'searchBack') backFromFind();
       else render(msg);
     } catch (e) {
-      post({ type: 'error', message: String(e) });
+      post({ type: shown ? 'warn' : 'error', message: String(e) });
+      if (msg && msg.type === 'search') post({ type: 'search', query: msg.query, total: 0, current: 0, failed: true });
     }
   }
 
@@ -1716,6 +2107,7 @@
       window.scrollTo(0, pendingScroll);
     }
     dropRestore();
+    refreshSearch();
     reportPosition(true);
     post({ type: 'complete' });
   }
@@ -1749,9 +2141,8 @@
      *
      * Marked stale rather than rebuilt: rebuilding on every batch would walk
      * the whole document once per chunk, and nothing needs the index until a
-     * search actually runs. An in-flight result set is left alone on purpose --
-     * its marks are still in the DOM and still navigable; re-running the query
-     * would move the reader out from under themselves mid-scroll.
+     * search actually runs. An open search is counted again once, when the
+     * last batch is in (refreshSearch).
      */
     textIndexStale = true;
 

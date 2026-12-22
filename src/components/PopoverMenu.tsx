@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native'
+import { Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import Animated, {
-  interpolateColor,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
@@ -9,14 +8,13 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated'
 
-import { useLook, type Theme } from '../ui/theme'
+import { useKit } from '../looks/kit'
+import type { Theme } from '../ui/theme'
 import { Glass } from '../ui/Glass'
 import type { IconName } from '../looks/Icon'
 import { GlyphIcon } from './GlyphIcon'
+import { Toggle } from './Toggle'
 import { Spring, Timing, useReducedMotion } from '../ui/motion'
-import { usePressAnimation } from '../ui/usePressAnimation'
-
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
 
 /**
  * A small card of choices that drops from the control that opened it.
@@ -52,10 +50,7 @@ export interface MenuItem {
   /** The SVG icon drawn in its place once the icon set has loaded (`GlyphIcon`). */
   icon?: IconName
   label: string
-  /**
-   * An on/off setting's current value. Folio draws a switch beside `label`;
-   * other looks show "label: On" / "label: Off", as the menu always has.
-   */
+  /** An on/off setting's current value, drawn as a switch at the end of the row. */
   toggle?: boolean
   onPress: () => void
 }
@@ -71,49 +66,11 @@ interface Props {
   onClose: () => void
 }
 
-/** One row. Split out so each owns its own press progress. */
-/** Folio's row: label first, icon or switch at the end (design canvas, "⋯ — reader options"). */
-function FolioItem({ item, theme, first, onClose }: { item: MenuItem; theme: Theme; first: boolean; onClose: () => void }) {
+/** One row: icon, label, and the switch on the right, as in `ActionSheet` (AUDIT7 U2). */
+function Item({ item, theme, first, onClose }: { item: MenuItem; theme: Theme; first: boolean; onClose: () => void }) {
+  const { fonts, kit } = useKit()
   return (
     <Pressable
-      onPress={() => {
-        onClose()
-        requestAnimationFrame(item.onPress)
-      }}
-      android_ripple={{ color: theme.dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)' }}
-      accessibilityRole={item.toggle === undefined ? 'menuitem' : 'switch'}
-      accessibilityState={item.toggle === undefined ? undefined : { checked: item.toggle }}
-      style={[styles.folioItem, !first && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.dark ? 'rgba(84,84,88,0.6)' : 'rgba(60,60,67,0.18)' }]}
-    >
-      <Text numberOfLines={1} style={[styles.folioLabel, { color: theme.fg }]}>
-        {item.label}
-      </Text>
-      {item.toggle !== undefined ? (
-        <View style={[styles.track, { backgroundColor: item.toggle ? '#34C759' : theme.dark ? '#39393D' : '#E5E5EA' }]}>
-          <View style={[styles.knob, { transform: [{ translateX: item.toggle ? 16 : 0 }] }]} />
-        </View>
-      ) : item.icon ? (
-        <GlyphIcon name={item.icon} glyph={item.glyph} color={theme.fg} size={19} glyphStyle={styles.glyphFallback} />
-      ) : null}
-    </Pressable>
-  )
-}
-
-function Item({ item, theme, onClose }: { item: MenuItem; theme: Theme; onClose: () => void }) {
-  // Tint rather than scale, matching `ActionSheet`: a full-width row that
-  // shrinks on touch looks like it is detaching from the card it sits in.
-  const press = usePressAnimation({ scale: 1 })
-
-  const tint = useAnimatedStyle(() => ({
-    backgroundColor: interpolateColor(
-      press.progress.value,
-      [0, 1],
-      ['transparent', theme.surfaceAlt],
-    ),
-  }))
-
-  return (
-    <AnimatedPressable
       onPress={() => {
         /*
          * Close first, act on the next frame.
@@ -126,33 +83,30 @@ function Item({ item, theme, onClose }: { item: MenuItem; theme: Theme; onClose:
         onClose()
         requestAnimationFrame(item.onPress)
       }}
-      {...press.pressProps}
-      android_ripple={{ color: theme.surfaceAlt }}
-      accessibilityRole="menuitem"
-      style={[styles.item, tint]}
+      android_ripple={{ color: kit.press(theme) }}
+      accessibilityRole={item.toggle === undefined ? 'menuitem' : 'switch'}
+      accessibilityState={item.toggle === undefined ? undefined : { checked: item.toggle }}
+      style={[styles.item, !first && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: kit.rule(theme) }]}
     >
       {item.icon ? (
-        <GlyphIcon
-          name={item.icon}
-          glyph={item.glyph}
-          color={theme.fgDim}
-          size={20}
-          glyphStyle={styles.glyphFallback}
-        />
+        <GlyphIcon name={item.icon} glyph={item.glyph} color={theme.fg} size={20} glyphStyle={styles.glyphFallback} />
       ) : (
-        <Text style={[styles.glyph, { color: theme.fgDim }]}>{item.glyph}</Text>
+        <Text style={[styles.glyph, { color: theme.fg }]}>{item.glyph}</Text>
       )}
-      <Text numberOfLines={1} style={[styles.label, { color: theme.fg }]}>
-        {item.toggle === undefined ? item.label : `${item.label}: ${item.toggle ? 'On' : 'Off'}`}
+      <Text numberOfLines={1} style={[styles.label, { color: theme.fg }, fonts.body]}>
+        {item.label}
       </Text>
-    </AnimatedPressable>
+      {item.toggle !== undefined ? <Toggle on={item.toggle} theme={theme} /> : null}
+    </Pressable>
   )
 }
 
 export function PopoverMenu({ visible, items, theme, top, right, onClose }: Props) {
   const reduced = useReducedMotion()
-  const folio = useLook() === 'folio'
-  // Folio separates the reading switches from the tools with a thin band.
+  const { height } = useWindowDimensions()
+  const { kit } = useKit()
+  const surface = kit.menu(theme)
+  // A thin band separates the reading switches from the tools.
   const firstToggle = items.findIndex((i) => i.toggle !== undefined)
 
   /** Keeps the Modal mounted through the exit animation. */
@@ -224,77 +178,43 @@ export function PopoverMenu({ visible, items, theme, top, right, onClose }: Prop
         accessibilityRole="menu"
         style={[
           styles.card,
-          folio
-            ? [styles.folioCard, { top, right }, theme.dark ? styles.folioCardDark : null]
-            : {
-                top,
-                right,
-                backgroundColor: theme.surface,
-                borderColor: theme.border,
-              },
+          kit.float(theme),
+          { top, right, maxHeight: height - top - EDGE, backgroundColor: surface.glass ? undefined : surface.fill },
           reduced ? undefined : card,
         ]}
       >
-        {folio ? (
-          <>
-            <Glass style={StyleSheet.absoluteFill} dark={theme.dark} tint={theme.dark ? 'rgba(30,30,32,0.82)' : 'rgba(250,250,252,0.86)'} />
-            {items.map((item, i) => (
-              <View key={item.key}>
-                {i === firstToggle && i > 0 ? (
-                  <View style={[styles.band, { backgroundColor: theme.dark ? 'rgba(255,255,255,0.06)' : 'rgba(60,60,67,0.07)' }]} />
-                ) : null}
-                <FolioItem item={item} theme={theme} first={i === 0 || i === firstToggle} onClose={onClose} />
-              </View>
-            ))}
-          </>
-        ) : (
-          items.map((item) => <Item key={item.key} item={item} theme={theme} onClose={onClose} />)
-        )}
+        {surface.glass ? <Glass style={StyleSheet.absoluteFill} dark={theme.dark} tint={surface.glass} /> : null}
+        {/* Scrolls when it must: on its side, a phone is shorter than the menu. */}
+        <ScrollView bounces={false} style={styles.list}>
+        {items.map((item, i) => (
+          <View key={item.key}>
+            {i === firstToggle && i > 0 ? <View style={[styles.band, { backgroundColor: kit.press(theme) }]} /> : null}
+            <Item item={item} theme={theme} first={i === 0 || i === firstToggle} onClose={onClose} />
+          </View>
+        ))}
+        </ScrollView>
       </Animated.View>
     </Modal>
   )
 }
 
+/** Kept clear below the menu. */
+const EDGE = 24
+
 const styles = StyleSheet.create({
+  list: { flexGrow: 0 },
   card: {
     position: 'absolute',
-    minWidth: 208,
-    borderRadius: 12,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingVertical: 6,
+    width: 280,
     overflow: 'hidden',
-    // The card floats over a document; without a shadow its edge is the only
-    // thing separating it from the page, and on a dark page that is not enough.
-    elevation: 8,
     transformOrigin: 'top right',
   },
-  item: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    paddingVertical: 13,
-    paddingHorizontal: 16,
-  },
+  item: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 48, paddingHorizontal: 16 },
   /* A fixed-width column so the labels align even though the glyphs do not
      share a width — "Aa" is far wider than the magnifier. */
   glyph: { width: 20, fontSize: 15, fontWeight: '600', textAlign: 'center' },
   // Inside GlyphIcon's 20 × 20 box, which already fixes the column width.
   glyphFallback: { fontSize: 15, fontWeight: '600' },
-  label: { fontSize: 15, flexShrink: 1 },
-
-  // Folio.
-  folioCard: {
-    position: 'absolute',
-    width: 268,
-    borderRadius: 20,
-    overflow: 'hidden',
-    transformOrigin: 'top right',
-    boxShadow: '0px 0px 0px 0.5px rgba(0,0,0,0.06), 0px 24px 60px rgba(0,0,0,0.2)',
-  },
-  folioCardDark: { borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255,255,255,0.12)' },
-  folioItem: { flexDirection: 'row', alignItems: 'center', gap: 12, height: 46, paddingHorizontal: 16 },
-  folioLabel: { flex: 1, fontFamily: 'Geist-Regular', fontSize: 16, letterSpacing: -0.2 },
+  label: { flex: 1, fontSize: 16 },
   band: { height: 8 },
-  track: { width: 40, height: 24, borderRadius: 12, padding: 2 },
-  knob: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#FFFFFF', boxShadow: '0px 1px 3px rgba(0,0,0,0.25)' },
 })

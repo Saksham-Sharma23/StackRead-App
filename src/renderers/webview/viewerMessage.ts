@@ -33,6 +33,12 @@ export interface ViewerMessage {
   scale?: number
   query?: string
   truncated?: boolean
+  /** 'search': more of the document is still arriving (AUDIT7 R7). */
+  pending?: boolean
+  /** 'search': a match has moved the page from where the reader was (AUDIT7 R6). */
+  away?: boolean
+  /** 'search': it could not be run (AUDIT7 R9). */
+  failed?: boolean
   offset?: number
   ms?: number
   anchors?: number
@@ -110,6 +116,9 @@ export function parseViewerMessage(data: unknown): ViewerMessage | null {
   set('href', str(m.href, LIMITS.href))
   if (typeof m.truncated === 'boolean') out.truncated = m.truncated
   if (typeof m.held === 'boolean') out.held = m.held
+  if (typeof m.pending === 'boolean') out.pending = m.pending
+  if (typeof m.away === 'boolean') out.away = m.away
+  if (typeof m.failed === 'boolean') out.failed = m.failed
   set('id', num(m.id, 0, 1e9))
   // At worst a page script answers "handled" to every tap and the bars stop
   // toggling on a tap; the ⋯ menu and back still work. Nothing else follows.

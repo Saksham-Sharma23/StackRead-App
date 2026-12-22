@@ -10,6 +10,7 @@ import { badgeOf } from '../storage/formats'
 import { CARD, type Theme } from '../ui/theme'
 import { usePressAnimation } from '../ui/usePressAnimation'
 import { useKit } from '../looks/kit'
+import { titleOf } from '../looks/text'
 import { SheetShell } from './SheetShell'
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
@@ -76,7 +77,7 @@ function Destination({
   count: number
   preview: FileEntry[]
   current: boolean
-  /** First row of the list: no rule above it in a kit look's panel. */
+  /** First row of the list: no rule above it in its panel. */
   first: boolean
   theme: Theme
   onPress: () => void
@@ -90,7 +91,7 @@ function Destination({
     backgroundColor: interpolateColor(
       press.progress.value,
       [0, 1],
-      ['transparent', theme.surfaceAlt],
+      ['transparent', kit.press(theme)],
     ),
   }))
 
@@ -99,13 +100,12 @@ function Destination({
       disabled={current}
       onPress={onPress}
       {...press.pressProps}
-      android_ripple={current ? undefined : { color: theme.surfaceAlt }}
+      android_ripple={current ? undefined : { color: kit.press(theme) }}
       style={[
         styles.row,
         tint,
         current && styles.rowDisabled,
-        kit && styles.kitRow,
-        kit && !first && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: kit.rule(theme) },
+        !first && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: kit.rule(theme) },
       ]}
       accessibilityRole="button"
       accessibilityLabel={
@@ -161,10 +161,10 @@ function Destination({
       </View>
 
       <View style={styles.text}>
-        <Text numberOfLines={1} style={[styles.title, { color: current ? theme.fgFaint : theme.fg }, fonts?.strong]}>
+        <Text numberOfLines={1} style={[styles.title, { color: current ? theme.fgFaint : theme.fg }, fonts.strong]}>
           {group.title}
         </Text>
-        <Text numberOfLines={1} style={[styles.meta, { color: theme.fgFaint }, fonts?.meta]}>
+        <Text numberOfLines={1} style={[styles.meta, { color: theme.fgFaint }, fonts.meta]}>
           {current ? 'Current group' : count === 0 ? 'Empty' : `${count} file${count === 1 ? '' : 's'}`}
         </Text>
       </View>
@@ -257,15 +257,15 @@ export function MoveSheet({
   const { fonts, kit } = useKit()
   return (
     <SheetShell visible={visible} theme={theme} onClose={onClose}>
-      <Text style={[styles.sheetTitle, { color: theme.fg }, fonts?.title, kit?.sheetTitle]}>Move to group</Text>
+      <Text style={[styles.sheetTitle, { color: theme.fg }, kit.sheetTitle]}>Move to group</Text>
       {file && (
-        <Text numberOfLines={1} style={[styles.sheetSub, { color: theme.fgDim }, fonts?.body]}>
-          {subtitle ?? file.name}
+        <Text numberOfLines={1} style={[styles.sheetSub, { color: theme.fgDim }, fonts.body]}>
+          {subtitle ?? titleOf(file)}
         </Text>
       )}
 
-      <ScrollView style={styles.list} contentContainerStyle={kit && styles.kitList} bounces={false}>
-        <View style={kit?.panel(theme)}>
+      <ScrollView style={styles.list} contentContainerStyle={styles.listContent} bounces={false}>
+        <View style={kit.panel(theme)}>
         {groups.map((group, i) => (
           <Destination
             key={group.id}
@@ -294,19 +294,18 @@ const CHIP_W = 34
 const CHIP_H = CHIP_W * (CARD.height / CARD.width)
 
 const styles = StyleSheet.create({
-  sheetTitle: { fontSize: 17, fontWeight: '700', paddingHorizontal: 20, paddingTop: 4 },
+  sheetTitle: { paddingHorizontal: 20, paddingTop: 4 },
   sheetSub: { fontSize: 13, paddingHorizontal: 20, paddingTop: 2, paddingBottom: 8 },
   list: { paddingVertical: 4 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
-    paddingHorizontal: 20,
+    paddingHorizontal: 14,
     paddingVertical: 11,
   },
   rowDisabled: { opacity: 0.55 },
-  kitList: { paddingHorizontal: 14, paddingBottom: 4 },
-  kitRow: { paddingHorizontal: 14 },
+  listContent: { paddingHorizontal: 14, paddingBottom: 4 },
   strip: { flexDirection: 'row', alignItems: 'center', width: CHIP_W * 2 },
   chip: {
     width: CHIP_W,
@@ -324,6 +323,6 @@ const styles = StyleSheet.create({
   },
   chipBadge: { flex: 1 },
   text: { flex: 1, gap: 1 },
-  title: { fontSize: 15, fontWeight: '600' },
+  title: { fontSize: 15 },
   meta: { fontSize: 12 },
 })

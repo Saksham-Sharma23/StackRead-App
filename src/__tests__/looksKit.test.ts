@@ -1,0 +1,138 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { join, relative } from 'node:path'
+
+import { runOnFakeDevice } from './support/device.ts'
+import type { LookKit } from '../looks/skin.ts'
+
+/*
+ * One app in every look (AUDIT7 A2, U1–U4, U8, U9). A look supplies its type,
+ * corners and colours; one set of parts draws every sheet, prompt, toast and
+ * menu from them. The kits here are the real ones.
+ */
+
+runOnFakeDevice({
+  'react-native': {
+    StyleSheet: { hairlineWidth: 0.5, create: (s: unknown) => s },
+    useColorScheme: () => 'light',
+    Platform: { OS: 'android' },
+  },
+  'store/appearance': { useResolvedAppearance: () => ({ look: 'classic', dark: false }) },
+})
+
+const { makeKit, CLASSIC_KIT, CLASSIC_FONTS } = await import('../looks/makeKit.ts')
+const { FOLIO_KIT } = await import('../looks/folioKit.ts')
+const { folioTheme, luminance, paletteTheme } = await import('../looks/appearance.ts')
+const { THEME_NAMES } = await import('../looks/palettes.ts')
+const { light, dark } = await import('../ui/theme.ts')
+
+const SRC = fileURLToPath(new URL('../', import.meta.url))
+const source = (path: string) => readFileSync(join(SRC, path), 'utf8')
+const files = (dir: string): string[] =>
+  readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name)
+    if (statSync(path).isDirectory()) return name === '__tests__' ? [] : files(path)
+    return /\.tsx?$/.test(name) ? [path] : []
+  })
+const code = files(SRC).map((path) => ({ path: relative(SRC, path).replace(/\\/g, '/'), text: readFileSync(path, 'utf8') }))
+
+const rounded = makeKit({ fonts: CLASSIC_FONTS, corner: 12 })
+const square = makeKit({ fonts: CLASSIC_FONTS, corner: 0 })
+const palettes = THEME_NAMES.map((name) => ({ name: name as string, theme: paletteTheme(name) }))
+const cases: { name: string; kit: LookKit; theme: typeof light }[] = [
+  ...[
+    { name: 'Classic light', theme: light },
+    { name: 'Classic dark', theme: dark },
+  ].map((c) => ({ ...c, kit: CLASSIC_KIT })),
+  ...[false, true].map((d) => ({ name: `Folio ${d ? 'dark' : 'light'}`, theme: folioTheme(d), kit: FOLIO_KIT })),
+  ...palettes.map((c) => ({ ...c, kit: rounded })),
+  ...palettes.map((c) => ({ ...c, name: `${c.name}, square`, kit: square })),
+]
+
+/** A colour over an opaque one, as the screen shows it. */
+function over(colour: string, under: string): string {
+  const m = /^rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)$/.exec(colour)
+  if (!m) return colour
+  const base = [1, 3, 5].map((i) => parseInt(under.slice(i, i + 2), 16))
+  const mixed = [m[1], m[2], m[3]].map((v, i) => Math.round(Number(v) * Number(m[4]) + base[i] * (1 - Number(m[4]))))
+  return `#${mixed.map((v) => v.toString(16).padStart(2, '0')).join('')}`
+}
+const contrast = (a: string, b: string) => {
+  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p)
+  return (x + 0.05) / (y + 0.05)
+}
+
+test('every look has a kit, with every part in it', () => {
+  // `LookKit` has no optional fields, and a skin cannot leave the kit out.
+  const skin = source('looks/skin.ts')
+  const kit = skin.slice(skin.indexOf('export interface LookKit'), skin.indexOf('export interface Skin'))
+  assert.doesNotMatch(kit, /^  \w+\?:/m)
+  assert.match(skin, /^  kit: LookKit$/m)
+  assert.deepEqual(Object.keys(FOLIO_KIT).sort(), Object.keys(CLASSIC_KIT).sort())
+})
+
+for (const { name, kit, theme } of cases) {
+  test(`${name}: buttons, rows and prompts are readable`, () => {
+    const sheet = kit.sheet(theme).fill
+    const read = (what: string, ink: string, fill: string, on = sheet) => {
+      const c = contrast(ink, over(fill, on))
+      assert.ok(c >= 4.5, `${what} is ${c.toFixed(2)}`)
+    }
+    for (const part of ['primary', 'secondary'] as const) {
+      const { ink, fill } = kit[part](theme)
+      read(`${part} button`, ink, fill)
+    }
+    const surfaces = {
+      sheet,
+      panel: kit.panel(theme).backgroundColor as string,
+      menu: kit.menu(theme).fill,
+      float: kit.float(theme).backgroundColor as string,
+      field: kit.field(theme).backgroundColor as string,
+    }
+    for (const [where, fill] of Object.entries(surfaces)) {
+      for (const ink of ['fg', 'fgDim', 'fgFaint', 'danger', 'accent'] as const) read(`${ink} on ${where}`, theme[ink], fill)
+    }
+  })
+}
+
+test('no shared part asks which look it is in', () => {
+  for (const { path, text } of code) {
+    if (!path.startsWith('components/')) continue
+    assert.doesNotMatch(text, /\buseLook\(\)|look === 'folio'|\bkit \?|\bkit\?\.|\bfonts\?\./, path)
+  }
+})
+
+test('nothing is drawn plain white on the accent (AUDIT7 U8)', () => {
+  for (const { path, text } of code) {
+    assert.doesNotMatch(text, /backgroundColor: theme\.accent[^\n]*color: '(#fff|white|#ffffff)'/i, path)
+  }
+  assert.match(source('components/DraggableCard.tsx'), /styles\.selectCheck, \{ color: theme\.onAccent \}/)
+})
+
+test('one switch, one stepper, one of each sheet', () => {
+  for (const { path, text } of code) {
+    assert.doesNotMatch(text, /^import \{[^}]*\bSwitch\b[^}]*\} from 'react-native'/m, `${path} draws Android's own switch`)
+  }
+})
+
+/** Labels were 9.5 to 11 pt (AUDIT7 U9). */
+test('no text in the app is smaller than 12', () => {
+  for (const { path, text } of code) {
+    for (const [, size] of text.matchAll(/fontSize: (\d+(?:\.\d+)?)\b/g)) {
+      assert.ok(Number(size) >= 12, `${path} has text at ${size}`)
+    }
+  }
+})
+
+test('the small buttons are 48 across, or reach it', () => {
+  assert.match(source('components/StepButton.tsx'), /export const TOUCH = 48/)
+  // Drawn small, caught large: the dot sits inside a 48 dp target.
+  for (const path of ['components/FileCard.tsx', 'looks/folio.tsx']) {
+    const text = source(path)
+    assert.match(text, /menuDot:/, path)
+    const target = /\n  menu(?:Btn|Hit): \{([^}]*)\}/.exec(text)?.[1] ?? ''
+    assert.match(target, /width: (48|TOUCH), height: (48|TOUCH)/, `${path} card menu`)
+  }
+})

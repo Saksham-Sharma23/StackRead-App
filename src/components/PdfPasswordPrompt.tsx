@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
+import { StyleSheet, Text, TextInput, View } from 'react-native'
 
 import type { Theme } from '../ui/theme'
 import { useKit } from '../looks/kit'
+import { KitButton } from './KitButton'
 
 /**
  * Asks for a protected PDF's password, in the reader, where the page would be
@@ -39,8 +40,8 @@ export function PdfPasswordPrompt({
 
   return (
     <View style={[styles.host, { backgroundColor: theme.bg }]}>
-      <Text style={[styles.title, { color: theme.fg }, fonts?.title, kit && styles.kitTitle]}>{title}</Text>
-      <Text style={[styles.body, { color: theme.fgDim }, fonts?.body]}>
+      <Text style={[styles.title, { color: theme.fg }, fonts.title]}>{title}</Text>
+      <Text style={[styles.body, { color: theme.fgDim }, fonts.body]}>
         Enter its password to read it. StackRead keeps the password only until the app is closed.
       </Text>
       <TextInput
@@ -60,49 +61,33 @@ export function PdfPasswordPrompt({
         selectionColor={theme.accent}
         style={[
           styles.input,
-          { color: theme.fg, borderColor: theme.border, backgroundColor: theme.surface },
-          kit?.field(theme),
-          fonts?.body,
+          { color: theme.fg },
+          kit.field(theme),
+          fonts.body,
           wrong ? { borderColor: theme.danger } : null,
         ]}
       />
       {wrong && (
-        <Text style={[styles.wrong, { color: theme.danger }, fonts?.body]} accessibilityLiveRegion="polite">
+        <Text style={[styles.wrong, { color: theme.danger }, fonts.body]} accessibilityLiveRegion="polite">
           That password didn’t open it. Try again.
         </Text>
       )}
-      <Pressable
-        onPress={submit}
-        disabled={!value}
-        accessibilityRole="button"
-        accessibilityState={{ disabled: !value }}
-        style={({ pressed }) => [
-          styles.button,
-          { backgroundColor: kit ? kit.primary(theme).fill : theme.accent, opacity: !value ? 0.4 : pressed ? 0.8 : 1 },
-          kit && [kit.button, styles.kitButton],
-        ]}
-      >
-        <Text style={[styles.buttonText, fonts?.strong, kit && { color: kit.primary(theme).ink }]}>Open</Text>
-      </Pressable>
+      <KitButton theme={theme} label="Open" primary disabled={!value} onPress={submit} style={styles.button} />
     </View>
   )
 }
 
 const styles = StyleSheet.create({
   host: { flex: 1, alignItems: 'center', paddingHorizontal: 28, paddingTop: '28%', gap: 10 },
-  title: { fontSize: 17, fontWeight: '600', textAlign: 'center' },
+  title: { fontSize: 20, textAlign: 'center' },
   body: { fontSize: 13, textAlign: 'center', lineHeight: 19, marginBottom: 8 },
   input: {
     alignSelf: 'stretch',
     borderWidth: 1.5,
-    borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 11,
     fontSize: 16,
   },
   wrong: { fontSize: 13, alignSelf: 'stretch' },
-  button: { alignSelf: 'stretch', alignItems: 'center', borderRadius: 10, paddingVertical: 12, marginTop: 4 },
-  buttonText: { color: '#fff', fontSize: 15, fontWeight: '600' },
-  kitTitle: { fontSize: 20, letterSpacing: -0.4 },
-  kitButton: { paddingVertical: 0, justifyContent: 'center' },
+  button: { alignSelf: 'stretch', marginTop: 4 },
 })

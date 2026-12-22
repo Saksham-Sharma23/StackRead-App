@@ -14,7 +14,7 @@ import { useLastRead } from './src/store/lastRead'
 import type { OpenRect } from './src/ui/openTransition'
 import { useLibrary } from './src/store/library'
 import { useAppLock } from './src/store/appLock'
-import { useLook, useTheme } from './src/ui/theme'
+import { useTheme } from './src/ui/theme'
 import { useAppLifecycle } from './src/ui/useAppLifecycle'
 import { perf, reportStartup } from './src/ui/perf'
 import { installCrashLog, takePendingCrashReport } from './src/ui/crashLog'
@@ -96,7 +96,6 @@ SplashScreen.preventAutoHideAsync().catch(() => {
 
 function Root() {
   const theme = useTheme()
-  const look = useLook()
   const [reading, setReading] = useState<FileEntry | null>(null)
 
   /*
@@ -327,11 +326,10 @@ function Root() {
   return (
     <>
       {/*
-        Classic's reader bar is always near-black, so it takes light icons. A
-        look's reader bar is the look's own background — cream in Paper, for
-        one — so it takes icons that suit the theme, like the board does.
+        The board's. A reader bar sets its own while it is up, to suit its own
+        background, and so does the Appearance screen: the last one mounted wins.
       */}
-      <StatusBar style={reading && look === 'classic' ? 'light' : theme.dark ? 'light' : 'dark'} />
+      <StatusBar style={theme.dark ? 'light' : 'dark'} />
       {/*
         The board is unmounted while a file is open, and comes back the moment
         the reader starts to close — not when it finishes.

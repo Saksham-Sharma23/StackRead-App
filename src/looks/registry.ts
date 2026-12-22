@@ -1,9 +1,8 @@
 import { useAppearance } from '../store/appearance'
 import { useLook } from '../ui/theme'
-import type { ActiveLook, FolioMode, Look } from './appearance'
+import { switchLook, type ActiveLook, type FolioMode, type Look } from './appearance'
 import type { ThemeName } from './palettes'
-import type { LookFonts, Skin } from './skin'
-import type { SheetAction } from '../components/ActionSheet'
+import type { Skin } from './skin'
 
 /**
  * Which skin draws each look. Classic has none, on purpose: a screen that gets
@@ -52,52 +51,24 @@ export const LOOK_CHOICES: { look: Look; label: string; home?: ThemeName; follow
 ]
 
 /**
- * Switches look, in the look's own colour theme.
+ * Switches look, in the colours it was last left in (`switchLook`).
  *
- * Folio and Classic keep their own light/dark colours (Folio's mode is its
- * own setting, `setFolioMode`). Modern follows the phone between a light and
- * a dark theme. The others are designed around one theme each, so they pin
- * it. Choosing other pairs is the full Appearance screen's job (TASKS3 L2).
+ * Folio and Classic have their own light and dark (`setMode`). The first time a
+ * palette look is chosen it takes the colours it is designed around: Modern a
+ * light and a dark theme with the phone, the others one theme each.
  */
 export function chooseLook(look: Look) {
   const s = useAppearance.getState()
-  const choice = LOOK_CHOICES.find((c) => c.look === look)
-  s.set('look', look)
-  if (choice?.follow) {
-    s.set('lightTheme', choice.follow[0])
-    s.set('darkTheme', choice.follow[1])
-    s.set('followSystem', true)
-  } else if (choice?.home) {
-    s.set('theme', choice.home)
-    s.set('followSystem', false)
-  }
+  // One write, so no frame is drawn in the new look with the old one's colours.
+  s.restore(switchLook(s.saved(), look, LOOK_CHOICES.find((c) => c.look === look) ?? {}))
 }
 
-/**
- * The look picker's rows, shared by the board's ⋯ sheet and the reader's ⋯
- * menu so the two can never offer different looks. `current` is the stored
- * look; it is shown, marked and not selectable.
- */
-export function lookSheetActions(current: Look): SheetAction[] {
-  return LOOK_CHOICES.map((c) => ({
-    key: c.look,
-    label: c.label,
-    meta: c.look === current ? 'current' : undefined,
-    disabled: c.look === current,
-    onPress: () => chooseLook(c.look),
-  }))
-}
-
-/** Folio's light/dark: Automatic (follow the phone), Light or Dark. */
-export function setFolioMode(mode: FolioMode) {
-  useAppearance.getState().set('folioMode', mode)
+/** Light or dark for a look with its own colours: Automatic (follow the phone), Light or Dark. */
+export function setMode(look: 'folio' | 'classic', mode: FolioMode) {
+  useAppearance.getState().set(look === 'folio' ? 'folioMode' : 'classicMode', mode)
 }
 
 export function useSkin(): Skin | undefined {
   return skinFor(useLook())
 }
 
-/** The look's type for shared sheets; null in Classic, so they keep their own. */
-export function useLookFonts(): LookFonts | null {
-  return useSkin()?.fonts ?? null
-}

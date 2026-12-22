@@ -42,11 +42,11 @@ export function FileRenderer(props: RendererProps) {
     case 'mobi':
       return <WebViewRenderer {...props} />
     default:
-      return <ComingSoon label={badgeOf(file.storedName).label} name={file.name} />
+      return <NoReader label={badgeOf(file.storedName).label} name={file.name} />
   }
 }
 
-function ComingSoon({ label, name }: { label: string; name: string }) {
+function NoReader({ label, name }: { label: string; name: string }) {
   const theme = useTheme()
   return (
     <View style={[styles.center, { backgroundColor: theme.bg }]}>
@@ -57,7 +57,7 @@ function ComingSoon({ label, name }: { label: string; name: string }) {
         {name}
       </Text>
       <Text style={[styles.body, { color: theme.fgDim }]}>
-        This format is imported and tracked. Its reader arrives in the next phase.
+        StackRead can’t show this kind of file. You can open it in another app from its ⋯ menu.
       </Text>
     </View>
   )

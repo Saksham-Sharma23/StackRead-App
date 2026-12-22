@@ -3,36 +3,39 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated'
 
 import { usePendingRemoval } from '../store/pendingRemoval'
+import { useUndoNotice } from '../store/undoNotice'
+import { titleOf } from '../looks/text'
 import type { Theme } from '../ui/theme'
 import { Duration, Ease, layoutTransition } from '../ui/motion'
 import { useKit } from '../looks/kit'
 
 /**
- * Undo affordance for a file inside its 5-second removal window.
+ * Undo for a removal inside its 5-second window, and for the other changes that
+ * offer one (`store/undoNotice`).
  *
- * Multiple removals can be pending at once, so these stack — each with its own
- * timer, exactly as on desktop.
+ * Several can be on offer at once, so these stack — each with its own timer,
+ * exactly as on desktop.
  */
 
 /** Gap between the lowest toast and whatever is below it. */
 const TOAST_GAP = 18
-/** Row pitch: toast height (~45) plus the gap. */
-const TOAST_PITCH = 58
+const TOAST_H = 52
+/** Row pitch: a toast and the gap above it. */
+const TOAST_PITCH = TOAST_H + 10
 
 function Toast({
-  id,
   label,
+  onUndo,
   theme,
   index,
   bottomInset,
 }: {
-  id: string
   label: string
+  onUndo: () => void
   theme: Theme
   index: number
   bottomInset: number
 }) {
-  const undo = usePendingRemoval((s) => s.undo)
   const { fonts, kit } = useKit()
 
   return (
@@ -42,10 +45,12 @@ function Toast({
       // Toasts stack by index, so undoing the first one moves the rest. Without
       // this they would teleport into their new slots while the first fades.
       layout={layoutTransition()}
+      accessibilityLiveRegion="polite"
       style={[
+        // Floats like the look's other bars: its surface, its corners.
+        kit.float(theme),
         styles.toast,
         {
-          backgroundColor: theme.dark ? '#2a2a32' : '#23232b',
           /*
            * The safe-area inset is not optional here.
            *
@@ -61,17 +66,13 @@ function Toast({
            */
           bottom: bottomInset + TOAST_GAP + index * TOAST_PITCH,
         },
-        // A kit look floats it like its other bars: its surface, its corners.
-        kit && [kit.float(theme), styles.kitToast],
       ]}
     >
-      <Text numberOfLines={1} style={[styles.text, fonts?.medium, kit && { color: theme.fg }]}>
+      <Text numberOfLines={1} style={[styles.text, { color: theme.fg }, fonts.medium]}>
         {label}
       </Text>
-      <Pressable onPress={() => undo(id)} hitSlop={8} accessibilityRole="button" accessibilityLabel="Undo">
-        <Text style={[styles.action, { color: kit ? theme.accent : theme.dark ? '#7fb0ff' : '#8fbaff' }, fonts?.strong, kit && styles.kitAction]}>
-          {kit ? 'Undo' : 'UNDO'}
-        </Text>
+      <Pressable onPress={onUndo} accessibilityRole="button" accessibilityLabel={`Undo: ${label}`} style={styles.undo}>
+        <Text style={[styles.action, { color: theme.accent }, fonts.strong]}>Undo</Text>
       </Pressable>
     </Animated.View>
   )
@@ -79,10 +80,13 @@ function Toast({
 
 export function UndoToasts({ theme }: { theme: Theme }) {
   const pending = usePendingRemoval((s) => s.pending)
+  const undoRemoval = usePendingRemoval((s) => s.undo)
+  const notices = useUndoNotice((s) => s.notices)
+  const undoNotice = useUndoNotice((s) => s.undo)
   // Read once here rather than per toast: the whole stack shares one inset, and
   // a hook per row would recompute it for every pending removal.
   const insets = useSafeAreaInsets()
-  if (!pending.length) return null
+  if (!pending.length && !notices.length) return null
 
   /*
    * One toast per *action*, not per file.
@@ -101,10 +105,20 @@ export function UndoToasts({ theme }: { theme: Theme }) {
       {toasts.map((p, i) => (
         <Toast
           key={p.batchId ?? p.entry.id}
-          id={p.entry.id}
-          label={p.batchLabel ?? `Removed “${p.entry.name}”`}
+          label={p.batchLabel ?? `Removed “${titleOf(p.entry)}”`}
+          onUndo={() => undoRemoval(p.entry.id)}
           theme={theme}
           index={i}
+          bottomInset={insets.bottom}
+        />
+      ))}
+      {notices.map((n, i) => (
+        <Toast
+          key={n.id}
+          label={n.label}
+          onUndo={() => undoNotice(n.id)}
+          theme={theme}
+          index={toasts.length + i}
           bottomInset={insets.bottom}
         />
       ))}
@@ -115,17 +129,17 @@ export function UndoToasts({ theme }: { theme: Theme }) {
 const styles = StyleSheet.create({
   toast: {
     position: 'absolute',
-    left: 16,
-    right: 16,
+    left: 12,
+    right: 12,
+    minHeight: TOAST_H,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
-    paddingVertical: 13,
-    paddingHorizontal: 16,
-    borderRadius: 12,
+    gap: 8,
+    paddingLeft: 20,
+    paddingRight: 6,
   },
-  text: { color: '#fff', flex: 1, fontSize: 14 },
-  action: { fontWeight: '700', fontSize: 13, letterSpacing: 0.6 },
-  kitToast: { left: 12, right: 12, paddingVertical: 16, paddingHorizontal: 20 },
-  kitAction: { fontSize: 15, letterSpacing: 0 },
+  text: { flex: 1, fontSize: 14 },
+  // The full height of the toast: a target that expires must be easy to hit.
+  undo: { minHeight: 48, minWidth: 64, alignItems: 'center', justifyContent: 'center' },
+  action: { fontSize: 15 },
 })

@@ -43,7 +43,7 @@ export function useThumbnail(file: FileEntry): void {
     void (async () => {
       const entry = latest.current
       const result = await ensureThumbnail(entry)
-      if (!cancelled && result) setThumb(entry.id, result.thumb, result.thumbhash)
+      if (!cancelled && result) setThumb(entry.id, result.thumb, result.thumbhash, result.title)
     })()
 
     return () => {

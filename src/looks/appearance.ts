@@ -30,23 +30,40 @@ export const FREE_LOOKS: readonly Look[] = ['folio', 'classic']
 export const READING_FONTS = ['default', 'literata', 'sourceSerif', 'atkinson', 'geist', 'mono'] as const
 export type ReadingFont = (typeof READING_FONTS)[number]
 
-/** Folio's light or dark: follow the phone, or pin one. */
+/** Light or dark for the looks with colours of their own, Folio and Classic: follow the phone, or pin one. */
 export const FOLIO_MODES = ['system', 'light', 'dark'] as const
 export type FolioMode = (typeof FOLIO_MODES)[number]
 
-/** What is saved. Every field is the user's own choice, Pro or not. */
-export interface StoredAppearance {
-  look: Look
-  /** The theme used when `followSystem` is off (the palette looks). */
+/** The colours a palette look draws with. */
+export interface LookColours {
+  /** The theme used when `followSystem` is off. */
   theme: ThemeName
   /** Switch between `lightTheme` and `darkTheme` with the phone's setting. */
   followSystem: boolean
   lightTheme: ThemeName
   darkTheme: ThemeName
+}
+
+/** The looks whose colours are chosen from the palettes. */
+export const PALETTE_LOOKS = ['modern', 'notebook', 'shelf', 'terminal'] as const
+export type PaletteLook = (typeof PALETTE_LOOKS)[number]
+const isPaletteLook = (look: Look): look is PaletteLook => (PALETTE_LOOKS as readonly Look[]).includes(look)
+
+/** What is saved. Every field is the user's own choice, Pro or not. */
+export interface StoredAppearance extends LookColours {
+  look: Look
   /** `default` keeps the reader's current typeface. */
   readingFont: ReadingFont
   /** Folio's light/dark. Its own field, so it never disturbs a palette look's themes. */
   folioMode: FolioMode
+  /** Classic's, for the same reason. */
+  classicMode: FolioMode
+  /**
+   * Each palette look's colours as they were when it was last left. The four
+   * fields above are the current look's. Trying another look used to overwrite
+   * them, so coming back lost the colours the user had chosen (AUDIT7 U6).
+   */
+  remembered: Partial<Record<PaletteLook, LookColours>>
 }
 
 export const DEFAULT_APPEARANCE: StoredAppearance = {
@@ -57,22 +74,23 @@ export const DEFAULT_APPEARANCE: StoredAppearance = {
   darkTheme: 'Midnight',
   readingFont: 'default',
   folioMode: 'system',
+  classicMode: 'system',
+  remembered: {},
 }
 
-/** What to draw with. Classic carries no theme: it keeps its own colours. */
+/** What to draw with. Folio and Classic carry no theme: each has its own light and dark colours. */
 export type ResolvedAppearance =
-  | { look: 'classic' }
-  | { look: 'folio'; dark: boolean }
+  | { look: 'classic' | 'folio'; dark: boolean }
   | { look: Exclude<Look, 'classic' | 'folio'>; theme: ThemeName }
 
-/** One shared object, so React sees the same value every time Classic resolves. */
-export const CLASSIC: ResolvedAppearance = Object.freeze({ look: 'classic' as const })
-/** Folio's two resolutions, shared for the same reason. */
+/** Shared objects, so React sees the same value every time one resolves. */
+export const CLASSIC_LIGHT: ResolvedAppearance = Object.freeze({ look: 'classic' as const, dark: false })
+export const CLASSIC_DARK: ResolvedAppearance = Object.freeze({ look: 'classic' as const, dark: true })
 export const FOLIO_LIGHT: ResolvedAppearance = Object.freeze({ look: 'folio' as const, dark: false })
 export const FOLIO_DARK: ResolvedAppearance = Object.freeze({ look: 'folio' as const, dark: true })
 
-/** Whether Folio draws dark: its pinned mode, or the phone's. */
-export function folioIsDark(mode: FolioMode, systemDark: boolean): boolean {
+/** Whether Folio or Classic draws dark: its pinned mode, or the phone's. */
+export function modeIsDark(mode: FolioMode, systemDark: boolean): boolean {
   return mode === 'system' ? systemDark : mode === 'dark'
 }
 
@@ -82,33 +100,60 @@ export function folioIsDark(mode: FolioMode, systemDark: boolean): boolean {
  * the fallback is the app as it ships.
  */
 export function resolveAppearance(stored: StoredAppearance, isPro: boolean, systemDark: boolean): ResolvedAppearance {
-  if (stored.look === 'classic') return CLASSIC
-  if (stored.look === 'folio' || !isPro) return folioIsDark(stored.folioMode, systemDark) ? FOLIO_DARK : FOLIO_LIGHT
+  if (stored.look === 'classic') return modeIsDark(stored.classicMode, systemDark) ? CLASSIC_DARK : CLASSIC_LIGHT
+  if (stored.look === 'folio' || !isPro) return modeIsDark(stored.folioMode, systemDark) ? FOLIO_DARK : FOLIO_LIGHT
   const theme = stored.followSystem ? (systemDark ? stored.darkTheme : stored.lightTheme) : stored.theme
   return { look: stored.look, theme }
+}
+
+/** The colours a look is designed around: its light and dark pair (Modern), or its one theme. */
+export interface LookHome {
+  home?: ThemeName
+  follow?: readonly [ThemeName, ThemeName]
+}
+
+/** What a palette look would draw with if chosen: the colours it was left in, or its own. */
+function coloursFor(look: PaletteLook, stored: StoredAppearance, { home, follow }: LookHome): LookColours {
+  const { theme, lightTheme, darkTheme, followSystem } = stored
+  if (look === stored.look) return { theme, lightTheme, darkTheme, followSystem }
+  return (
+    stored.remembered[look] ?? {
+      theme: home ?? DEFAULT_APPEARANCE.theme,
+      followSystem: follow !== undefined,
+      lightTheme: follow?.[0] ?? DEFAULT_APPEARANCE.lightTheme,
+      darkTheme: follow?.[1] ?? DEFAULT_APPEARANCE.darkTheme,
+    }
+  )
+}
+
+/** The stored choice after switching look: the old look's colours put away, the new one's brought out. */
+export function switchLook(stored: StoredAppearance, look: Look, home: LookHome): StoredAppearance {
+  if (look === stored.look) return stored
+  const remembered = isPaletteLook(stored.look)
+    ? { ...stored.remembered, [stored.look]: coloursFor(stored.look, stored, {}) }
+    : stored.remembered
+  // Folio and Classic have their own light and dark, and leave these alone.
+  const colours = isPaletteLook(look) ? coloursFor(look, stored, home) : null
+  return { ...stored, ...colours, look, remembered }
 }
 
 /**
  * The colour theme a look's tile on the Appearance screen previews, or null
  * for Classic and Folio (which draw with their own light/dark colours).
  *
- * The look in use previews exactly what it would draw — the stored theme, or
- * the light/dark pair following the phone. Any other look previews what
- * choosing it would give: its pair if it follows the phone (Modern), else its
- * home theme. So every tile is a true picture of the board you would get.
+ * The look in use previews exactly what it draws, and any other what choosing
+ * it would give (`coloursFor`), so every tile is a true picture of the board
+ * you would get.
  */
 export function previewTheme(
   look: Look,
   stored: StoredAppearance,
   systemDark: boolean,
-  choice: { home?: ThemeName; follow?: readonly [ThemeName, ThemeName] },
+  choice: LookHome,
 ): ThemeName | null {
-  if (look === 'classic' || look === 'folio') return null
-  if (look === stored.look) {
-    return stored.followSystem ? (systemDark ? stored.darkTheme : stored.lightTheme) : stored.theme
-  }
-  if (choice.follow) return systemDark ? choice.follow[1] : choice.follow[0]
-  return choice.home ?? stored.theme
+  if (!isPaletteLook(look)) return null
+  const { followSystem, theme, lightTheme, darkTheme } = coloursFor(look, stored, choice)
+  return followSystem ? (systemDark ? darkTheme : lightTheme) : theme
 }
 
 /** Whether a look is behind the paywall for this user. Folio and Classic never are. */
@@ -131,14 +176,25 @@ export function sanitizeAppearance(raw: unknown): StoredAppearance {
   const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   const pick = <T extends string>(v: unknown, allowed: readonly T[], fallback: T): T =>
     typeof v === 'string' && (allowed as readonly string[]).includes(v) ? (v as T) : fallback
+  const colours = (from: Record<string, unknown>): LookColours => ({
+    theme: pick(from.theme, THEME_NAMES, DEFAULT_APPEARANCE.theme),
+    followSystem: typeof from.followSystem === 'boolean' ? from.followSystem : DEFAULT_APPEARANCE.followSystem,
+    lightTheme: pick(from.lightTheme, THEME_NAMES, DEFAULT_APPEARANCE.lightTheme),
+    darkTheme: pick(from.darkTheme, THEME_NAMES, DEFAULT_APPEARANCE.darkTheme),
+  })
+  const kept = r.remembered && typeof r.remembered === 'object' ? (r.remembered as Record<string, unknown>) : {}
+  const remembered: StoredAppearance['remembered'] = {}
+  for (const look of PALETTE_LOOKS) {
+    const saved = kept[look]
+    if (saved && typeof saved === 'object') remembered[look] = colours(saved as Record<string, unknown>)
+  }
   return {
     look: r.folio === true ? 'folio' : pick(r.look, LOOKS, DEFAULT_APPEARANCE.look),
-    theme: pick(r.theme, THEME_NAMES, DEFAULT_APPEARANCE.theme),
-    followSystem: typeof r.followSystem === 'boolean' ? r.followSystem : DEFAULT_APPEARANCE.followSystem,
-    lightTheme: pick(r.lightTheme, THEME_NAMES, DEFAULT_APPEARANCE.lightTheme),
-    darkTheme: pick(r.darkTheme, THEME_NAMES, DEFAULT_APPEARANCE.darkTheme),
+    ...colours(r),
     readingFont: pick(r.readingFont, READING_FONTS, DEFAULT_APPEARANCE.readingFont),
     folioMode: pick(r.folioMode, FOLIO_MODES, DEFAULT_APPEARANCE.folioMode),
+    classicMode: pick(r.classicMode, FOLIO_MODES, DEFAULT_APPEARANCE.classicMode),
+    remembered,
   }
 }
 

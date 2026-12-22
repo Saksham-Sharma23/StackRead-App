@@ -139,7 +139,9 @@ test('A3: Go to page is a Sheet value, so immersive mode and auto-hide stand dow
 
 test('A4: a retry waits for the fresh WebView to boot before pushing', () => {
   const r = source('renderers/WebViewRenderer.tsx')
-  const retry = r.slice(r.indexOf('const retryOpen'), r.indexOf('setRetry((n) => n + 1)'))
+  // Through `startAgain`, which a page that died uses too (AUDIT7 R11).
+  const retry = r.slice(r.indexOf('const startAgain'), r.indexOf('setRetry((n) => n + 1)'))
+  assert.match(retry.slice(retry.indexOf('const retryOpen')), /startAgain\(\)/)
   assert.ok(retry.includes('setBooted(false)') && retry.includes('setRendered(false)'))
 })
 
@@ -238,7 +240,7 @@ test('P2: the shelf watches a version, not every file', () => {
   assert.ok(shelf.includes('useLibrary((s) => s.shelfVersion)'))
   assert.ok(!shelf.includes('useLibrary((s) => s.filesById)'))
   const store = source('store/library.ts')
-  const marked = store.slice(store.indexOf('markOpened: (times) =>'), store.indexOf('recordSizes: (sizes) =>'))
+  const marked = store.slice(store.indexOf('markOpened: (times, titles = {}) =>'), store.indexOf('recordSizes: (sizes) =>'))
   assert.ok(marked.includes('shelfVersion: s.shelfVersion + 1'), 'a reader closing is what moves the shelf')
 })
 

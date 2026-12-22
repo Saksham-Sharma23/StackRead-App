@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Pressable, StyleSheet, Text, TextInput, View, type KeyboardTypeOptions } from 'react-native'
+import { StyleSheet, Text, TextInput, View, type KeyboardTypeOptions } from 'react-native'
 
 import type { Theme } from '../ui/theme'
 import { useKit } from '../looks/kit'
+import { KitButton } from './KitButton'
 import { SheetShell } from './SheetShell'
 
 /**
@@ -56,7 +57,7 @@ export function TextPromptSheet({
   return (
     <SheetShell visible={visible} theme={theme} onClose={onClose}>
       <View style={styles.body}>
-        <Text style={[styles.title, { color: theme.fg }, fonts?.title, kit?.sheetTitle]}>{title}</Text>
+        <Text style={[{ color: theme.fg }, kit.sheetTitle]}>{title}</Text>
         <TextInput
           value={value}
           onChangeText={setValue}
@@ -71,35 +72,16 @@ export function TextPromptSheet({
           selectionColor={theme.accent}
           style={[
             styles.input,
-            { color: theme.fg, borderColor: theme.border, backgroundColor: theme.surface },
-            kit?.field(theme),
-            fonts?.body,
+            { color: theme.fg },
+            kit.field(theme),
+            fonts.body,
             error ? { borderColor: theme.danger } : null,
           ]}
         />
-        {error && <Text style={[styles.error, { color: theme.danger }, fonts?.body]}>{error}</Text>}
+        {error && <Text style={[styles.error, { color: theme.danger }, fonts.body]}>{error}</Text>}
         <View style={styles.row}>
-          <Pressable
-            onPress={onClose}
-            accessibilityRole="button"
-            style={[styles.button, { borderColor: theme.border }, kit && [kit.button, styles.kitButton, { backgroundColor: kit.secondary(theme).fill }]]}
-          >
-            <Text style={[styles.buttonText, { color: theme.fg }, fonts?.strong]}>Cancel</Text>
-          </Pressable>
-          <Pressable
-            onPress={submit}
-            disabled={!canSubmit}
-            accessibilityRole="button"
-            accessibilityState={{ disabled: !canSubmit }}
-            style={[
-              styles.button,
-              styles.primary,
-              { backgroundColor: kit ? kit.primary(theme).fill : theme.accent, opacity: canSubmit ? 1 : 0.4 },
-              kit && [kit.button, styles.kitButton],
-            ]}
-          >
-            <Text style={[styles.buttonText, styles.primaryText, fonts?.strong, kit && { color: kit.primary(theme).ink }]}>{submitLabel}</Text>
-          </Pressable>
+          <KitButton theme={theme} label="Cancel" onPress={onClose} style={styles.button} />
+          <KitButton theme={theme} label={submitLabel} primary disabled={!canSubmit} onPress={submit} style={styles.button} />
         </View>
       </View>
     </SheetShell>
@@ -108,14 +90,8 @@ export function TextPromptSheet({
 
 const styles = StyleSheet.create({
   body: { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 12, gap: 10 },
-  title: { fontSize: 17, fontWeight: '700' },
-  input: { borderWidth: 1.5, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 11, fontSize: 16 },
+  input: { borderWidth: 1.5, paddingHorizontal: 14, paddingVertical: 11, fontSize: 16 },
   error: { fontSize: 13 },
   row: { flexDirection: 'row', gap: 10, marginTop: 4 },
-  button: { flex: 1, alignItems: 'center', borderRadius: 10, paddingVertical: 12, borderWidth: 1 },
-  primary: { borderWidth: 0 },
-  buttonText: { fontSize: 15, fontWeight: '600' },
-  primaryText: { color: '#fff' },
-  // A kit's button sets its own height; the padding would add to it.
-  kitButton: { paddingVertical: 0, justifyContent: 'center' },
+  button: { flex: 1 },
 })

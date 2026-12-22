@@ -135,7 +135,7 @@ interface LibraryState {
    * stored order also holds files in their undo window ([AUDIT5 A5](../../AUDIT5.md)).
    */
   reorderWithinGroup: (groupId: string, fileId: string, targetId: string) => void
-  setThumb: (fileId: string, thumb: string, thumbhash?: string) => void
+  setThumb: (fileId: string, thumb: string, thumbhash?: string, title?: string) => void
   /** Fills in `size` on entries that have none; see `scheduleSizeBackfill`. */
   recordSizes: (sizes: Record<string, number>) => void
   /**
@@ -144,11 +144,18 @@ interface LibraryState {
    * Called once, when the reader closes, with every file it showed. Never
    * while it is open: replacing the entry of the file on screen hands its
    * renderer a new `file` object, and the WebView renderer reloads on that.
+   * The titles those documents gave (`store/documentTitles`) wait for the same
+   * moment.
    */
-  markOpened: (times: Record<string, number>) => void
+  markOpened: (times: Record<string, number>, titles?: Record<string, string>) => void
 }
 
 let loadPromise: Promise<void> | null = null
+
+/** The title a file takes from its document: only one never opened, never renamed (`FileEntry.title`). */
+function newTitle(entry: FileEntry, title: string | undefined): string | undefined {
+  return title && entry.title === undefined && entry.lastOpened === undefined ? title : entry.title
+}
 
 /**
  * Flattens the normalized state back to the persisted shape.
@@ -364,8 +371,9 @@ export const useLibrary = create<LibraryState>((set, get) => ({
     set((s) => {
       const entry = s.filesById[fileId]
       const next = name.trim()
-      if (!entry || !next || next === entry.name) return {}
-      const filesById = { ...s.filesById, [fileId]: { ...entry, name: next } }
+      // The same name again still counts when a title is what the card shows.
+      if (!entry || !next || (next === entry.name && !entry.title)) return {}
+      const filesById = { ...s.filesById, [fileId]: { ...entry, name: next, title: '' } }
       // The search index follows through its triggers (db.ts).
       persist({ groups: s.groups, filesById, groupOrder: s.groupOrder })
       return { filesById }
@@ -594,14 +602,23 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       return { groupOrder }
     }),
 
-  markOpened: (times) =>
+  markOpened: (times, titles = {}) =>
     set((s) => {
       let filesById: Record<string, FileEntry> | null = null
       for (const [id, at] of Object.entries(times)) {
         const entry = s.filesById[id]
         if (!entry) continue
         filesById ??= { ...s.filesById }
-        filesById[id] = { ...entry, lastOpened: at }
+        filesById[id] = { ...entry, lastOpened: at, title: newTitle(entry, titles[id]) }
+      }
+      // And the neighbours it only prepared.
+      for (const [id, raw] of Object.entries(titles)) {
+        const entry = s.filesById[id]
+        if (!entry || id in times) continue
+        const title = newTitle(entry, raw)
+        if (title === entry.title) continue
+        filesById ??= { ...s.filesById }
+        filesById[id] = { ...entry, title }
       }
       if (!filesById) return {}
       // Debounced and diffed like every write: only these rows are written.
@@ -625,7 +642,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       return { filesById }
     }),
 
-  setThumb: (fileId, thumb, thumbhash) =>
+  setThumb: (fileId, thumb, thumbhash, title) =>
     set((s) => {
       const target = s.filesById[fileId]
       if (!target) return {}
@@ -634,7 +651,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       // a transient hash failure cannot strip a working placeholder.
       const filesById = {
         ...s.filesById,
-        [fileId]: { ...target, thumb, thumbhash: thumbhash ?? target.thumbhash },
+        [fileId]: { ...target, thumb, thumbhash: thumbhash ?? target.thumbhash, title: newTitle(target, title) },
       }
 
       persist({ groups: s.groups, filesById, groupOrder: s.groupOrder })

@@ -2,7 +2,8 @@ import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
 
 import {
-  CLASSIC,
+  CLASSIC_DARK,
+  CLASSIC_LIGHT,
   DEFAULT_APPEARANCE,
   FOLIO_DARK,
   FOLIO_LIGHT,
@@ -12,7 +13,9 @@ import {
   luminance,
   paletteTheme,
   resolveAppearance,
+  previewTheme,
   sanitizeAppearance,
+  switchLook,
   type StoredAppearance,
 } from '../looks/appearance.ts'
 import { ON_GROUP, PALETTES, READING_PALETTES, READING_THEME_NAMES, THEME_NAMES } from '../looks/palettes.ts'
@@ -33,8 +36,53 @@ test('the default is Folio, Pro or not', () => {
 })
 
 test('Classic, once chosen, is drawn for everyone', () => {
-  assert.equal(resolveAppearance(chose({ look: 'classic' }), false, false), CLASSIC)
-  assert.equal(resolveAppearance(chose({ look: 'classic' }), true, true), CLASSIC)
+  assert.equal(resolveAppearance(chose({ look: 'classic' }), false, false), CLASSIC_LIGHT)
+  assert.equal(resolveAppearance(chose({ look: 'classic' }), true, true), CLASSIC_DARK)
+})
+
+test('Classic can be pinned light or dark, like Folio (AUDIT7 U5)', () => {
+  assert.equal(resolveAppearance(chose({ look: 'classic', classicMode: 'dark' }), false, false), CLASSIC_DARK)
+  assert.equal(resolveAppearance(chose({ look: 'classic', classicMode: 'light' }), false, true), CLASSIC_LIGHT)
+  // Its own choice: Folio's does not change it, nor it Folio's.
+  assert.equal(resolveAppearance(chose({ look: 'classic', folioMode: 'dark' }), false, false), CLASSIC_LIGHT)
+  assert.equal(resolveAppearance(chose({ look: 'folio', classicMode: 'dark' }), false, false), FOLIO_LIGHT)
+})
+
+/*
+ * Trying another look and coming back lost the colours the user had chosen
+ * (AUDIT7 U6): every look wrote the same four fields.
+ */
+test('each look keeps its own colours while others are tried', () => {
+  const mine = { theme: 'Ember', followSystem: false, lightTheme: 'Sepia', darkTheme: 'Forest' } as const
+  const modern = { follow: ['Daylight', 'Midnight'] } as const
+  let s = chose({ look: 'shelf', ...mine })
+
+  s = switchLook(s, 'modern', modern)
+  assert.deepEqual(resolveAppearance(s, true, true), { look: 'modern', theme: 'Midnight' }, 'first time: its own pair')
+  s = { ...s, darkTheme: 'OLED' }
+  s = switchLook(s, 'folio', {})
+  s = switchLook(s, 'notebook', { home: 'Paper' })
+  assert.deepEqual(resolveAppearance(s, true, true), { look: 'notebook', theme: 'Paper' })
+
+  // A tile shows what choosing it gives.
+  assert.equal(previewTheme('shelf', s, true, { home: 'Forest' }), 'Ember')
+  assert.equal(previewTheme('modern', s, true, modern), 'OLED')
+  assert.equal(previewTheme('folio', s, true, {}), null)
+
+  // And survives being saved and read back.
+  s = sanitizeAppearance(JSON.parse(JSON.stringify(s)))
+  const back = switchLook(s, 'shelf', { home: 'Forest' })
+  assert.deepEqual(resolveAppearance(back, true, false), { look: 'shelf', theme: 'Ember' })
+  assert.equal(back.darkTheme, 'Forest')
+  assert.equal(switchLook(back, 'shelf', { home: 'Forest' }), back, 'choosing the look in use changes nothing')
+})
+
+test('a damaged memory of a look’s colours is dropped, not trusted', () => {
+  const s = sanitizeAppearance({ remembered: { shelf: { theme: 'nope' }, modern: 7, folio: { theme: 'Ember' } } })
+  assert.equal(s.remembered.shelf?.theme, DEFAULT_APPEARANCE.theme)
+  assert.equal(s.remembered.modern, undefined)
+  assert.ok(!('folio' in s.remembered))
+  assert.deepEqual(sanitizeAppearance({ remembered: 'x' }).remembered, {})
 })
 
 test('without Pro every Pro look resolves to the default, Folio', () => {

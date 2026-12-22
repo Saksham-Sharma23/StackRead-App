@@ -1033,28 +1033,24 @@ test('the pending-removal timer type describes what is actually stored', () => {
   )
 })
 
-test('Dropdown does not take a theme it never reads', () => {
-  const dropdown = source('components/Dropdown.tsx')
-  // Classic's top bar moved into its skin (AUDIT5 E3); the call sites with it.
-  const reader = source('looks/classicReader.tsx')
-
+test('the reader’s title takes colours, not a theme', () => {
   /*
-   * The control is drawn on the reader's translucent black scrim in every
-   * theme, so its colours are fixed white-on-dark by design. Accepting a
-   * `theme` implied they follow the app palette and handed the component a
-   * re-render trigger for a value it ignored.
+   * It was two dropdowns in Classic and something else in each look; it is one
+   * part now (AUDIT7 U13). Classic's bar is near-black in every theme and
+   * Folio's follows the page, so the bar passes its own ink. A `theme` prop
+   * would imply the colours follow the app, and re-render it for a value it
+   * does not read.
    */
-  assert.ok(!/^\s*theme: Theme$/m.test(dropdown), 'Dropdown must not declare a theme prop')
-  assert.ok(
-    !/from '\.\.\/ui\/theme'/.test(dropdown),
-    'the Theme import must go with the prop',
-  )
+  const title = source('looks/readerTitle.tsx')
+  assert.ok(!/^\s*theme: Theme$/m.test(title))
+  assert.ok(!/from '\.\.\/ui\/theme'/.test(title))
 
-  // Both call sites in the reader's top bar.
-  const dropdowns = reader.match(/<Dropdown[\s\S]*?\/>/g) ?? []
-  assert.equal(dropdowns.length, 2, 'the reader has a File and a Group picker')
-  for (const call of dropdowns) {
-    assert.ok(!call.includes('theme='), 'no call site may still pass theme')
+  // Every look's bar draws it, with both ways in: the files and the groups.
+  for (const look of ['looks/classicReader.tsx', 'looks/layout.tsx', 'looks/folio.tsx']) {
+    const calls = source(look).match(/<ReaderTitle[\s\S]*?\/>/g) ?? []
+    assert.equal(calls.length, 1, look)
+    assert.match(calls[0], /onFile=\{(p\.)?onFile\}/)
+    assert.match(calls[0], /onGroup=\{(p\.)?onGroup\}/)
   }
 })
 

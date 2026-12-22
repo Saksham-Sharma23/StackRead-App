@@ -51,7 +51,7 @@ export interface Theme {
   navScrimEdge: string
 }
 
-const light: Theme = {
+export const light: Theme = {
   dark: false,
   bg: '#f7f7f9',
   surface: '#ffffff',
@@ -97,7 +97,7 @@ const light: Theme = {
  * colours, chosen for reading a document rather than for the app's identity,
  * and they live in `WebViewRenderer`.
  */
-const dark: Theme = {
+export const dark: Theme = {
   dark: true,
   bg: '#0b0c11',
   surface: '#15171e',
@@ -146,29 +146,29 @@ export const CLASSIC_THEMES: { light: Theme; dark: Theme } = { light, dark }
 /**
  * The palette to draw with.
  *
- * Classic returns the same `light` / `dark` objects as always, so nothing
- * about it changes. Folio and the other looks return a theme built from their
- * palette (looks/appearance.ts), which has the same shape, so existing
- * components draw with it unchanged. Folio's light or dark comes from its own
- * mode (Automatic follows the phone), already settled by the resolver.
+ * Classic returns its own `light` / `dark` objects. Folio and the other looks
+ * return a theme built from their palette (looks/appearance.ts), which has the
+ * same shape. Folio's and Classic's light or dark comes from their own mode
+ * (Automatic follows the phone), already settled by the resolver.
  */
 export function useTheme(): Theme {
   const scheme = useColorScheme()
   const resolved = useResolvedAppearance(scheme === 'dark')
   // A primitive key, so the memo below compares by value (CLAUDE.md §5.1).
-  const key =
-    resolved.look === 'classic' ? null : resolved.look === 'folio' ? (resolved.dark ? 'folio:dark' : 'folio:light') : resolved.theme
-  return useMemo(
-    () =>
-      key === null
-        ? scheme === 'dark'
-          ? dark
-          : light
-        : key === 'folio:dark' || key === 'folio:light'
-          ? folioTheme(key === 'folio:dark')
-          : paletteTheme(key),
-    [scheme, key],
-  )
+  const key = 'dark' in resolved ? (`${resolved.look}:${resolved.dark ? 'dark' : 'light'}` as const) : resolved.theme
+  return useMemo(() => {
+    switch (key) {
+      case 'classic:light':
+        return light
+      case 'classic:dark':
+        return dark
+      case 'folio:light':
+      case 'folio:dark':
+        return folioTheme(key === 'folio:dark')
+      default:
+        return paletteTheme(key)
+    }
+  }, [key])
 }
 
 /** The look in effect: the stored one, or Folio for a Pro look without Pro. */

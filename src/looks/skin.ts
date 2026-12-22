@@ -2,22 +2,21 @@ import type { ComponentType, ReactNode } from 'react'
 import type { TextStyle, ViewStyle } from 'react-native'
 import type { SharedValue } from 'react-native-reanimated'
 
-import type { FileEntry, Group } from '../types'
+import type { FileEntry, FileFormat, Group } from '../types'
 import type { OpenRect } from '../ui/openTransition'
 import type { Theme } from '../ui/theme'
 import type { LookTheme } from './appearance'
-import type { ActionSheetProps } from '../components/ActionSheet'
-import type { LibrarySearchProps } from '../components/LibrarySearch'
-import type { GroupSheetProps, JumpSheetProps } from './sheets'
 import { groupColorIndex } from './appearance'
 
 /**
  * What a look supplies to draw the board and the reader's chrome.
  *
- * Classic has no skin: when a screen gets `undefined` here it renders exactly
- * what it rendered before looks existed. Every component a skin provides is
+ * Classic has no skin of its own here: the screens take its slots from
+ * `CLASSIC_BOARD` and `CLASSIC_READER`. Every component a skin provides is
  * presentation only — the screens keep owning state, gestures and actions, and
- * hand the skin finished callbacks.
+ * hand the skin finished callbacks. What no look draws differently (sheets,
+ * menus, search, prompts) is not a slot: it is one component, dressed by
+ * `LookKit`.
  */
 
 export interface LookCardProps {
@@ -108,23 +107,40 @@ export interface LookFonts {
   metaStrong: TextStyle
 }
 
+/** What a sheet or a menu is made of. */
+export interface Surface {
+  fill: string
+  /** The tint of frosted glass (ui/Glass), or null for a plain surface in `fill`. */
+  glass: string | null
+}
+
 /**
- * A look's styling for the app's shared parts — the sheets, prompts, toasts,
- * the busy card, the error and password screens, selection — so they match its
- * own chrome instead of falling back to the system's.
+ * A look's styling for the app's shared parts — the sheets, menus, prompts,
+ * toasts, the busy card, the error and password screens, selection — so they
+ * match its own chrome.
  *
- * Optional, and style values only: each shared component renders one
- * structure and takes these where it would otherwise use its own defaults, so
- * a look without a kit (Classic, the palette looks) draws them exactly as
- * before. Reached through `useKit()` (looks/kit.ts).
+ * Style values only: each shared component renders one structure and takes
+ * these. Every field is required, so a look cannot leave a part to fall back to
+ * another look's design (AUDIT7 A2). Most looks make theirs with `makeKit`.
+ * Reached through `useKit()` (looks/kit.ts).
  */
 export interface LookKit {
   /** Sheet and prompt titles. */
   sheetTitle: TextStyle
+  /** The bottom sheet, its top corners, and what dims the screen behind it. */
+  sheet: (theme: Theme) => Surface
+  sheetRadius: number
+  dim: (theme: Theme) => string
+  /** The reader's ⋯ menu. */
+  menu: (theme: Theme) => Surface
   /** The rounded panel a sheet's rows sit in. */
   panel: (theme: Theme) => ViewStyle
   /** The hairline between rows in a panel. */
   rule: (theme: Theme) => string
+  /** A row under the finger. */
+  press: (theme: Theme) => string
+  /** The square behind a row's icon. */
+  tile: (theme: Theme) => string
   /** Filled buttons: the one primary action, and the quieter ones beside it. */
   primary: (theme: Theme) => { fill: string; ink: string }
   secondary: (theme: Theme) => { fill: string; ink: string }
@@ -138,14 +154,16 @@ export interface LookKit {
   scrim: (theme: Theme) => string
   /** Corner of a cover-sized tile (the "+N more" tile), to match the look's covers. */
   tileRadius: number
-  /** Overrides for the selection frame, so it outlines the cover rather than the whole slot. */
+  /** A file with no cover, drawn large in its preview: the page, the ink and the title's type. */
+  cover: (theme: Theme, format: FileFormat) => { paper: string; ink: string; title: TextStyle }
+  /** The selection frame's shape, so it outlines the cover rather than the whole slot. */
   selectFrame: ViewStyle
 }
 
 export interface Skin {
   fonts: LookFonts
-  /** Optional styling for the shared parts; see `LookKit`. */
-  kit?: LookKit
+  /** Styling for the shared parts; see `LookKit`. */
+  kit: LookKit
   /** Wraps the board header (title, empty state, search). */
   headerStyle: ViewStyle
   BoardHeader: ComponentType<BoardHeaderProps>
@@ -167,18 +185,10 @@ export interface Skin {
   ReaderTop: ComponentType<ReaderTopProps>
   /**
    * Height of the reader's top bar below the status bar, when a look's differs
-   * from the default 52 — so the find bar and the ⋯ menu open just under it.
+   * from the default — so the find bar and the ⋯ menu open just under it.
    */
   readerTopHeight?: number
   ReaderBottom: ComponentType<ReaderBottomProps>
-
-  // Shared sheets (looks/sheets.tsx), reached through the skin so that they —
-  // and react-native-svg behind them — load with the look, not at startup.
-  Sheet: ComponentType<ActionSheetProps>
-  JumpSheet: ComponentType<JumpSheetProps>
-  GroupSheet: ComponentType<GroupSheetProps>
-  DisplaySheet: ComponentType<{ visible: boolean; theme: Theme; onClose: () => void }>
-  Search: ComponentType<LibrarySearchProps>
   /** The look's corner radius for cards, buttons, fields and panels. */
   corner: number
 }

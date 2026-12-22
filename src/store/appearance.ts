@@ -47,6 +47,8 @@ const persisted = (s: StoredAppearance): StoredAppearance => ({
   darkTheme: s.darkTheme,
   readingFont: s.readingFont,
   folioMode: s.folioMode,
+  classicMode: s.classicMode,
+  remembered: s.remembered,
 })
 
 export const useAppearance = create<AppearanceState>((setState, get) => ({
@@ -76,8 +78,8 @@ export const useAppearance = create<AppearanceState>((setState, get) => ({
  *
  * Each field is selected separately and is a primitive, so these selectors can
  * never hand Zustand a fresh object (CLAUDE.md §5.1). The result is memoised on
- * those primitives, and Classic and Folio always resolve to their shared
- * frozen objects (`CLASSIC`, `FOLIO_LIGHT`, `FOLIO_DARK`).
+ * those primitives, and Classic and Folio always resolve to shared frozen
+ * objects.
  */
 export function useResolvedAppearance(systemDark: boolean): ResolvedAppearance {
   const isPro = useIsPro()
@@ -87,13 +89,14 @@ export function useResolvedAppearance(systemDark: boolean): ResolvedAppearance {
   const lightTheme = useAppearance((s) => s.lightTheme)
   const darkTheme = useAppearance((s) => s.darkTheme)
   const folioMode = useAppearance((s) => s.folioMode)
+  const classicMode = useAppearance((s) => s.classicMode)
   return useMemo(
     () =>
       resolveAppearance(
-        { look, theme, followSystem, lightTheme, darkTheme, readingFont: 'default', folioMode },
+        { ...DEFAULT_APPEARANCE, look, theme, followSystem, lightTheme, darkTheme, folioMode, classicMode },
         isPro,
         systemDark,
       ),
-    [isPro, look, theme, followSystem, lightTheme, darkTheme, systemDark, folioMode],
+    [isPro, look, theme, followSystem, lightTheme, darkTheme, systemDark, folioMode, classicMode],
   )
 }

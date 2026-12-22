@@ -39,6 +39,23 @@ export interface SearchStatus {
   current: number
   /** True when a match limit stopped the search before the document ended. */
   truncated?: boolean
+  /** Still looking, or more of the document is on its way: not the last word. */
+  pending?: boolean
+  /** A match has moved the page away from where the reader was. */
+  away?: boolean
+  /** It could not be searched, which is not the same as finding nothing. */
+  failed?: boolean
+}
+
+/**
+ * What the find bar says beside the box (AUDIT7 R7, R10). A count that may still
+ * grow has a "+"; "none" is said only once the whole document has been looked at.
+ */
+export function searchLabel(status: SearchStatus): string {
+  if (status.failed) return 'failed'
+  if (status.current === 0 && status.pending) return 'Searching…'
+  if (status.total === 0) return 'none'
+  return `${status.current}/${status.total}${status.truncated || status.pending ? '+' : ''}`
 }
 
 interface SearchState {
@@ -49,7 +66,9 @@ interface SearchState {
   /** Per-file results, published by whichever renderer owns that file. */
   byFile: Record<string, SearchStatus>
   /** Nonce'd commands travelling down to a renderer. */
-  request: Record<string, { query: string; nonce: number }>
+  /** `closed`: the bar has gone, not just its text. */
+  request: Record<string, { query: string; nonce: number; closed?: boolean }>
+  /** `delta` 0 goes back to where the reader was before searching. */
   step: Record<string, { delta: number; nonce: number }>
 
   setOpen: (open: boolean) => void
@@ -58,6 +77,8 @@ interface SearchState {
   submit: (fileId: string, query: string) => void
   /** Moves to the next (+1) or previous (-1) match. */
   stepMatch: (fileId: string, delta: number) => void
+  /** Returns to where the reader was before searching (AUDIT7 R6). */
+  goBack: (fileId: string) => void
   /** Publishes a renderer's result. Called via `getState()`, never as a hook. */
   report: (fileId: string, status: SearchStatus) => void
   /** Closes the bar and clears highlights for the file. */
@@ -68,7 +89,7 @@ interface SearchState {
 
 let nonce = 0
 
-export const useSearch = create<SearchState>((set) => ({
+export const useSearch = create<SearchState>((set, get) => ({
   open: false,
   query: '',
   byFile: {},
@@ -90,6 +111,8 @@ export const useSearch = create<SearchState>((set) => ({
       step: { ...s.step, [fileId]: { delta, nonce: ++nonce } },
     })),
 
+  goBack: (fileId) => get().stepMatch(fileId, 0),
+
   report: (fileId, status) =>
     set((s) => {
       const prev = s.byFile[fileId]
@@ -101,7 +124,10 @@ export const useSearch = create<SearchState>((set) => ({
         prev.query === status.query &&
         prev.total === status.total &&
         prev.current === status.current &&
-        prev.truncated === status.truncated
+        Boolean(prev.truncated) === Boolean(status.truncated) &&
+        Boolean(prev.pending) === Boolean(status.pending) &&
+        Boolean(prev.away) === Boolean(status.away) &&
+        Boolean(prev.failed) === Boolean(status.failed)
       ) {
         return {}
       }
@@ -111,14 +137,24 @@ export const useSearch = create<SearchState>((set) => ({
   close: (fileId) =>
     set((s) => {
       const next: Partial<SearchState> = { open: false, query: '' }
+      /*
+       * A cleared query is the signal to drop highlights: the renderer's effect
+       * sees a new nonce with an empty query and tells the viewer. Sent to every
+       * file searched, not only the one on screen. The bar stays open across a
+       * swipe, and a file still told that it is open would never save its reading
+       * place again (AUDIT7 R6).
+       */
+      const request = { ...s.request }
+      for (const id of Object.keys(request)) {
+        if (request[id].query) request[id] = { query: '', nonce: ++nonce, closed: true }
+      }
       if (fileId) {
-        // A cleared query is the signal to drop highlights: the renderer's
-        // effect sees a new nonce with an empty query and tells the viewer.
-        next.request = { ...s.request, [fileId]: { query: '', nonce: ++nonce } }
+        request[fileId] = { query: '', nonce: ++nonce, closed: true }
         const byFile = { ...s.byFile }
         delete byFile[fileId]
         next.byFile = byFile
       }
+      next.request = request
       return next
     }),
 

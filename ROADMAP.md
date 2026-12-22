@@ -112,9 +112,8 @@ Listed as not started in PLAN.md (2026-09-10); check whether later work fixed th
 
 ### Before launch
 
-- ☐ **Fix the LICENSE.** It is Expo's template MIT notice ("650 Industries"). A
-  public MIT repo lets anyone build a copy without the paywall. Make it
-  proprietary, or keep the repo private.
+- ☑ **Fix the LICENSE.** It was Expo's template MIT notice; it is now
+  proprietary, all rights reserved.
 - ☐ Privacy policy URL (RevenueCat processes purchase data) and an accurate Play
   **Data safety** form.
 - ☐ For a subscription: clear price, renewal and "cancel anytime" wording.

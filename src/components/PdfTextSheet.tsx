@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
-import { ActivityIndicator, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native'
+import { ActivityIndicator, ScrollView, Share, StyleSheet, Text, View } from 'react-native'
 
 import { pageText } from '../../modules/pdf-text/src'
 import { tidyPdfText } from '../renderers/pdfPageText'
 import type { Theme } from '../ui/theme'
 import { useKit } from '../looks/kit'
+import { KitButton } from './KitButton'
 import { SheetShell } from './SheetShell'
+import { StepButton } from './StepButton'
 
 /**
  * Select and copy text from a PDF.
@@ -79,59 +81,38 @@ export function PdfTextSheet({
   return (
     <SheetShell visible={visible} theme={theme} onClose={onClose}>
       <View style={styles.head}>
-        <Text style={[styles.title, { color: theme.fg }, fonts?.title, kit?.sheetTitle]}>Text on this page</Text>
+        <Text style={[styles.title, { color: theme.fg }, kit.sheetTitle]}>Text on this page</Text>
         <View style={styles.pager}>
-          <Pressable
-            onPress={() => setShown((p) => p - 1)}
-            disabled={!canPrev}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel="Previous page"
-          >
-            <Text style={[styles.step, { color: canPrev ? theme.accent : theme.fgFaint }]}>‹</Text>
-          </Pressable>
-          <Text style={[styles.count, { color: theme.fgDim }, fonts?.meta]}>
+          <StepButton theme={theme} icon="back" glyph="‹" label="Previous page" disabled={!canPrev} onPress={() => setShown((p) => p - 1)} />
+          <Text style={[styles.count, { color: theme.fgDim }, fonts.meta]}>
             {total > 0 ? `${shown} / ${total}` : `${shown}`}
           </Text>
-          <Pressable
-            onPress={() => setShown((p) => p + 1)}
-            disabled={!canNext}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel="Next page"
-          >
-            <Text style={[styles.step, { color: canNext ? theme.accent : theme.fgFaint }]}>›</Text>
-          </Pressable>
+          <StepButton theme={theme} icon="right" glyph="›" label="Next page" disabled={!canNext} onPress={() => setShown((p) => p + 1)} />
         </View>
       </View>
 
       {failed ? (
-        <Text style={[styles.note, { color: theme.fgDim }, fonts?.body]}>The text on this page couldn’t be read.</Text>
+        <Text style={[styles.note, { color: theme.fgDim }, fonts.body]}>The text on this page couldn’t be read.</Text>
       ) : text === null ? (
         <ActivityIndicator style={styles.loading} color={theme.accent} />
       ) : text === '' ? (
-        <Text style={[styles.note, { color: theme.fgDim }, fonts?.body]}>
+        <Text style={[styles.note, { color: theme.fgDim }, fonts.body]}>
           This page has no text to select — it’s probably a scanned image.
         </Text>
       ) : (
         <>
-          <ScrollView style={[styles.body, kit && [kit.panel(theme), styles.kitBody]]} contentContainerStyle={[styles.bodyContent, kit && styles.kitBodyContent]}>
+          <ScrollView style={[kit.panel(theme), styles.body]} contentContainerStyle={styles.bodyContent}>
             {/* `selectable` gives the system's own Copy / Select all toolbar. */}
-            <Text selectable style={[styles.text, { color: theme.fg }, fonts?.body]}>
+            <Text selectable style={[styles.text, { color: theme.fg }, fonts.body]}>
               {text}
             </Text>
           </ScrollView>
-          <Pressable
+          <KitButton
+            theme={theme}
+            label="Share page text"
             onPress={() => void Share.share({ message: text }).catch(() => {})}
-            style={[
-              styles.share,
-              { borderColor: theme.border },
-              kit && [kit.button, styles.kitShare, { backgroundColor: kit.secondary(theme).fill }],
-            ]}
-            accessibilityRole="button"
-          >
-            <Text style={[styles.shareText, { color: kit ? kit.secondary(theme).ink : theme.accent }, fonts?.strong]}>Share page text</Text>
-          </Pressable>
+            style={styles.share}
+          />
         </>
       )}
     </SheetShell>
@@ -146,26 +127,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingBottom: 8,
   },
-  title: { fontSize: 16, fontWeight: '600' },
-  pager: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  step: { fontSize: 24, lineHeight: 26, paddingHorizontal: 4 },
+  title: { flexShrink: 1 },
+  pager: { flexDirection: 'row', alignItems: 'center', marginRight: -10 },
   count: { fontSize: 13, fontVariant: ['tabular-nums'], minWidth: 54, textAlign: 'center' },
   loading: { paddingVertical: 28 },
   note: { fontSize: 14, paddingHorizontal: 20, paddingVertical: 18, lineHeight: 20 },
-  body: { flexGrow: 0 },
-  bodyContent: { paddingHorizontal: 20, paddingBottom: 12 },
+  body: { flexGrow: 0, marginHorizontal: 14 },
+  bodyContent: { paddingHorizontal: 16, paddingVertical: 12 },
   text: { fontSize: 15, lineHeight: 22 },
-  share: {
-    marginHorizontal: 20,
-    marginTop: 4,
-    marginBottom: 6,
-    paddingVertical: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    alignItems: 'center',
-  },
-  shareText: { fontSize: 14, fontWeight: '600' },
-  kitBody: { marginHorizontal: 14 },
-  kitBodyContent: { paddingHorizontal: 16, paddingTop: 12 },
-  kitShare: { marginHorizontal: 14, marginTop: 10, paddingVertical: 0, justifyContent: 'center' },
+  share: { marginHorizontal: 14, marginTop: 10, marginBottom: 6 },
 })

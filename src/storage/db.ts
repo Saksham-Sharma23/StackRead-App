@@ -102,6 +102,7 @@ interface FileRow {
   size: number | null
   addedAt: number
   lastOpened: number | null
+  title: string | null
 }
 
 interface GroupRow {
@@ -151,7 +152,8 @@ export function getDb(): SQLiteDatabase {
       thumbhash    TEXT,
       size         INTEGER,
       addedAt      INTEGER NOT NULL,
-      lastOpened   INTEGER
+      lastOpened   INTEGER,
+      title        TEXT
     );
 
     -- Membership becomes a range scan rather than a filter over every file.
@@ -221,11 +223,13 @@ export function getDb(): SQLiteDatabase {
    * upgrade — and it is wrapped because "duplicate column name" is the expected
    * result of running it twice, not an error worth surfacing.
    */
-  // `lastOpened` is for the Continue reading shelf (AUDIT5); same pattern.
+  // `lastOpened` is for the Continue reading shelf (AUDIT5), `title` is the
+  // document's own (AUDIT7 U12); same pattern.
   // One at a time, so a failure names its column (AUDIT6 C8).
   for (const [column, type] of [
     ['lastProgress', 'REAL'],
     ['lastOpened', 'INTEGER'],
+    ['title', 'TEXT'],
   ] as const) {
     try {
       const cols = opened.getAllSync<{ name: string }>('PRAGMA table_info(files)')
@@ -397,7 +401,7 @@ export function readLibrary(): Library {
     'SELECT id, title, sortOrder FROM groups ORDER BY sortOrder ASC',
   )
   const fileRows = database.getAllSync<FileRow>(
-    'SELECT id, name, storedName, format, groupId, orderInGroup, lastScroll, lastProgress, thumb, thumbhash, size, addedAt, lastOpened' +
+    'SELECT id, name, storedName, format, groupId, orderInGroup, lastScroll, lastProgress, thumb, thumbhash, size, addedAt, lastOpened, title' +
       ' FROM files ORDER BY groupId ASC, orderInGroup ASC',
   )
 
@@ -443,6 +447,7 @@ function toEntry(row: FileRow): FileEntry {
   if (row.thumbhash !== null) entry.thumbhash = row.thumbhash
   if (row.size !== null) entry.size = row.size
   if (row.lastOpened !== null && row.lastOpened !== undefined) entry.lastOpened = row.lastOpened
+  if (row.title !== null && row.title !== undefined) entry.title = row.title
   return entry
 }
 
@@ -502,7 +507,7 @@ export function searchFiles(query: string, limit = 50): SearchPage {
 
   const COLUMNS =
     'f.id, f.name, f.storedName, f.format, f.groupId, f.orderInGroup,' +
-    ' f.lastScroll, f.lastProgress, f.thumb, f.thumbhash, f.size, f.addedAt, f.lastOpened'
+    ' f.lastScroll, f.lastProgress, f.thumb, f.thumbhash, f.size, f.addedAt, f.lastOpened, f.title'
 
   try {
     let rows: FileRow[]
@@ -534,16 +539,19 @@ export function searchFiles(query: string, limit = 50): SearchPage {
     }
 
     /*
-     * And files whose group's title matches (AUDIT5 D4): searching "thesis"
-     * finds the papers in the "Thesis refs" row even when no file name says
-     * so. After the name matches, in board order, without repeating any.
+     * And files whose own title or whose group's title matches (AUDIT5 D4):
+     * searching "thesis" finds the papers in the "Thesis refs" row even when no
+     * file name says so, and searching a book finds it when its file is called
+     * by its ISBN (AUDIT7 U12). After the name matches, own title first, then in
+     * board order, without repeating any.
      */
     const seen = new Set(rows.map((r) => r.id))
     if (rows.length < limit) {
       const byGroup = database.getAllSync<FileRow>(
         `SELECT ${COLUMNS} FROM files f JOIN groups g ON g.id = f.groupId` +
-          ` WHERE g.title LIKE ? ESCAPE '\\' ORDER BY g.sortOrder, f.orderInGroup LIMIT ?`,
-        [containsPattern(query), limit],
+          ` WHERE f.title LIKE ? ESCAPE '\\' OR g.title LIKE ? ESCAPE '\\'` +
+          ` ORDER BY coalesce(f.title LIKE ? ESCAPE '\\', 0) DESC, g.sortOrder, f.orderInGroup LIMIT ?`,
+        [containsPattern(query), containsPattern(query), containsPattern(query), limit],
       )
       for (const row of byGroup) {
         if (seen.has(row.id)) continue
@@ -569,15 +577,16 @@ export function searchFiles(query: string, limit = 50): SearchPage {
 }
 
 /**
- * How many files a search finds: by name, or by their group's title, each
+ * How many files a search finds: by name, by title, or by their group's title, each
  * counted once (AUDIT6 A10). Counting only the group matches fetched under
  * `LIMIT` reported too few whenever a matching group held more than a page.
  */
 function countMatches(database: SQLiteDatabase, nameClause: string, nameArg: string, query: string): number | undefined {
   return database.getFirstSync<{ n: number }>(
     `SELECT count(*) AS n FROM files f WHERE ${nameClause}` +
+      ` OR f.title LIKE ? ESCAPE '\\'` +
       ` OR f.groupId IN (SELECT id FROM groups WHERE title LIKE ? ESCAPE '\\')`,
-    [nameArg, containsPattern(query)],
+    [nameArg, containsPattern(query), containsPattern(query)],
   )?.n
 }
 
@@ -633,14 +642,14 @@ export function applyDiff(diff: LibraryDiff): void {
     for (const file of diff.filesUpserted) {
       database.runSync(
         'INSERT INTO files' +
-          ' (id, name, storedName, format, groupId, orderInGroup, lastScroll, lastProgress, thumb, thumbhash, size, addedAt, lastOpened)' +
-          ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)' +
+          ' (id, name, storedName, format, groupId, orderInGroup, lastScroll, lastProgress, thumb, thumbhash, size, addedAt, lastOpened, title)' +
+          ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)' +
           ' ON CONFLICT(id) DO UPDATE SET' +
           ' name = excluded.name, storedName = excluded.storedName, format = excluded.format,' +
           ' groupId = excluded.groupId, orderInGroup = excluded.orderInGroup,' +
           ' lastScroll = excluded.lastScroll, lastProgress = excluded.lastProgress,' +
           ' thumb = excluded.thumb, thumbhash = excluded.thumbhash, size = excluded.size,' +
-          ' addedAt = excluded.addedAt, lastOpened = excluded.lastOpened',
+          ' addedAt = excluded.addedAt, lastOpened = excluded.lastOpened, title = excluded.title',
         [
           file.id,
           file.name,
@@ -655,6 +664,7 @@ export function applyDiff(diff: LibraryDiff): void {
           file.size ?? null,
           file.addedAt,
           file.lastOpened ?? null,
+          file.title ?? null,
         ],
       )
     }
@@ -687,8 +697,8 @@ export function replaceAll(library: Library): void {
     for (const file of library.files) {
       database.runSync(
         'INSERT INTO files' +
-          ' (id, name, storedName, format, groupId, orderInGroup, lastScroll, lastProgress, thumb, thumbhash, size, addedAt, lastOpened)' +
-          ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          ' (id, name, storedName, format, groupId, orderInGroup, lastScroll, lastProgress, thumb, thumbhash, size, addedAt, lastOpened, title)' +
+          ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [
           file.id,
           file.name,
@@ -703,6 +713,7 @@ export function replaceAll(library: Library): void {
           file.size ?? null,
           file.addedAt,
           file.lastOpened ?? null,
+          file.title ?? null,
         ],
       )
     }

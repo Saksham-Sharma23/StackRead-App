@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { AppState, BackHandler, Modal, Pressable, StyleSheet, Text, View } from 'react-native'
+import { AppState, BackHandler, Modal, StyleSheet, Text, View } from 'react-native'
 import * as SplashScreen from 'expo-splash-screen'
 import { StatusBar } from 'expo-status-bar'
 
@@ -9,6 +9,7 @@ import { useAppLock } from '../store/appLock'
 import { useLibrary } from '../store/library'
 import { authenticate } from '../ui/deviceAuth'
 import { useTheme } from '../ui/theme'
+import { KitButton } from './KitButton'
 
 /**
  * Stands between the app and whoever is holding the phone (AUDIT7 S3).
@@ -54,7 +55,7 @@ export function AppLock({ children }: { children: ReactNode }) {
 
 function LockScreen() {
   const theme = useTheme()
-  const { fonts, kit } = useKit()
+  const { fonts } = useKit()
   const asking = useRef(false)
 
   const ask = useCallback(async () => {
@@ -86,38 +87,23 @@ function LockScreen() {
     return () => sub.remove()
   }, [ask])
 
-  const fill = kit?.primary(theme)
   return (
     <View style={[styles.root, { backgroundColor: theme.bg }]}>
       <StatusBar style={theme.dark ? 'light' : 'dark'} />
-      <Text style={[styles.title, { color: theme.fg }, fonts?.title]} accessibilityRole="header">
+      <Text style={[styles.title, { color: theme.fg }, fonts.title]} accessibilityRole="header">
         StackRead is locked
       </Text>
-      <Text style={[styles.body, { color: theme.fgDim }, fonts?.body]}>
+      <Text style={[styles.body, { color: theme.fgDim }, fonts.body]}>
         Use your fingerprint, face or screen lock to open it.
       </Text>
-      <Pressable
-        onPress={() => void ask()}
-        accessibilityRole="button"
-        style={({ pressed }) => [
-          styles.button,
-          { backgroundColor: theme.accent },
-          fill && [kit!.button, styles.kitButton, { backgroundColor: fill.fill }],
-          pressed && styles.pressed,
-        ]}
-      >
-        <Text style={[styles.buttonText, { color: fill ? fill.ink : '#fff' }, fonts?.strong]}>Unlock</Text>
-      </Pressable>
+      <KitButton theme={theme} label="Unlock" primary onPress={() => void ask()} style={styles.button} />
     </View>
   )
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 10 },
-  title: { fontSize: 20, fontWeight: '600', textAlign: 'center' },
+  title: { fontSize: 20, textAlign: 'center' },
   body: { fontSize: 15, lineHeight: 21, textAlign: 'center', maxWidth: 420 },
-  button: { marginTop: 14, minWidth: 200, minHeight: 48, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  kitButton: { paddingVertical: 0 },
-  pressed: { opacity: 0.75 },
-  buttonText: { fontSize: 16, fontWeight: '600' },
+  button: { marginTop: 14, minWidth: 200 },
 })

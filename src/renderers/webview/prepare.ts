@@ -35,6 +35,7 @@ import {
   looksMisdecoded,
   type TextEncoding,
 } from './textEncoding'
+import { noteDocumentTitle } from '../../store/documentTitles'
 import { beginPrepare, now, type PrepareTrace } from '../../ui/perf'
 import { sanitizeHtml } from './sanitize'
 import { normalizeBookCss } from './bookCss'
@@ -57,6 +58,8 @@ import {
  */
 
 export interface Prepared {
+  /** The document's own title, when it has one. */
+  title?: string
   /**
    * How the viewer should treat `content`.
    *
@@ -652,6 +655,7 @@ function documentPrepared(doc: DocResult, perPage: number): Prepared {
     format: 'html',
     content,
     mode: 'paper',
+    title: doc.title,
     totalPages: pagesFromChars(visibleTextLength(content), perPage),
     toc: doc.toc?.length ? doc.toc : undefined,
     images: doc.images.length ? doc.images : undefined,
@@ -909,6 +913,7 @@ export async function prepareFile(
   const trace = beginPrepare(entry.format, entry.size ?? target.size ?? 0, lane)
   const prepared = await prepareByFormat(entry, target, lane, trace)
   trace.done()
+  noteDocumentTitle(entry.id, prepared.title)
   return prepared
 }
 
@@ -943,6 +948,7 @@ async function prepareByFormat(
       const book = await loadEpubAsHtml(entry.storedName, lane, trace)
       return {
         format: 'epub',
+        title: book.title,
         content: book.html,
         css: book.css || undefined,
         // A fixed-layout book is discrete pages, like a comic (AUDIT5 X3).

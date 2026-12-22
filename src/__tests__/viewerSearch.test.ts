@@ -78,7 +78,10 @@ function fakeDocument(paragraphs: string[], lineHeight = 100) {
         selectNodeContents(node: { _top: number }) {
           selected = node
         },
-        setStart() {},
+        // One line per paragraph here, so any character has its node's box.
+        setStart(node: { _top: number }) {
+          selected = node
+        },
         setEnd() {},
         getBoundingClientRect() {
           const top = (selected?._top ?? 0) - state.scrollY
@@ -120,6 +123,10 @@ function anchorHarness(paragraphs: string[]) {
     // These documents are whole; readingPlace.test.ts covers arriving ones.
     var streamingDone = true;
     var dropRestore = function () {};
+    // One plain document: no pages, no sheets, no Find.
+    var mode = 'paper', itemTops = [], scrollRange = 0, find = null;
+    var shownSheet = function () { return null; };
+    var anchorAtTop = function () { return takeSpot().offset; };
     ${src}
     return {
       buildTextIndex: buildTextIndex,
@@ -294,6 +301,10 @@ test('an anchor survives a layout change, which is the whole point', () => {
     // These documents are whole; readingPlace.test.ts covers arriving ones.
     var streamingDone = true;
     var dropRestore = function () {};
+    // One plain document: no pages, no sheets, no Find.
+    var mode = 'paper', itemTops = [], scrollRange = 0, find = null;
+    var shownSheet = function () { return null; };
+    var anchorAtTop = function () { return takeSpot().offset; };
     ${src}
     return { anchorAtTop: anchorAtTop, scrollToAnchor: scrollToAnchor };
     `,
@@ -360,7 +371,7 @@ test('the anchor report is debounced, never posted per scroll frame', () => {
    * The per-frame function must *delegate*, not compute.
    *
    * Sliced precisely to reportPosition's own body, and asserted both ways: it
-   * calls the debouncer, and it does not call anchorAtTop itself. Checking only
+   * calls the debouncer, and it does not work the place out itself. Checking only
    * that a debouncer exists elsewhere in the file would pass even if the
    * expensive call had been inlined here as well.
    */
@@ -373,7 +384,7 @@ test('the anchor report is debounced, never posted per scroll frame', () => {
     'reportPosition must hand the anchor off to the debouncer',
   )
   assert.ok(
-    !reportBody.includes('anchorAtTop()'),
+    !/currentSpot\(|takeSpot\(|spotAt\(/.test(reportBody),
     'reportPosition must not compute an anchor inline — it measures Ranges, and this runs at 60fps',
   )
 })
@@ -394,7 +405,7 @@ test('highlights are painted from the last match backwards', () => {
    */
   const src = source()
   assert.ok(
-    /for \(var i = found\.length - 1; i >= 0; i--\)/.test(src),
+    /for \(var i = to - 1; i >= paintedFrom; i--\) marks\[i - paintedFrom\] = paintMatch/.test(src),
     'matches must be painted last-first',
   )
 })
@@ -410,7 +421,7 @@ test('search advances past a rejected whole-word candidate', () => {
   // The `from` cursor moves before the `continue`, or the first rejected
   // candidate spins forever and locks the WebView.
   const src = source()
-  const run = src.slice(src.indexOf('function runSearch'), src.indexOf('function goToMatch'))
+  const run = src.slice(src.indexOf('function findMatches'), src.indexOf('function runSearch'))
   const advance = run.indexOf('from = at + needle.length')
   const skip = run.indexOf('continue')
   assert.ok(advance > 0 && advance < skip, 'the cursor must advance before any skip')
@@ -440,16 +451,17 @@ test('clearing highlights re-normalizes the text it split', () => {
    */
   const src = source()
   const clear = src.slice(
-    src.indexOf('function clearHighlights'),
+    src.indexOf('function unpaint'),
     src.indexOf('function cssEscape'),
   )
-  assert.ok(clear.includes('parent.normalize()'))
+  assert.ok(clear.includes('.normalize()'))
   assert.ok(clear.includes('textIndexStale = true'))
 })
 
-test('a match spanning a tag boundary is skipped, not fatal', () => {
-  // surroundContents throws when a range partially selects an element — "the
-  // <em>cat</em>". One lost highlight is acceptable; a thrown search is not.
+test('a piece of a match that cannot be drawn is skipped, not fatal', () => {
+  // surroundContents throws on a range it cannot wrap. One lost highlight is
+  // acceptable; a thrown search is not. Matches across a tag are drawn piece by
+  // piece now, so none is lost to that (findInDocument.test.ts).
   const src = source()
   const run = src.slice(src.indexOf('function runSearch'), src.indexOf('function goToMatch'))
   assert.ok(/try \{[\s\S]*?surroundContents[\s\S]*?\} catch/.test(run))

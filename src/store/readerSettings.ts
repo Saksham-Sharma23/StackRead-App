@@ -12,11 +12,7 @@ import { storage } from '../storage/mmkv'
  * restyles instantly without re-parsing or re-sending the document.
  */
 
-/**
- * `mist` and `dusk` are offered only by the optional looks' Display sheet
- * (TASKS3 L5). Classic's sheet never shows them, and if one is stored when the
- * app is back in Classic, the viewer draws it as `light` / `dark`.
- */
+/** The page colours the Display sheet offers, in every look. */
 export type ReaderTheme = 'system' | 'light' | 'sepia' | 'mist' | 'dusk' | 'dark' | 'black'
 
 export interface ReaderSettings {

@@ -19,7 +19,7 @@ import { searchFiles, type SearchPage } from '../storage/db'
 import { discardOldExports } from '../storage/backup'
 import { useLibrary } from '../store/library'
 import { useSelection } from '../store/selection'
-import { forgetFile, getProgress, setProgress } from '../store/scroll'
+import { forgetFileUndoably, getProgress, setProgress } from '../store/scroll'
 import { shareLibraryFile } from '../storage/shareFile'
 import { badgeOf, formatBytes } from '../storage/formats'
 import { TextPromptSheet } from '../components/TextPromptSheet'
@@ -30,6 +30,7 @@ import { useBoardTransfers } from './useBoardTransfers'
 import { count } from '../ui/plural'
 import { ContinueShelf } from '../components/ContinueShelf'
 import { usePendingRemoval } from '../store/pendingRemoval'
+import { useUndoNotice } from '../store/undoNotice'
 import { openTarget, visibleResults } from '../store/searchTarget'
 import {
   useFileCount,
@@ -40,20 +41,23 @@ import {
 } from '../store/selectors'
 import { setVisibleGroups } from '../store/boardActivity'
 import { GroupRow } from '../components/GroupRow'
-import type { SheetAction } from '../components/ActionSheet'
+import { ActionSheet, type SheetAction } from '../components/ActionSheet'
+import { LibrarySearch } from '../components/LibrarySearch'
 import { UndoToasts } from '../components/UndoToast'
 import { NavBarScrim } from '../components/NavBarScrim'
 import { MoveSheetContainer } from '../components/MoveSheet'
 import { CardPreview } from '../components/CardPreview'
-import { useLook, useTheme } from '../ui/theme'
+import { useTheme } from '../ui/theme'
+import { TOUCH } from '../components/StepButton'
 import { BusyOverlay } from '../components/BusyOverlay'
 import { LibraryUnavailable } from '../components/LibraryUnavailable'
 import { LOOK_CHOICES, useSkin } from '../looks/registry'
+import { useKit } from '../looks/kit'
 import { CLASSIC_BOARD } from '../looks/classicBoard'
 
 /** Appearance (look, colours, reading font), loaded on first open — see its header. */
 const AppearanceScreen = lazy(() => import('./AppearanceScreen'))
-import { cleanTitle } from '../looks/text'
+import { titleOf } from '../looks/text'
 import { useAppearance } from '../store/appearance'
 
 /**
@@ -89,6 +93,22 @@ function showFileInfo(file: FileEntry): void {
     `Read: ${progress >= 100 ? 'finished' : progress > 0 ? `${progress}%` : 'not started'}`,
   ].filter(Boolean)
   Alert.alert(file.name, lines.join('\n'))
+}
+
+/**
+ * Clears a file's place, progress and zoom, and offers them back (AUDIT7 U11).
+ * One tap in a menu used to lose a place in a long book for good.
+ */
+function startOver(file: FileEntry, label: string): void {
+  const putBack = forgetFileUndoably(file.id)
+  useUndoNotice.getState().offer({
+    id: file.id,
+    label: `${label}: ${titleOf(file)}`,
+    undo: () => {
+      // Removed meanwhile: its place went with it, and must not be left behind.
+      if (useLibrary.getState().filesById[file.id]) putBack()
+    },
+  })
 }
 
 /**
@@ -165,32 +185,16 @@ export function LibraryScreen({
 }) {
   const theme = useTheme()
   const insets = useSafeAreaInsets()
-  /*
-   * The optional look drawing the board (TASKS3). Undefined in Classic, and
-   * every place it is read below falls back to exactly what Classic rendered
-   * before looks existed.
-   */
-  const skin = useSkin()
-  /*
-   * A look draws the same sheets and search with its own layout and type
-   * (looks/sheets.tsx). In Classic these are exactly ActionSheet and
-   * LibrarySearch.
-   */
-  /*
-   * Every board slot, from the look or from Classic's own skin (AUDIT5 E3).
-   * `skin` stays for what is genuinely look-only (a sheet's subtitle); the
-   * structure renders through `slots`, so it exists once.
-   */
-  const slots = skin ?? CLASSIC_BOARD
+  /** Every board slot, from the look or from Classic's own skin (AUDIT5 E3). */
+  const slots = useSkin() ?? CLASSIC_BOARD
+  const { fonts, kit } = useKit()
   /** The files being read, most recent first (AUDIT5: Continue reading). */
   const shelf = useContinueReading()
-  const Sheet = slots.Sheet
-  const Search = slots.Search
   const storedLook = useAppearance((s) => s.look)
-  /** Folio draws the board's floating surfaces (select bar, import, busy) its own way. */
-  const folioOn = useLook() === 'folio'
   /** A boolean, not the array, so this selector is stable (CLAUDE.md §5.1). */
-  const toastShowing = usePendingRemoval((s) => s.pending.length > 0)
+  const removalShowing = usePendingRemoval((s) => s.pending.length > 0)
+  const noticeShowing = useUndoNotice((s) => s.notices.length > 0)
+  const toastShowing = removalShowing || noticeShowing
 
   const load = useLibrary((s) => s.load)
   const reload = useLibrary((s) => s.reload)
@@ -689,14 +693,14 @@ export function LibraryScreen({
         },
         { key: 'info', label: 'File info', icon: 'info', onPress: () => showFileInfo(file) },
         progress >= 100
-          ? { key: 'progress', label: 'Mark as unread', icon: 'refresh', onPress: () => forgetFile(file.id) }
+          ? { key: 'progress', label: 'Mark as unread', icon: 'refresh', onPress: () => startOver(file, 'Marked as unread') }
           : progress > 0
             ? {
                 key: 'progress',
                 label: 'Start over',
                 icon: 'refresh',
                 // Position, progress and zoom: the file opens at its start.
-                onPress: () => forgetFile(file.id),
+                onPress: () => startOver(file, 'Started over'),
               }
             : { key: 'progress', label: 'Mark as finished', icon: 'check', onPress: () => setProgress(file.id, 100) },
         { key: 'select', label: 'Select…', icon: 'select', onPress: () => useSelection.getState().start(file.id) },
@@ -933,7 +937,7 @@ export function LibraryScreen({
         */}
         {fileCount === 0 && <slots.Empty theme={theme} onAddFiles={addToFirstGroup} onImport={openNewGroupMenu} />}
         {fileCount >= SEARCH_THRESHOLD && (
-          <Search
+          <LibrarySearch
             query={searchQuery}
             results={shownResults}
             limit={pages * SEARCH_PAGE}
@@ -1084,17 +1088,11 @@ export function LibraryScreen({
 
       <UndoToasts theme={theme} />
 
-      <Sheet
+      <ActionSheet
         visible={sheet.kind === 'file'}
-        title={
-          sheet.kind !== 'file'
-            ? undefined
-            : skin
-              ? cleanTitle(sheet.file.name)
-              : sheet.file.name
-        }
-        // In a look the card shows a cleaned title, so the sheet names the real file too.
-        subtitle={sheet.kind === 'file' && skin ? sheet.file.name : undefined}
+        title={sheet.kind === 'file' ? titleOf(sheet.file) : undefined}
+        // The card shows a cleaned title, so the sheet names the real file too.
+        subtitle={sheet.kind === 'file' ? sheet.file.name : undefined}
         actions={sheet.kind === 'file' ? fileActions(sheet.file) : []}
         theme={theme}
         onClose={() => setSheet({ kind: 'none' })}
@@ -1153,15 +1151,10 @@ export function LibraryScreen({
 
       {selecting && (
         <View
-          style={[
-            styles.selectBar,
-            folioOn
-              ? [styles.folioFloat, styles.folioSelectBar, { bottom: insets.bottom + 20, backgroundColor: theme.surface }]
-              : { backgroundColor: theme.surface, borderColor: theme.border, paddingBottom: insets.bottom + 10 },
-          ]}
+          style={[styles.selectBar, kit.float(theme), { bottom: insets.bottom + 20 }]}
           accessibilityLiveRegion="polite"
         >
-          <Text style={[styles.selectCount, { color: theme.fg }, skin?.fonts.strong]}>{selectedCount} selected</Text>
+          <Text style={[styles.selectCount, { color: theme.fg }, fonts.strong]}>{selectedCount} selected</Text>
           <Pressable
             onPress={() => {
               const ids = [...useSelection.getState().ids]
@@ -1174,7 +1167,7 @@ export function LibraryScreen({
             accessibilityRole="button"
             style={[styles.selectBtn, { opacity: selectedCount ? 1 : 0.4 }]}
           >
-            <Text style={[styles.selectBtnText, { color: theme.accent }, skin?.fonts.strong]}>Move</Text>
+            <Text style={[styles.selectBtnText, { color: theme.accent }, fonts.strong]}>Move</Text>
           </Pressable>
           <Pressable
             onPress={removeSelected}
@@ -1182,15 +1175,15 @@ export function LibraryScreen({
             accessibilityRole="button"
             style={[styles.selectBtn, { opacity: selectedCount ? 1 : 0.4 }]}
           >
-            <Text style={[styles.selectBtnText, { color: theme.danger }, skin?.fonts.strong]}>Remove</Text>
+            <Text style={[styles.selectBtnText, { color: theme.danger }, fonts.strong]}>Remove</Text>
           </Pressable>
           <Pressable onPress={clearSelection} accessibilityRole="button" style={styles.selectBtn}>
-            <Text style={[styles.selectBtnText, { color: theme.fgDim }, skin?.fonts.strong]}>Cancel</Text>
+            <Text style={[styles.selectBtnText, { color: theme.fgDim }, fonts.strong]}>Cancel</Text>
           </Pressable>
         </View>
       )}
 
-      <Sheet
+      <ActionSheet
         visible={sheet.kind === 'add'}
         title="Add"
         subtitle="Files are copied in, so the originals can move or go"
@@ -1199,7 +1192,7 @@ export function LibraryScreen({
         onClose={() => setSheet({ kind: 'none' })}
       />
 
-      <Sheet
+      <ActionSheet
         visible={sheet.kind === 'newGroup'}
         title="New group"
         subtitle="Start empty, or fill it from a folder or a ZIP"
@@ -1208,7 +1201,7 @@ export function LibraryScreen({
         onClose={() => setSheet({ kind: 'none' })}
       />
 
-      <Sheet
+      <ActionSheet
         visible={sheet.kind === 'settings'}
         title="Library"
         subtitle="Backups include every file and its groups"
@@ -1235,7 +1228,7 @@ export function LibraryScreen({
         </Suspense>
       ) : null}
 
-      <Sheet
+      <ActionSheet
         visible={sheet.kind === 'group'}
         title={sheet.kind === 'group' ? sheet.group.title : undefined}
         actions={sheet.kind === 'group' ? groupActions(sheet.group) : []}
@@ -1251,22 +1244,18 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   selectBar: {
     position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
+    left: 12,
+    right: 12,
+    minHeight: 60,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingTop: 10,
-    paddingHorizontal: 16,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingLeft: 20,
+    paddingRight: 8,
     gap: 4,
   },
-  selectCount: { flex: 1, fontSize: 15, fontWeight: '600' },
-  selectBtn: { paddingHorizontal: 12, paddingVertical: 8 },
-  selectBtnText: { fontSize: 15, fontWeight: '600' },
-  // Folio's floating bottom surfaces (design canvas: select many, importing, restoring).
-  folioFloat: { borderRadius: 22, boxShadow: '0px 0px 0px 0.5px rgba(0,0,0,0.06), 0px 14px 40px rgba(0,0,0,0.16)' },
-  folioSelectBar: { left: 12, right: 12, height: 60, paddingTop: 0, paddingLeft: 20, paddingRight: 8, borderTopWidth: 0 },
+  selectCount: { flex: 1, fontSize: 15 },
+  selectBtn: { minWidth: TOUCH, height: TOUCH, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' },
+  selectBtnText: { fontSize: 15 },
 })
 
 /** Either way it asks first: turning the lock off is what a stranger would try. */

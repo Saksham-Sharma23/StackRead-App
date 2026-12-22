@@ -152,6 +152,11 @@ export function validateLibrary(raw: unknown): Library {
       if (!boundedString(f.thumbhash, MAX_THUMBHASH_CHARS)) throw new InvalidBackupError('bad thumbnail hash')
       entry.thumbhash = f.thumbhash
     }
+    // The document's own title. '' is a value: the user renamed the file.
+    if (f.title !== undefined && f.title !== null) {
+      if (typeof f.title !== 'string' || f.title.length > MAX_TITLE_CHARS) throw new InvalidBackupError('bad title')
+      entry.title = f.title
+    }
     // When it was last read (AUDIT5 shelf): optional, a time, never negative.
     if (f.lastOpened !== undefined && f.lastOpened !== null) {
       if (!finite(f.lastOpened) || f.lastOpened < 0) throw new InvalidBackupError('bad open time')
