@@ -118,7 +118,7 @@ test('a received file waits for the library, and for a loading PDF before replac
   // Gated on the library having loaded, and since AUDIT5 A7 also on the board
   // not importing, backing up or restoring: a file received mid-restore was
   // deleted by it. Pinned as both conditions rather than the old exact call.
-  assert.ok(app.includes('useIncomingFiles(loaded && !boardBusy, openReceived)'), 'gated on load and on an idle board')
+  assert.ok(app.includes('useIncomingFiles(loaded && !boardBusy && !locked, openReceived)'), 'gated on load and on an idle board')
   /*
    * The wait for a loading PDF moved into `handleOpenFile` (AUDIT5 A6), so a
    * card tapped while a reader closes waits for it too. What this guards is
@@ -135,7 +135,7 @@ test('a received file waits for the library, and for a loading PDF before replac
   const hook = source('src/ui/useIncomingFiles.ts')
   assert.ok(hook.includes('chain = chain.then('), 'drains are serial')
   assert.ok(hook.includes('chain = chain.catch('), 'and one failure does not stop the next')
-  assert.ok(hook.includes('Incoming.onIncoming(drain)'), 'warm arrivals are drained too')
+  assert.match(hook, /Incoming\.onIncoming\(\(\) => \{[\s\S]*?drain\(\)/, 'warm arrivals are drained too')
 })
 
 test('AUDIT5 A14: a known but unopenable type is not received or imported', () => {

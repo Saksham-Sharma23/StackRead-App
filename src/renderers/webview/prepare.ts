@@ -3,19 +3,30 @@ import { strFromU8 } from 'fflate'
 
 import type { FileEntry } from '../../types'
 import { LIBRARY_DIR } from '../../storage/paths'
+import { peekFile, storedFile } from '../../storage/storedFile'
+import { readExactly, timeSliced } from '../../storage/zipDirectory'
 import { extensionOf, formatBytes, isMonospace, MAX_PREPARE_BYTES } from '../../storage/formats'
 import { loadEpubAsHtml } from './epub'
 import { mimeForImage } from './bytes'
 import { markdownToHtml } from './markdown'
 import { zipEncryption } from './zipProbe'
-import { isTar, listTar, readTarEntry } from './tar'
+import { isTar, listTar, TAR_HEADER_BYTES, type TarSource } from './tar'
 import type { DocResult } from './docXml'
 import type { ZipSource } from './docZip'
 import { forgetFilePassword, getFilePassword } from '../../store/pdfPasswords'
 // Images are carried as raw bytes and encoded once, lazily, as they are
 // delivered to the viewer. The one base64 step here is for text the viewer
 // has to decode itself (`Prepared.encoding`).
-import { openArchive, toBase64OffThread, type ArchiveHandle, type OffloadLane } from './offload'
+import {
+  openArchive,
+  openStored,
+  openStoredArchive,
+  toBase64OffThread,
+  type ArchiveHandle,
+  type OffloadLane,
+  type StoredFile,
+} from './offload'
+import { pictureAttributes } from './pictures'
 import {
   charCount,
   decodeUtf16,
@@ -128,25 +139,25 @@ export interface Prepared {
    */
   loadRest?: () => Promise<{ rest: string[]; totalPages: number }>
   /**
-   * Decompresses the images `images` refers to, when the renderer wants them.
+   * Fetches pictures by token, when the page asks for them.
    *
-   * Absent for a document whose images were produced eagerly rather than
-   * referenced — the comic and archive paths still do that today.
+   * EPUBs and comics. The page asks for the pictures around the reader, holds as
+   * many as its budget allows, and drops the furthest to make room (AUDIT7 R2,
+   * R5), so no book is too illustrated and no comic too long. Loading everything
+   * meant a limit on everything: past it, an EPUB's pictures vanished and a
+   * comic was refused.
+   *
+   * A token with no picture to give is left out of the answer. Can be called at
+   * any time, for any token, any number of times. Not serialisable; `diskCache`
+   * declines an entry carrying one.
    */
-  loadImages?: () => Promise<PreparedImage[]>
+  fetchImages?: (tokens: string[]) => Promise<PreparedImage[]>
   /**
-   * Opens a pass over the document's images that fetches a few at a time.
+   * Opens a pass over the document's images that produces one at a time.
    *
-   * Comics only. `loadImages` returns everything at once, which suits an
-   * EPUB's budgeted illustrations, but a comic is nothing but images: fetching
-   * them all would put the whole book in memory at once. That is why comic
-   * pages used to be cut to a 24 MB budget, dropping pages without a word
-   * ([AUDIT5 A1](../../../AUDIT5.md)). A stream holds one batch at a time, so
-   * every page can be shown.
-   *
-   * Each call starts a fresh pass from the first page, so a cached document can
-   * be delivered again. Not serialisable; `diskCache` declines it like
-   * `loadImages`.
+   * Multi-page TIFF only, whose pages are drawn here rather than fetched. Each
+   * call starts a fresh pass from the first page, so a cached document can be
+   * delivered again. Not serialisable; `diskCache` declines it too.
    */
   streamImages?: () => ImageStream
   /**
@@ -163,22 +174,14 @@ export interface Prepared {
    */
   images?: PreparedImage[]
   /**
-   * Images referenced but not yet fetched, paired with `loadImages`.
-   *
-   * Separate from `images` on purpose: the two are not interchangeable and a
-   * single field holding either would let a consumer read `bytes` off something
-   * that has none.
-   */
-  imageRefs?: PreparedImageRef[]
-  /**
    * Bytes the deferred thunks keep alive on the JS side, beyond what the fields
    * above hold.
    *
-   * EPUB only, and normally zero: its archive is parked on the worker runtime,
-   * where the thunks reach it by key. It is the whole file when the worker path
-   * was unavailable and the archive stayed in JS. `prepareCache` charges it to
-   * the entry, so a book held through its closures is budgeted like one held
-   * through its content ([AUDIT4 A4](../../../docs/history/AUDIT4.md)).
+   * Normally zero: an EPUB or a comic is read from disk as it is needed. It is
+   * the whole file when that was not possible and the archive stayed in JS.
+   * `prepareCache` charges it to the entry, so a book held through its closures
+   * is budgeted like one held through its content
+   * ([AUDIT4 A4](../../../docs/history/AUDIT4.md)).
    */
   retainedBytes?: number
 }
@@ -196,19 +199,6 @@ export interface PreparedImage {
   bytes: Uint8Array
 }
 
-/**
- * An image the markup refers to whose bytes have not been fetched yet.
- *
- * The EPUB path produces these instead of `PreparedImage`, so a book can be
- * parsed and cached without its illustrations being decompressed, crossing the
- * worklet boundary, or occupying the prepared-document cache. `loadImages`
- * turns them into the real thing at delivery time.
- */
-export interface PreparedImageRef {
-  token: string
-  mime: string
-}
-
 /*
  * The whole-file ceiling is `MAX_PREPARE_BYTES` in `storage/formats`, per
  * format, enforced at the top of `prepareFile` before any read. Keeping it
@@ -221,47 +211,20 @@ const MAX_INLINE_IMAGE_BYTES = 2_000_000
 /**
  * Total image budget for one document.
  *
- * Matches the EPUB budget in `epub.ts` and exists for the same reason: a
- * per-image cap alone lets forty individually-reasonable pages add up to
- * something that exhausts memory. Raw bytes: images travel as binary.
+ * For documents whose pictures are all loaded with them, such as an archive
+ * listing: a per-image cap alone lets forty individually-reasonable pictures
+ * add up to something that exhausts memory. Raw bytes: images travel as binary.
  */
 const MAX_TOTAL_IMAGE_BYTES = 24_000_000
-
-/*
- * Comic limits, separate from the two above, which bound the previews in an
- * archive listing ([AUDIT5 A1](../../../AUDIT5.md)).
- *
- * Pages are fetched a few at a time as they are delivered
- * (`Prepared.streamImages`), so memory holds a batch, not the book, and these
- * are only a guard against a hostile archive. No real comic reaches them:
- * `MAX_PREPARE_BYTES` caps the file at 40 MB, and page images barely
- * compress, so declared sizes add up to about the file size.
- */
 
 /**
  * Largest single comic page, by declared size.
  *
  * Real pages are 0.5–6 MB. Past this, decoding the page could take the WebView
- * down: a 10 MB JPEG is already a bitmap of hundreds of megabytes.
+ * down: a 10 MB JPEG is already a bitmap of hundreds of megabytes. There is no
+ * limit on the comic as a whole: pages load around the reader (AUDIT7 R5).
  */
 const MAX_COMIC_PAGE_BYTES = 10_000_000
-
-/**
- * Declared size of every comic page together.
- *
- * A crafted archive can declare gigabytes inside a 40 MB file. `zipRead`
- * refuses an entry that inflates past its declared size, so this total is the
- * ceiling on what one comic can put into the viewer.
- */
-const MAX_COMIC_TOTAL_BYTES = 96_000_000
-
-/**
- * Pages per fetch from the archive.
- *
- * Each fetch is one crossing to the worker. Three amortises that crossing
- * while holding at most three pages, typically a few megabytes, in JS at once.
- */
-const COMIC_PAGES_PER_FETCH = 3
 
 /** Largest text entry an archive listing previews inline. */
 const MAX_TEXT_PREVIEW_BYTES = 120_000
@@ -312,7 +275,7 @@ function yieldToUi(): Promise<void> {
  * cells past the row limit instead of materialising every row of a 40 MB file,
  * and the work yields between sheets so one big workbook is not one long freeze.
  */
-async function prepareSheet(bytes: Uint8Array): Promise<Prepared> {
+async function prepareSheet(data: Uint8Array | string): Promise<Prepared> {
   /*
    * Imported lazily. SheetJS is ~975KB of JavaScript, and Expo SDK 57's Metro
    * config sets `inlineRequires: false`, so a static import would be evaluated
@@ -322,7 +285,13 @@ async function prepareSheet(bytes: Uint8Array): Promise<Prepared> {
 
   // One row past the limit, so `sheetGrid` can tell "exactly the limit" from
   // "more than it" without a total the parser never counted.
-  const wb = XLSX.read(bytes, { type: 'array', cellDates: true, sheetRows: SHEET_LIMITS.rows + 1 })
+  const wb = XLSX.read(data, {
+    // Text is already decoded: given bytes, SheetJS reads a CSV as Windows-1252,
+    // so `José` in a UTF-8 file came out as `JosÃ©` (AUDIT7 R4).
+    type: typeof data === 'string' ? 'string' : 'array',
+    cellDates: true,
+    sheetRows: SHEET_LIMITS.rows + 1,
+  })
   await yieldToUi()
 
   const sheets: SheetInput[] = []
@@ -467,7 +436,12 @@ async function prepareDocx(bytes: Uint8Array): Promise<Prepared> {
   // to its defaults, not in place of them.
   const result = await mammoth.convertToHtml(
     { arrayBuffer: buf },
-    { styleMap: ["p[style-name='Title'] => h1:fresh", "p[style-name='Subtitle'] => h2:fresh"] },
+    {
+      styleMap: ["p[style-name='Title'] => h1:fresh", "p[style-name='Subtitle'] => h2:fresh"],
+      // A document can carry a map of its own, which only mammoth's own tools
+      // write. Reading a crafted one hung the app (AUDIT7 S2).
+      includeEmbeddedStyleMap: false,
+    },
   )
   if (!result.value.trim()) throw new Error('This document appears to be empty')
 
@@ -486,34 +460,15 @@ async function prepareDocx(bytes: Uint8Array): Promise<Prepared> {
   }
 }
 
-/** CBZ -> a vertical stack of page images, naturally sorted. */
-async function prepareComic(
-  load: () => Promise<Uint8Array>,
-  lane: OffloadLane,
-  trace?: PrepareTrace,
-): Promise<Prepared> {
-  /*
-   * List the pages and budget them from the central directory; decompress
-   * nothing yet ([AUDIT4 A11](../../../docs/history/AUDIT4.md)). The limits apply before a
-   * byte is inflated, and whatever is not a page is never touched. `zipRead`
-   * refuses an entry that inflates past its declared size, so a lying
-   * directory cannot smuggle more through.
-   *
-   * `load` reads the file from disk rather than closing over bytes already
-   * read: the stream keeps the handle, and a handle reloads through `load`
-   * when the worker has evicted the archive. Closing over the bytes would keep
-   * the whole file alive in JS for as long as the document is cached.
-   */
-  const archive = await openArchive(load, lane, trace)
-  try {
-    return comicFromArchive(archive)
-  } catch (err) {
-    archive.release()
-    throw err
-  }
-}
-
-function comicFromArchive(archive: ArchiveHandle): Prepared {
+/**
+ * CBZ or CBT -> a vertical stack of page images, naturally sorted.
+ *
+ * Only the archive's listing is read here. Each page is a placeholder of the
+ * right shape until the reader is near it, and `zipRead` refuses an entry that
+ * inflates past its declared size, so a lying directory cannot smuggle more
+ * through than the per-page limit allows.
+ */
+async function prepareComic(archive: ArchiveHandle): Promise<Prepared> {
   const sizes = new Map(archive.entries.map((e) => [e.name, e.originalSize]))
   const pages = archive.entries
     .map((e) => e.name)
@@ -522,54 +477,32 @@ function comicFromArchive(archive: ArchiveHandle): Prepared {
 
   if (!pages.length) throw new Error('No pages found in this comic')
 
-  const shown: { path: string; token: string; mime: string }[] = []
+  const shown = new Map<string, { path: string; mime: string }>()
   const markup: string[] = []
-  let budget = 0
-  pages.forEach((p, n) => {
-    const size = sizes.get(p) ?? 0
-    if (size > MAX_COMIC_PAGE_BYTES || budget + size > MAX_COMIC_TOTAL_BYTES) {
+  // Each page's shape is read from the file, a few hundred small reads.
+  const step = timeSliced(yieldToUi)
+  for (const [n, path] of pages.entries()) {
+    await step()
+    const size = sizes.get(path) ?? 0
+    if (size > MAX_COMIC_PAGE_BYTES) {
       // Keeps its place and its number, and says why it is empty.
       markup.push(`<div class="sr-missing">Page ${n + 1} is too large to show</div>`)
-      return
+      continue
     }
-    budget += size
-    const token = `sr-img-${shown.length}`
-    shown.push({ path: p, token, mime: mimeForImage(p) })
-    markup.push(`<img data-sr-img="${token}" alt="">`)
-  })
-
-  if (!shown.length) {
-    archive.release()
-    throw new Error('Comic pages were too large to display')
+    const token = `sr-img-${shown.size}`
+    shown.set(token, { path, mime: mimeForImage(path) })
+    markup.push(`<img ${pictureAttributes(archive, path, token, size)} alt="">`)
   }
 
-  /*
-   * The archive is released once a pass has fetched every page, as the EPUB
-   * thunks do. A later pass, after a reopen or a WebView restart, still
-   * works: the handle re-parks the archive from disk.
-   */
-  let released = false
-  const streamImages = (): ImageStream => {
-    let cursor = 0
-    return {
-      async next() {
-        if (cursor >= shown.length) return null
-        const batch = shown.slice(cursor, cursor + COMIC_PAGES_PER_FETCH)
-        cursor += batch.length
-        const files = await archive.unzip(batch.map((b) => b.path))
-        const out: PreparedImage[] = []
-        for (const b of batch) {
-          const bytes = files[b.path]
-          // A page that would not decompress stays empty, as a failed decode does.
-          if (bytes) out.push({ token: b.token, mime: b.mime, bytes })
-        }
-        if (cursor >= shown.length && !released) {
-          released = true
-          archive.release()
-        }
-        return out
-      },
-    }
+  if (!shown.size) throw new Error('Comic pages were too large to display')
+
+  const fetchImages = async (tokens: string[]): Promise<PreparedImage[]> => {
+    const wanted = tokens.flatMap((token) => {
+      const page = shown.get(token)
+      return page ? [{ token, ...page }] : []
+    })
+    const files = await archive.unzip(wanted.map((w) => w.path))
+    return wanted.flatMap(({ token, mime, path }) => (files[path] ? [{ token, mime, bytes: files[path] }] : []))
   }
 
   // `items`: a comic's pages are genuinely discrete, so they are counted
@@ -579,9 +512,7 @@ function comicFromArchive(archive: ArchiveHandle): Prepared {
     content: `<div class="sr-comic">${markup.join('\n')}</div>`,
     mode: 'items',
     totalPages: pages.length,
-    streamImages,
-    // Zero while the archive is parked on the worker; the whole file when it
-    // fell back to the JS thread. Charged by `prepareCache`, as for an EPUB.
+    fetchImages,
     retainedBytes: archive.jsBytes || undefined,
   }
 }
@@ -592,15 +523,12 @@ function comicFromArchive(archive: ArchiveHandle): Prepared {
  * The desktop app showed a two-pane entry list; on a phone a single scrolling
  * list with previews reads better than a split view.
  */
-async function prepareArchive(
-  bytes: Uint8Array,
-  lane: OffloadLane,
-  trace?: PrepareTrace,
-): Promise<Prepared> {
-  // Listed, budgeted, then targeted — see `prepareComic` for why
+async function prepareArchive(file: StoredFile, lane: OffloadLane, trace?: PrepareTrace): Promise<Prepared> {
+  // Listed, budgeted, then targeted: nothing is decompressed that is not shown
   // ([AUDIT4 A11](../../../docs/history/AUDIT4.md)).
-  const archive = await openArchive(async () => bytes, lane, trace)
+  const archive = await openStoredArchive(file, lane, trace)
   try {
+    await refuseEncrypted(archive, file, 'archive')
     // A zipped FictionBook (`book.fb2.zip`, the usual way FB2 is passed
     // around) opens as the book, not as a listing of one file (AUDIT5 X3).
     const files = archive.entries.filter((e) => !e.name.endsWith('/') && !e.name.startsWith('__MACOSX'))
@@ -753,23 +681,34 @@ function zipSource(archive: ArchiveHandle): ZipSource {
 }
 
 /**
- * A tar as an archive handle, so a CBT goes through `comicFromArchive`
- * unchanged. Entries are copied out rather than viewed: a view would carry the
- * whole tar's buffer with it across every worklet crossing.
+ * A tar as an archive handle, so a CBT goes through `prepareComic` unchanged.
+ * Read from disk like a CBZ: a tar has no index, but its headers are quick to
+ * step through, and an entry is a range of the file.
  */
-function tarArchive(bytes: Uint8Array): ArchiveHandle {
-  const list = listTar(bytes)
-  const byName = new Map(list.map((e) => [e.name, e]))
+export function tarArchive(file: StoredFile): ArchiveHandle {
+  const withFile = <T>(use: (source: TarSource) => T): T => {
+    const { source, close } = openStored(file)
+    try {
+      return use(source)
+    } finally {
+      close()
+    }
+  }
+  const byName = new Map(withFile(listTar).map((e) => [e.name, e]))
   return {
-    entries: list.map((e) => ({ name: e.name, originalSize: e.size })),
-    jsBytes: bytes.length,
+    entries: [...byName.values()].map((e) => ({ name: e.name, originalSize: e.size })),
+    jsBytes: 0,
     async unzip(names) {
       const out: Record<string, Uint8Array> = {}
       for (const name of names) {
         const entry = byName.get(name)
-        if (entry) out[name] = readTarEntry(bytes, entry).slice()
+        if (entry) out[name] = withFile((source) => readExactly(source, entry.offset, entry.size))
       }
       return out
+    },
+    peek(name, length) {
+      const entry = byName.get(name)
+      return entry ? withFile((source) => source.readAt(entry.offset, Math.min(length, entry.size))) : null
     },
     release() {},
   }
@@ -1014,9 +953,7 @@ async function prepareByFormat(
         // measured in seconds and megabytes.
         rest: book.rest.length ? book.rest : undefined,
         loadRest: book.loadRest,
-        // References, not bytes — see `PreparedImageRef`.
-        imageRefs: book.images.length ? book.images : undefined,
-        loadImages: book.loadImages,
+        fetchImages: book.fetchImages,
         retainedBytes: book.retainedBytes || undefined,
       }
     }
@@ -1044,20 +981,13 @@ async function prepareByFormat(
       }
 
     case 'comic': {
-      // The first read is the open and is timed; later ones are the handle
-      // reloading an evicted archive, and read straight from disk.
-      let held: Uint8Array | null = await readBytes()
+      const file = storedFile(target)
       // A CBT is a tar, not a zip, told apart by content so a misnamed file
       // opens either way (AUDIT5 X3). It runs through the same comic path.
-      if (isTar(held)) return comicFromArchive(tarArchive(held))
-      refuseEncryptedZip(held, 'comic')
-      const load = async (): Promise<Uint8Array> => {
-        if (!held) return target.bytes()
-        const bytes = held
-        held = null
-        return bytes
-      }
-      return await prepareComic(load, lane, trace)
+      if (isTar(peekFile(target, TAR_HEADER_BYTES))) return prepareComic(tarArchive(file))
+      const archive = await openStoredArchive(file, lane, trace)
+      await refuseEncrypted(archive, file, 'comic')
+      return prepareComic(archive)
     }
 
     // ---- converted documents (AUDIT5 X3) ----
@@ -1090,16 +1020,18 @@ async function prepareByFormat(
       return { ...documentPrepared(book, CHARS_PER_PAGE), css: css || undefined }
     }
 
-    case 'archive': {
-      const bytes = await readBytes()
-      refuseEncryptedZip(bytes, 'archive')
-      return await prepareArchive(bytes, lane, trace)
-    }
+    case 'archive':
+      return prepareArchive(storedFile(target), lane, trace)
 
     case 'csv': {
       // CSV/TSV are text, but a table is far more readable than raw commas.
-      const bytes = await readBytes()
-      return prepareSheet(bytes)
+      const head = peekFile(target, 8)
+      // A workbook saved or renamed as .csv still opens as the workbook it is.
+      if (isZip(head) || isCompoundFile(head)) return prepareSheet(await readBytes())
+      const started = now()
+      const decoded = await readText(target, false)
+      trace.read(now() - started)
+      return prepareSheet('text' in decoded ? decoded.text : '')
     }
 
     default: {
@@ -1199,7 +1131,15 @@ async function readText(target: File, viewerDecodes: boolean): Promise<ReadText>
   if (text !== null && !looksMisdecoded(text)) return { text: stripBom(text) }
 
   const bytes = await target.bytes()
-  const { encoding, bom } = detectEncoding(bytes)
+  /*
+   * The detector reads the first 64 KB. When that is all plain English, it calls
+   * the file UTF-8 whatever comes later, so it is pointed at the first character
+   * that failed instead. Up to there every byte is one character. (NULs are
+   * UTF-16, whose bytes come in pairs that this must not split.)
+   */
+  const bad = text === null ? -1 : text.indexOf('\ufffd')
+  const from = bad > 0 && !/[^\x01-\x7f]/.test(text!.slice(0, bad)) ? bad : 0
+  const { encoding, bom } = detectEncoding(from ? bytes.subarray(from) : bytes)
 
   if (encoding === 'utf-8') {
     if (text !== null) return { text: stripBom(text) }
@@ -1289,7 +1229,17 @@ async function loadDecoder(): Promise<((bytes: Uint8Array, label: string) => str
  */
 function refuseEncryptedZip(bytes: Uint8Array, kind: 'comic' | 'archive'): void {
   const probe = zipEncryption(bytes)
-  if (!probe || probe.encrypted === 0) return
+  if (probe && probe.encrypted > 0) throwEncrypted(kind)
+}
+
+/** The same, for an archive read from disk, whose index says so. */
+async function refuseEncrypted(archive: ArchiveHandle, file: StoredFile, kind: 'comic' | 'archive'): Promise<void> {
+  if (archive.encrypted) throwEncrypted(kind)
+  // Read whole instead: its index did not hold up, so look for it as before.
+  if (archive.encrypted === undefined) refuseEncryptedZip(await file.bytes(), kind)
+}
+
+function throwEncrypted(kind: 'comic' | 'archive'): never {
   throw new Error(
     kind === 'comic'
       ? 'This comic is password-protected. StackRead can’t open encrypted archives: unzip it with a file manager, then add the pages, or a new CBZ made from them.'

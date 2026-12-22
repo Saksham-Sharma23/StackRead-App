@@ -27,6 +27,8 @@ export interface ViewerMessage {
   label?: string
   percent?: number
   scrollY?: number
+  /** 'pos': not the reader's place yet, so not to be saved (AUDIT7 R1). */
+  held?: boolean
   message?: string
   scale?: number
   query?: string
@@ -38,6 +40,8 @@ export interface ViewerMessage {
   /** 'tapResult': which tap, and whether the page took it (store/readerTap). */
   id?: number
   handled?: boolean
+  /** 'wantImages': the pictures the page needs next, nearest first (AUDIT7 R2, R5). */
+  tokens?: string[]
 }
 
 /**
@@ -45,6 +49,9 @@ export interface ViewerMessage {
  * kilobyte; nothing the viewer legitimately sends comes near this.
  */
 export const MAX_MESSAGE_CHARS = 16_384
+
+/** Pictures one 'wantImages' may name. The viewer asks for fewer (`ASK_AHEAD`). */
+const MAX_WANTED_IMAGES = 8
 
 const LIMITS = {
   label: 32,
@@ -102,10 +109,18 @@ export function parseViewerMessage(data: unknown): ViewerMessage | null {
   set('message', str(m.message, LIMITS.message))
   set('href', str(m.href, LIMITS.href))
   if (typeof m.truncated === 'boolean') out.truncated = m.truncated
+  if (typeof m.held === 'boolean') out.held = m.held
   set('id', num(m.id, 0, 1e9))
   // At worst a page script answers "handled" to every tap and the bars stop
   // toggling on a tap; the ⋯ menu and back still work. Nothing else follows.
   if (typeof m.handled === 'boolean') out.handled = m.handled
+
+  // The page can only name pictures, by tokens this app wrote, a few at a time.
+  if (Array.isArray(m.tokens)) {
+    out.tokens = m.tokens
+      .slice(0, MAX_WANTED_IMAGES)
+      .filter((t): t is string => typeof t === 'string' && /^sr-img-\d{1,6}$/.test(t))
+  }
 
   return out
 }

@@ -6,7 +6,7 @@ React Native port of a desktop (Electron) file reader. Full project history in
 [DETAIL.md](DETAIL.md) · usage and build in [README.md](README.md) · platform
 setup in [docs/setup/android-setup.md](docs/setup/android-setup.md) · audits 1–4
 merged in [docs/AUDITS.md](docs/AUDITS.md) (open items first; originals in
-`docs/history/`), then [AUDIT5.md](AUDIT5.md) and the current one, [AUDIT6.md](AUDIT6.md) · the work
+`docs/history/`), then [AUDIT5.md](AUDIT5.md), [AUDIT6.md](AUDIT6.md) and the current one, [AUDIT7.md](AUDIT7.md) · the work
 queue in [TASKS.md](TASKS.md), [TASKS2.md](TASKS2.md) and [TASKS3.md](TASKS3.md) (optional
 looks and themes, Pro).
 
@@ -57,15 +57,16 @@ Expo SDK 57.0.18 · RN 0.86.3 (New Architecture, cannot be disabled) · React
 | `expo-file-system` 57 | files | `File`/`Directory`/`Paths` classes |
 | `react-native-pdf` | PDF | pdfium; largest dependency (~9 MB) |
 | `react-native-webview` 13.16 | all HTML-ish formats | deliberately inert — §5.4 |
-| `fflate` | zip | streaming `Unzip` for restore, `unzipSync` in worklets |
+| `fflate` | zip | in memory only (ODT, slides, fallbacks). Archives on disk go through `zipDirectory.ts` (read) and `zipWriter.ts` (write): never its streaming `Unzip` (AUDIT7 D1) or `Zip`, which has no ZIP64 (D5) |
 | `fast-xml-parser` | EPUB OPF/NCX | kept out of startup; pinned by `startupBundle.test.ts` (AUDIT4 E2) |
-| `mammoth` | DOCX → HTML | lazy-imported |
+| `mammoth` ~1.12.3 | DOCX → HTML | lazy-imported; `includeEmbeddedStyleMap: false` is a security setting (AUDIT7 S2) |
 | `xlsx` (SheetJS) | spreadsheets | lazy-imported; CDN tarball, not npm |
 | `thumbhash` | blurred placeholders | 18 KB |
 | `iconv-lite` | legacy text encodings for Markdown/HTML, FB2, RTF, e-mail | lazy-imported; plain text is decoded by the viewer instead (AUDIT5 A4) |
 | `@noble/hashes`, `@noble/ciphers` | unlocking protected Word/Excel/PowerPoint | pure JS (Hermes has no WebCrypto); reached only through a lazy import of `officeCrypto.ts` |
 | `utif2` | multi-page TIFF | lazy-imported; pages decoded one at a time and re-encoded as PNG (`png.ts`) |
 | `expo-keep-awake`, `expo-screen-orientation` | screen on, rotation lock in the reader | lazy-imported, so an older binary loses the feature, not the reader |
+| `expo-local-authentication` | app lock | reached only through `ui/deviceAuth.ts`, which checks the build has it |
 | `expo-blur` | Folio's frosted glass, over the board only | loaded optionally through `ui/Glass.tsx`; never blurs the reader (AUDIT6 F1) |
 | `modules/pdf-text` | local Expo module | pdfium text + search |
 
@@ -106,7 +107,8 @@ tap a card
    ├─ diskCache    (Paths.cache, 120 MB)        hit → deserialize
    │
    └─ miss: prepareFile()
-        ├─ read bytes           (JS thread — expo-file-system is native)
+        ├─ EPUB, comic, ZIP     read by index from disk, never whole (fileArchive.ts)
+        ├─ other formats        read whole (JS thread — expo-file-system is native)
         ├─ cross to worklet     (SerializableArrayBuffer; copies — §6.3)
         ├─ unzip / parse        (worklet runtime, off the JS thread)
         ├─ sanitize             (native pass, then again in the viewer)
@@ -114,8 +116,17 @@ tap a card
                 │
                 └─ WebViewRenderer
                      ├─ JSON island   first payload, in the initial HTML
-                     └─ injectJavaScript(__srAppend(b64))   later batches
+                     ├─ injectJavaScript(__srAppend(b64))   later batches
+                     └─ wantImages ⇄ image   pictures near the reader
 ```
+
+**Pictures load around the reader** (AUDIT7 R2, R5), for EPUBs and comics. The
+page decides (`planPictures` in viewer.js: nearest first, `HOLD_BYTES` held, the
+furthest released) and the host fetches one at a time (`pictureFetcher.ts`) through
+`Prepared.fetchImages(tokens)`. So nothing limits a whole book or comic, only a
+single picture. Each picture's markup carries its size (`pictures.ts`), so the
+layout, and a saved place, do not move as pictures come and go. Anything left out
+says so in its place (`.sr-missing`), never silently.
 
 **Two worklet lanes** ([offload.ts](src/renderers/webview/offload.ts)): `user`
 and `prefetch`. A single runtime processes in order, so opening a file while a
@@ -189,9 +200,10 @@ copy can only land inside the app's files directory. See
 are flattened into one group in natural order (`vol2` before `vol10`); the
 group is named after the folder or ZIP, with " (2)" on a clash. Everything is
 copied first and the group added last, so a cancel or failure leaves the
-library untouched. ZIPs stream through
+library untouched. ZIPs are read by their directory, through
+[zipDirectory.ts](src/storage/zipDirectory.ts) and
 [zipUnpack.ts](src/storage/zipUnpack.ts) — free of device APIs so the tests run
-it on real archives — bounded by free space, 1,000 files per import, and names
+them on real archives — bounded by free space, 1,000 files per import, and names
 reduced to their last segment (`..` entries are dropped). A plain "Add files"
 still adds a `.zip` as one file. See
 [storage/bulkImport.ts](src/storage/bulkImport.ts).
@@ -199,9 +211,20 @@ still adds a `.zip` as one file. See
 **Read.** Scroll to read, swipe for the next file in the row. Position is
 written to MMKV on settle and to the index only on export.
 
-**Export.** One `.zip`: `library.json` plus `files/`. Restore is
+**Export.** One `.zip`: `library.json` plus `files/`, of any size
+([zipWriter.ts](src/storage/zipWriter.ts), ZIP64 when needed). Restore is
 **additive-then-commit** — everything is written before `replaceLibrary`, so a
-kill at any point leaves the previous library intact.
+kill at any point leaves the previous library intact. The backup is read by its
+directory ([restoreArchive.ts](src/storage/restoreArchive.ts)): every file's
+length and checksum is verified, and files the index lists but the backup lacks
+are named and asked about before anything is written (AUDIT7 D1, D3).
+
+**App lock** (AUDIT7 S3), off by default, in Library ⋯. `components/AppLock.tsx`
+wraps `Root`: at start nothing under it mounts until it is unlocked; after
+`AWAY_MS` away it covers the app with a `Modal`, so an open document keeps its
+place. Anything that opens a file by itself must wait for `useAppLock().locked`,
+as `useIncomingFiles` does. It never shuts anyone out: the phone's PIN always
+works, and a phone with no screen lock opens freely.
 
 **Delete outside the app.** Not reachable without root — the data directory is
 app-private and `READ/WRITE_EXTERNAL_STORAGE` are explicitly removed. If it
@@ -316,6 +339,19 @@ The library store is **normalized** (`filesById` + `groupOrder`), with
 `fileCount` and `pdfsNeedingCovers` maintained incrementally — recomputing them
 walked every file on every keystroke of a rename.
 
+**A position on its way to being restored is not a position** (AUDIT7 R1). A long
+book paints its first sections and the rest arrives after, so until then the page
+is not where the reader was. The viewer marks those reports `held` and the host
+does not save them. Anything new that saves a position from the viewer must
+respect it; `readingPlace.test.ts` runs the whole journey.
+
+### 5.6a Searching a document must take one pass
+
+A pattern like `/<script[\s\S]*?<\/script>/` looks to the end of the file from
+every unclosed `<script>`, so a small hostile file froze the app (AUDIT7 S1). Use
+[markup.ts](src/renderers/webview/markup.ts) for anything that spans a tag and its
+end; `markup.test.ts` holds it to a time limit.
+
 ### 5.7 Persistence must be verified against a process kill
 
 `moveSync` on Android throws `NoSuchFileException` **on the destination** when it
@@ -387,10 +423,12 @@ src/
                      library · libraryDiff · lifecycle · formats
   store/             Zustand stores; scroll is MMKV, not React
   ui/                theme · motion · perf · openTransition
-  __tests__/         pure logic, Node's own runner — 862 tests
+  __tests__/         Node's own runner — 975 tests. `support/` runs shipped modules
+                     on a stand-in device with real files (openFromDisk.test.ts)
 modules/pdf-text/    Expo module bridging pdfium text + search
 modules/incoming-files/  Expo module: files from "Open with" and "Share"
 modules/exit-info/   Expo module: why the last process ended (native crash reports)
+modules/app-privacy/ Expo module: keeps the screen out of recent apps while the app lock is on
 scripts/             tune-gradle · setup-signing · release-check · dev tools
 plugins/             Expo config plugins (withDialogAccent: Android dialog accent)
 .github/workflows/   android-release.yml — CI release build
@@ -447,7 +485,7 @@ lines:
 R0–R6 of [TASKS2.md](TASKS2.md) are complete. [docs/history/AUDIT4.md](docs/history/AUDIT4.md) — crash
 paths, data integrity, security, release — has every A–E finding fixed and
 recorded in its status table; **none of it is yet verified on a device**, and
-its device checklist is the next step. 862 tests pass.
+its device checklist is the next step. 975 tests pass.
 
 TASKS2 **R7 (ship readiness)**: crash and error reporting is local and
 opt-in. A fatal crash offers to email a report on the next launch — a native

@@ -34,6 +34,9 @@ function load(): StoredAppearance {
 interface AppearanceState extends StoredAppearance {
   set: <K extends keyof StoredAppearance>(key: K, value: StoredAppearance[K]) => void
   reset: () => void
+  /** What is saved, and putting it back: for a backup. */
+  saved: () => StoredAppearance
+  restore: (raw: unknown) => void
 }
 
 const persisted = (s: StoredAppearance): StoredAppearance => ({
@@ -58,6 +61,13 @@ export const useAppearance = create<AppearanceState>((setState, get) => ({
     setState(() => {
       storage.set(KEY, JSON.stringify(DEFAULT_APPEARANCE))
       return { ...DEFAULT_APPEARANCE }
+    }),
+  saved: () => persisted(get()),
+  restore: (raw) =>
+    setState(() => {
+      const next = sanitizeAppearance(raw)
+      storage.set(KEY, JSON.stringify(next))
+      return next
     }),
 }))
 

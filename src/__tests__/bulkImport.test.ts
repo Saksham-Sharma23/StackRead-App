@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { zipSync, strToU8, type Zippable } from 'fflate'
+import { Zip, ZipPassThrough, zipSync, strToU8, type Zippable } from 'fflate'
 
 import {
   ImportCancelled,
@@ -57,15 +57,16 @@ async function unpack(
   options: { budget?: number; chunk?: number; cancelAfterReads?: number } = {},
 ) {
   const created: MemoryTarget[] = []
-  let offset = 0
   let reads = 0
   const chunk = options.chunk ?? 64 * 1024
   const run = unpackZipEntries<MemoryTarget>({
-    read: () => {
-      reads += 1
-      const out = zip.subarray(offset, offset + chunk)
-      offset += out.length
-      return out
+    source: {
+      size: zip.length,
+      // At most `chunk` at a time, as a file may: a short read is not the end.
+      readAt: (offset, length) => {
+        reads += 1
+        return zip.slice(offset, offset + Math.min(length, chunk))
+      },
     },
     create: (name) => {
       const t = new MemoryTarget(name)
@@ -122,7 +123,7 @@ test('the summary names each kind of problem, and nothing when there is none', (
   const base = { groupTitle: 'G', added: 3, unsupported: 0, failed: 0, overLimit: 0 }
   assert.equal(summaryMessage(base), null)
   const msg = summaryMessage({ ...base, unsupported: 2, failed: 1, overLimit: 5 })
-  assert.ok(msg?.includes('2 file(s) skipped') && msg.includes('1 file(s)') && msg.includes('5 more'))
+  assert.ok(msg?.includes('2 files skipped') && msg.includes('1 file couldn’t') && msg.includes('5 more files'))
 })
 
 test('a ZIP unpacks to its supported files, flattened, without clutter', async () => {
@@ -184,29 +185,65 @@ test(`at most ${MAX_IMPORT_FILES} files per import; the rest are counted`, async
   assert.equal(result.overLimit, 7)
 })
 
-test('a truncated ZIP keeps only the files that arrived whole', async () => {
+test('a truncated ZIP is refused, and nothing from it is kept', async () => {
+  // It used to keep whatever had arrived whole. Its directory is what was cut
+  // off, and without that a nested ZIP's end can only be guessed (AUDIT7 D2).
   const big = new Uint8Array(200_000).map((_, i) => (i * 31) % 251) // barely compressible
   const zip = zipSync({ 'first.txt': strToU8('complete'), 'second.pdf': big }, { level: 0 })
   const { run, created } = await unpack(zip.subarray(0, zip.length - 120_000))
-  const result = await run.catch((err: unknown) => {
-    assert.ok(err instanceof ImportLimitError, 'or refused as unreadable')
-    return null
+  await assert.rejects(run, (err: unknown) => err instanceof ImportLimitError && /incomplete/.test(err.message))
+  assert.equal(created.length, 0, 'refused before anything was written')
+})
+
+test('files that are ZIPs themselves come through unchanged, however the ZIP was written', async () => {
+  // Stored with the sizes after the data, which is what a streaming writer
+  // does and what the old reader damaged: 300,493 bytes came out as 300,571.
+  const epub = zipSync({
+    mimetype: [strToU8('application/epub+zip'), { level: 0 }],
+    'OEBPS/ch1.xhtml': strToU8('<p>one</p>'.repeat(3000)),
+    'OEBPS/plate.jpg': [new Uint8Array(300_000).map((_, i) => (i * i * 31 + i) % 251), { level: 0 }],
   })
-  if (result) {
-    assert.deepEqual(result.written.map((w) => w.name), ['first.txt'])
-    assert.equal(result.written[0].target.text, 'complete')
-    assert.equal(result.failed, 1, 'the cut-off file')
+  const parts: Uint8Array[] = []
+  const zip = new Zip((err, chunk) => {
+    if (err) throw err
+    parts.push(chunk)
+  })
+  for (const [name, bytes] of [['Book.epub', epub], ['empty.txt', new Uint8Array(0)], ['Book 2.epub', epub]] as const) {
+    const entry = new ZipPassThrough(name)
+    zip.add(entry)
+    entry.push(bytes, true)
   }
-  const cut = created.find((t) => t.name === 'second.pdf')
-  assert.ok(!cut || cut.removed, 'a partial file is never kept')
+  zip.end()
+
+  const { run } = await unpack(new Uint8Array(Buffer.concat(parts)))
+  const result = await run
+  assert.equal(result.failed, 0)
+  assert.deepEqual(result.written.map((w) => w.name), ['Book.epub', 'empty.txt', 'Book 2.epub'])
+  for (const w of [result.written[0], result.written[2]]) {
+    assert.ok(Buffer.concat(w.target.chunks).equals(epub), `${w.name} differs`)
+  }
+  // An empty file still has to be created, or its card opens nothing.
+  assert.equal(result.written[1].target.chunks.length, 1)
+})
+
+test('one damaged entry costs that file, not the import', async () => {
+  const zip = zipSync({ 'good.txt': strToU8('good'), 'bad.txt': strToU8('AAAA'), 'also.txt': strToU8('also') }, { level: 0 })
+  const at = Buffer.from(zip).indexOf('AAAA')
+  zip[at] = 0x42
+  const { run, created } = await unpack(zip)
+  const result = await run
+  assert.deepEqual(result.written.map((w) => w.name), ['good.txt', 'also.txt'])
+  assert.equal(result.failed, 1)
+  assert.ok(created.find((t) => t.name === 'bad.txt')?.removed)
 })
 
 test('cancelling removes everything written so far', async () => {
   const files: Zippable = {}
   for (let i = 0; i < 50; i++) files[`f${i}.txt`] = strToU8('x'.repeat(5000))
-  const { run, created } = await unpack(zipSync(files, { level: 0 }), { chunk: 4096, cancelAfterReads: 10 })
+  const { run, created } = await unpack(zipSync(files, { level: 0 }), { chunk: 4096, cancelAfterReads: 60 })
   await assert.rejects(run, (err: unknown) => err instanceof ImportCancelled)
-  assert.ok(created.length > 0 && created.every((t) => t.removed))
+  // Finding the directory takes the first twenty or so reads.
+  assert.ok(created.length > 0 && created.length < 50 && created.every((t) => t.removed))
 })
 
 test('something that is not a ZIP imports nothing', async () => {
@@ -235,7 +272,7 @@ test('the library changes only at the end, and the board offers both imports', (
   const screen = source('src/screens/LibraryScreen.tsx') + source('src/screens/useBoardTransfers.ts')
   assert.ok(screen.includes("label: 'Import folder as group…'") && screen.includes("label: 'Import ZIP as group…'"))
   assert.ok(screen.includes("await import('../storage/bulkImport')"), 'loaded on first use, not at startup')
-  assert.ok(/bulkControl\.current\.cancelled = true/.test(screen), 'Cancel reaches the import')
+  assert.ok(/control\.cancelled = true/.test(screen), 'Cancel reaches the import')
   // A plain "Add files" still adds a .zip as one file.
-  assert.doesNotMatch(source('src/storage/files.ts'), /bulkImport|unpackZip/)
+  assert.doesNotMatch(source('src/storage/files.ts'), /bulkImport'|unpackZip/)
 })

@@ -19,10 +19,13 @@ import {
   naturalCompare,
   verdictFor,
   type BulkImportSummary,
+  type ImportControl,
 } from './bulkImportRules'
+import { handleSource } from './zipDirectory'
 import { unpackZipEntries, type ZipTarget } from './zipUnpack'
 
 export { ImportCancelled, ImportLimitError }
+export type { ImportControl }
 
 /**
  * Importing a whole folder, or a ZIP, as one new group.
@@ -41,21 +44,12 @@ export { ImportCancelled, ImportLimitError }
  *
  * ## ZIPs
  *
- * Streamed, never held whole — read in 1MB chunks, inflated, and each entry
- * written chunk by chunk through a `FileHandle`, the pattern backup restore
- * established ([AUDIT4 D4](../../docs/history/AUDIT4.md)). The streaming and its limits are
- * `storage/zipUnpack.ts`, kept free of device APIs so the Node tests run it on
- * real archives; this file only supplies the files.
+ * Never held whole — each entry is found through the archive's directory, read
+ * and inflated in chunks, and written through a `FileHandle`, with the reader
+ * backup restore uses (`storage/zipDirectory.ts`). Which entries to keep, and
+ * the limits, are `storage/zipUnpack.ts`. Both are free of device APIs so the
+ * Node tests run them on real archives; this file only supplies the files.
  */
-
-/** Shared between the import and the UI: cancel, and hear about progress. */
-export interface ImportControl {
-  cancelled: boolean
-  /** `total` is null while unknown — a ZIP is counted as it streams. */
-  onProgress?: (done: number, total: number | null) => void
-}
-
-const CHUNK_BYTES = 1024 * 1024
 
 interface Written {
   /** Full path inside the folder or ZIP, for ordering. */
@@ -263,7 +257,7 @@ async function unpackZip(archive: File, zipName: string, control: ImportControl)
   let result
   try {
     result = await unpackZipEntries<SlotTarget>({
-      read: () => reader.readBytes(CHUNK_BYTES),
+      source: handleSource(reader, reader.size ?? archive.size ?? 0),
       create: (name) => new SlotTarget(name),
       budget,
       cancelled: () => control.cancelled,

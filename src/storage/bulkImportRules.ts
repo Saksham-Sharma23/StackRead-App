@@ -1,4 +1,5 @@
 import { canReceive } from './incomingName.ts'
+import { count } from '../ui/plural.ts'
 
 /**
  * Pure rules for importing a whole folder or ZIP as one group — testable
@@ -114,6 +115,13 @@ export function groupTitleFor(sourceName: string, existingTitles: Iterable<strin
   }
 }
 
+/** Shared between an import and the UI: cancel, and hear about progress. */
+export interface ImportControl {
+  cancelled: boolean
+  /** `total` is null while unknown — a ZIP is counted as it unpacks. */
+  onProgress?: (done: number, total: number | null) => void
+}
+
 /** What an import found and did, for the message afterwards. */
 export interface BulkImportSummary {
   groupTitle: string
@@ -132,9 +140,9 @@ export interface BulkImportSummary {
 /** The one-line-per-problem message after an import, or null when there is nothing to say. */
 export function summaryMessage(s: BulkImportSummary): string | null {
   const lines: string[] = []
-  if (s.unsupported) lines.push(`${s.unsupported} file(s) skipped — unsupported type.`)
-  if (s.failed) lines.push(`${s.failed} file(s) couldn’t be read.`)
-  if (s.overLimit) lines.push(`${s.overLimit} more file(s) left out — one import adds at most ${MAX_IMPORT_FILES}.`)
+  if (s.unsupported) lines.push(`${count(s.unsupported, 'file')} skipped — unsupported type.`)
+  if (s.failed) lines.push(`${count(s.failed, 'file')} couldn’t be read.`)
+  if (s.overLimit) lines.push(`${count(s.overLimit, 'more file', 'more files')} left out — one import adds at most ${MAX_IMPORT_FILES}.`)
   return lines.length ? lines.join('\n') : null
 }
 

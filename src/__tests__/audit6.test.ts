@@ -277,7 +277,7 @@ test('C6: the native module is optional and reporting it can never break launch'
 
   const kt = source('../modules/exit-info/android/src/main/java/expo/modules/exitinfo/ExitInfoModule.kt')
   assert.ok(kt.includes('Build.VERSION_CODES.R'), 'getHistoricalProcessExitReasons is API 30+')
-  assert.ok(kt.includes('REASON_CRASH_NATIVE') && kt.includes('else -> return@Function null'))
+  assert.ok(kt.includes('REASON_CRASH_NATIVE') && kt.includes('nameOf(it.reason) != null') && /else -> null/.test(kt))
 })
 
 test('C7: a deleted group takes its reader bookmark with it, once past undo', () => {

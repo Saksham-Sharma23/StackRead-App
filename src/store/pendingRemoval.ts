@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 
-import type { FileEntry } from '../types'
+import type { FileEntry, Group } from '../types'
 import { deleteFromLibrary } from '../storage/files'
 import { forgetFileEverywhere } from '../storage/lifecycle'
 import { flushLibrarySave, onSaveHealthChange } from '../storage/library'
@@ -29,21 +29,6 @@ import { forgetLastInGroup } from './lastInGroup'
  */
 
 const UNDO_MS = 5000
-
-/**
- * Undo callbacks for batch removals, by batch id.
- *
- * A group deletion has to restore the *group row* as well as its files, and
- * only the caller knows how to do that — the library store owns groups, and
- * this store deliberately does not reach into how a row is rebuilt. So the
- * caller hands over a closure and this holds it for the length of the window.
- *
- * Outside the store's state on purpose: it is not rendered, and putting a
- * function in Zustand state would make every toast re-render whenever a batch
- * is queued. Cleared on undo and on commit, so a completed batch leaves nothing
- * behind.
- */
-const undoHandlers = new Map<string, () => void>()
 
 /**
  * Removals committed in the UI whose bytes are still on disk, because the index
@@ -115,8 +100,23 @@ onSaveHealthChange((failing) => {
   persistPendingIds(usePendingRemoval.getState().pending.map((p) => p.entry.id))
 })
 
-interface PendingItem {
+/**
+ * Where a file was when it was removed, so undo can put it back there.
+ *
+ * Hiding leaves the entry in the library, so undo usually has nothing to
+ * rebuild. But deleting a group drops every entry in it, including files
+ * removed a moment earlier with an Undo still on screen. That Undo then un-hid
+ * an entry that no longer existed, and the file was deleted for good (AUDIT7 D4).
+ */
+interface Origin {
   entry: FileEntry
+  /** The file's group as it was. Undefined only if it had none. */
+  group?: Group
+  /** The ids of that group's row, in order. */
+  row: string[]
+}
+
+interface PendingItem extends Origin {
   /**
    * The live undo timer, when this item owns one.
    *
@@ -156,12 +156,13 @@ interface PendingRemovalState {
   /** Hides the file and starts its undo countdown. */
   queue: (entry: FileEntry) => void
   /**
-   * Hides a whole group's files under one undo window and one toast.
+   * Hides several files under one undo window and one toast.
    *
-   * The group row itself is removed by the caller straight away — a row that
-   * lingers empty for five seconds reads as a failed delete. Undo restores it.
+   * For deleting a group, call this *before* removing the row: a row that
+   * lingers empty for five seconds reads as a failed delete, so the caller
+   * removes it straight away, and undo puts it back from what is recorded here.
    */
-  queueGroup: (entries: FileEntry[], label: string, onUndo: () => void) => void
+  queueGroup: (entries: FileEntry[], label: string) => void
   /** Restores a file whose window has not yet elapsed. */
   undo: (fileId: string) => void
   /** Commits one removal immediately (timer fired, or app is shutting down). */
@@ -198,6 +199,15 @@ function markedIds(): string[] {
   }
 }
 
+function originOf(entry: FileEntry): Origin {
+  const { groups, groupOrder } = useLibrary.getState()
+  return {
+    entry,
+    group: groups.find((g) => g.id === entry.groupId),
+    row: groupOrder[entry.groupId] ?? [],
+  }
+}
+
 export const usePendingRemoval = create<PendingRemovalState>((set, get) => ({
   pending: [],
   hiddenIds: new Set(markedIds()),
@@ -208,7 +218,7 @@ export const usePendingRemoval = create<PendingRemovalState>((set, get) => ({
     const timer = setTimeout(() => get().commit(entry.id), UNDO_MS)
 
     set((s) => {
-      const pending = [...s.pending, { entry, timer }]
+      const pending = [...s.pending, { ...originOf(entry), timer }]
       // Written before the window opens, not after it closes: the whole point
       // is to survive a kill *during* the window.
       persistPendingIds(pending.map((p) => p.entry.id))
@@ -216,7 +226,7 @@ export const usePendingRemoval = create<PendingRemovalState>((set, get) => ({
     })
   },
 
-  queueGroup: (entries, label, onUndo) => {
+  queueGroup: (entries, label) => {
     if (!entries.length) return
 
     const batchId = `batch-${Date.now()}-${entries[0].id}`
@@ -235,7 +245,7 @@ export const usePendingRemoval = create<PendingRemovalState>((set, get) => ({
 
     set((s) => {
       const items: PendingItem[] = fresh.map((entry, i) => ({
-        entry,
+        ...originOf(entry),
         // Only the first carries the live timer; the rest are cleared through
         // it. `commit` clears whatever it is handed, and clearing an already
         // fired or undefined timer is harmless.
@@ -253,8 +263,6 @@ export const usePendingRemoval = create<PendingRemovalState>((set, get) => ({
       for (const e of fresh) hiddenIds.add(e.id)
       return { pending, hiddenIds }
     })
-
-    undoHandlers.set(batchId, onUndo)
   },
 
   undo: (fileId) => {
@@ -275,12 +283,8 @@ export const usePendingRemoval = create<PendingRemovalState>((set, get) => ({
 
     for (const p of restoring) if (p.timer) clearTimeout(p.timer)
 
-    if (batch) {
-      // Puts the group row back before the files land in it, so they are never
-      // briefly members of a group that does not exist.
-      undoHandlers.get(batch)?.()
-      undoHandlers.delete(batch)
-    }
+    // Before they are unhidden, so nothing on the board points at a missing entry.
+    useLibrary.getState().restoreRemoved(restoring)
 
     set((s) => {
       const undone = new Set(restoring.map((p) => p.entry.id))
@@ -311,11 +315,8 @@ export const usePendingRemoval = create<PendingRemovalState>((set, get) => ({
       // Written after `finishRemovals`, so ids still awaiting a save stay in it.
       persistPendingIds(pending.map((p) => p.entry.id))
 
-      // The last member of a batch takes its undo handler with it, or the
-      // closure — and the group entries it captures — would outlive the window.
       for (const item of items) {
         if (item.batchId && !pending.some((p) => p.batchId === item.batchId)) {
-          undoHandlers.delete(item.batchId)
           // A group deleted for good, past undo, takes its reader bookmark with
           // it (AUDIT6 C7). Only if the group is gone: a multi-select removal is
           // a batch too, and leaves its groups in place.

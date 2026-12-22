@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Alert } from 'react-native'
 
 import * as Incoming from '../../modules/incoming-files/src'
+import { useAppLock } from '../store/appLock'
 import { receiveFiles, type ReceiveResult } from '../storage/incoming'
 import type { FileEntry } from '../types'
 
@@ -49,7 +50,12 @@ export function useIncomingFiles(
     }
 
     drain()
-    const unsubscribe = Incoming.onIncoming(drain)
+    const unsubscribe = Incoming.onIncoming(() => {
+      // A file arrives just before the app hears that it is back on screen, so
+      // the lock is asked here. Locked, the file waits in the queue, and
+      // unlocking enables this again (AUDIT7 S3).
+      if (!useAppLock.getState().returned()) drain()
+    })
     return unsubscribe
   }, [enabled])
 

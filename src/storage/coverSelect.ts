@@ -2,6 +2,7 @@ import { strFromU8 } from 'fflate'
 
 import type { ZipEntryInfo } from '../renderers/webview/zipWorklet'
 import { base64ToBytes } from '../renderers/webview/docXml.ts'
+import { matchTag, startTags } from '../renderers/webview/markup.ts'
 
 /**
  * Finds a container's cover and reads **only that entry** (plus the few small
@@ -156,8 +157,7 @@ export async function findEpubCover(
   const hrefById = new Map<string, string>()
   let byProperty: string | null = null
 
-  for (const m of opf.matchAll(/<item\b[^>]*>/g)) {
-    const tag = m[0]
+  for (const { tag } of startTags(opf, 'item')) {
     const id = tag.match(/\bid\s*=\s*["']([^"']+)["']/)?.[1]
     const href = tag.match(/\bhref\s*=\s*["']([^"']+)["']/)?.[1]
     if (!id || !href) continue
@@ -173,17 +173,10 @@ export async function findEpubCover(
   if (byProperty) candidates.push(byProperty)
 
   // EPUB 2's <meta name="cover" content="cover-id">.
-  const metaId = opf.match(
-    /<meta\b[^>]*\bname\s*=\s*["']cover["'][^>]*\bcontent\s*=\s*["']([^"']+)["']/i,
-  )?.[1]
-  // Attribute order is not guaranteed, so try content-first as well.
-  const metaIdAlt = opf.match(
-    /<meta\b[^>]*\bcontent\s*=\s*["']([^"']+)["'][^>]*\bname\s*=\s*["']cover["']/i,
-  )?.[1]
-  for (const id of [metaId, metaIdAlt]) {
-    const href = id ? hrefById.get(id) : undefined
-    if (href) candidates.push(href)
-  }
+  // Attribute order is not guaranteed.
+  const metaId = matchTag(opf, 'meta', /\bname\s*=\s*["']cover["'][^>]*>/i)?.input.match(/\bcontent\s*=\s*["']([^"']+)["']/i)?.[1]
+  const metaHref = metaId ? hrefById.get(metaId) : undefined
+  if (metaHref) candidates.push(metaHref)
 
   for (const href of candidates) {
     const cover = await readCoverImage(read, sizes, resolvePath(opfPath, href))
@@ -192,7 +185,7 @@ export async function findEpubCover(
 
   // Nothing declared. The first image inside the first spine item is, in
   // practice, the cover page's image.
-  const firstIdref = opf.match(/<itemref\b[^>]*\bidref\s*=\s*["']([^"']+)["']/)?.[1]
+  const firstIdref = matchTag(opf, 'itemref', /\bidref\s*=\s*["']([^"']+)["']/)?.[1]
   const firstHref = firstIdref ? hrefById.get(firstIdref) : undefined
   if (!firstHref) return null
 
@@ -203,8 +196,8 @@ export async function findEpubCover(
   // Covers a plain <img src> and SVG's <image xlink:href>, which is how a
   // great many EPUB cover pages are actually built.
   const src =
-    html.match(/<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/i)?.[1] ??
-    html.match(/<image\b[^>]*\b(?:xlink:)?href\s*=\s*["']([^"']+)["']/i)?.[1]
+    matchTag(html, 'img', /\bsrc\s*=\s*["']([^"']+)["']/i)?.[1] ??
+    matchTag(html, 'image', /\b(?:xlink:)?href\s*=\s*["']([^"']+)["']/i)?.[1]
   if (!src || /^(https?:|data:)/i.test(src)) return null
 
   return readCoverImage(read, sizes, resolvePath(chapterPath, src))
@@ -242,19 +235,27 @@ export async function findComicCover(
  * encoding: the tags, ids and base64 are all ASCII.
  */
 export function findFb2Cover(text: string): CoverBytes | null {
-  const page = /<(?:\w+:)?coverpage\b[^>]*>([\s\S]*?)<\/(?:\w+:)?coverpage>/i.exec(text)?.[1]
-  const id = page ? /href\s*=\s*["']#([^"']+)["']/i.exec(page)?.[1] : undefined
+  const page = inside(text, '(?:\\w+:)?coverpage', /^/)
+  const id = page ? /href\s*=\s*["']#([^"']+)["']/i.exec(page.body)?.[1] : undefined
   if (!id) return null
   const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const binary = new RegExp(
-    `<(?:\\w+:)?binary\\b[^>]*\\bid\\s*=\\s*["']${escaped}["'][^>]*>([\\s\\S]*?)<\\/(?:\\w+:)?binary>`,
-    'i',
-  ).exec(text)
+  const binary = inside(text, '(?:\\w+:)?binary', new RegExp(`\\bid\\s*=\\s*["']${escaped}["']`, 'i'))
   if (!binary) return null
   // Checked on the encoded length first, so an absurd cover is never decoded.
-  if (binary[1].length * 0.75 > MAX_COVER_BYTES) return null
-  const bytes = base64ToBytes(binary[1])
+  if (binary.body.length * 0.75 > MAX_COVER_BYTES) return null
+  const bytes = base64ToBytes(binary.body)
   if (!bytes.length) return null
-  const type = /content-type\s*=\s*["']image\/([\w+.-]+)["']/i.exec(binary[0])?.[1]?.toLowerCase()
+  const type = /content-type\s*=\s*["']image\/([\w+.-]+)["']/i.exec(binary.tag)?.[1]?.toLowerCase()
   return { bytes, ext: type === 'png' || type === 'gif' || type === 'webp' ? type : 'jpg' }
+}
+
+/** The first element whose start tag `which` matches: that tag, and what is inside it. */
+function inside(text: string, name: string, which: RegExp): { tag: string; body: string } | null {
+  const open = startTags(text, name).find(({ tag }) => which.test(tag))
+  if (!open) return null
+  const from = open.at + open.tag.length
+  const close = new RegExp(`</${name}\\s*>`, 'gi')
+  close.lastIndex = from
+  const end = close.exec(text)
+  return end ? { tag: open.tag, body: text.slice(from, end.index) } : null
 }

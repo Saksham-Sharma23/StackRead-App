@@ -1,22 +1,48 @@
 import { Directory, File, FileMode, Paths, type FileHandle } from 'expo-file-system'
-import {
-  Unzip,
-  UnzipInflate,
-  UnzipPassThrough,
-  Zip,
-  ZipPassThrough,
-  strToU8,
-  strFromU8,
-} from 'fflate'
+import { strToU8 } from 'fflate'
 
-import type { Library } from '../types'
+import type { FileEntry, Library } from '../types'
 import { LIBRARY_DIR, RESTORE_STAGING_DIR, ensureLibraryDir } from './paths'
 import { readLibrary } from './db'
-import { isSafeStoredName, validateLibrary } from './validateLibrary'
+import {
+  MAX_ARCHIVE_ENTRIES,
+  MAX_INDEX_BYTES,
+  NO_RESTORE_SPACE,
+  RestoreLimitError,
+  openBackup,
+  restorableLibrary,
+  stageBackup,
+  type StagedFile,
+} from './restoreArchive'
+import { handleSource, timeSliced } from './zipDirectory'
+import { createZip } from './zipWriter'
 import { exportStamp, isStaleByTime, staleExportCopies, staleShareDirs } from './exportCopies'
 import { formatBytes } from './formats'
 import { flushLibrarySave, loadLibrary, replaceLibrary } from './library'
-import { getScroll, getProgress, setScroll, setProgress } from '../store/scroll'
+import {
+  forgetFile,
+  getAnchor,
+  getPan,
+  getProgress,
+  getScroll,
+  getZoom,
+  setAnchor,
+  setPan,
+  setProgress,
+  setScroll,
+  setZoom,
+} from '../store/scroll'
+import { applySettings, currentSettings } from '../store/backupSettings'
+import type { BackupExtras, Place } from './backupExtras'
+import { ImportCancelled } from './bulkImportRules'
+
+/** Shared between a backup or restore and the overlay: cancel, and hear about progress. */
+export interface TransferControl {
+  cancelled: boolean
+  onProgress?: (done: number, total: number) => void
+  /** Past the point where it can be cancelled. */
+  onFinishing?: () => void
+}
 
 /**
  * Export and import the whole library as a single `.zip`.
@@ -35,50 +61,33 @@ import { getScroll, getProgress, setScroll, setProgress } from '../store/scroll'
  * process out of memory. The cap was a guess at where that would happen, and it
  * was already past what a mid-range phone tolerates.
  *
- * `exportLibrary` now streams: one file is read, pushed through the zip, and
- * written out before the next is touched, so peak memory is roughly the largest
- * single file rather than the whole library. There is nothing left for a cap to
- * protect against except free disk space, which the filesystem reports far more
- * accurately than a constant here could.
+ * `exportLibrary` copies one chunk at a time, so peak memory is one chunk
+ * whatever the library holds, and `zipWriter.ts` writes archives past 4 GB
+ * properly (AUDIT7 D5). There is nothing left for a cap to protect against
+ * except free disk space, which the filesystem reports far more accurately than
+ * a constant here could.
  */
 
 export interface ExportResult {
   uri: string
+  /** Files in the archive. */
   fileCount: number
+  /** Files in the library whose copy on this phone is gone, so they are not in it (AUDIT7 D8). */
+  missing: FileEntry[]
   bytes: number
 }
 
 /**
- * Bytes read per export chunk.
- *
- * 1MB: large enough that a 100MB book is a hundred native reads rather than the
- * hundred thousand `readableStream()`'s 1KB default would make, small enough
- * that holding one (plus the one read ahead) is nothing.
+ * Bytes copied per step of an export: 256 KB, as for a restore, so that reading,
+ * checksumming and writing one stays short enough for the busy indicator to move.
  */
-const EXPORT_CHUNK_BYTES = 1024 * 1024
+const EXPORT_CHUNK_BYTES = 256 * 1024
 
 /**
  * Free space a restore or an export always leaves untouched: the system, other
  * apps and this app's own database and caches need room after it finishes.
  */
 const DISK_RESERVE_BYTES = 200 * 1024 * 1024
-
-/** Far beyond any real library; refuses an archive built to exhaust the parser. */
-const MAX_ARCHIVE_ENTRIES = 200_000
-
-/**
- * The one entry still assembled in memory. A library of 100,000 files is a few
- * tens of megabytes of JSON; anything past this is not a backup.
- */
-const MAX_INDEX_BYTES = 64 * 1024 * 1024
-
-/** A restore refused for a reason worth telling the user, rather than "unreadable". */
-class RestoreLimitError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'RestoreLimitError'
-  }
-}
 
 /** Free space, or Infinity where the platform cannot say — never a reason to refuse. */
 function availableDiskSpace(): number {
@@ -227,13 +236,51 @@ async function withPositions(library: Library): Promise<Library> {
   }
 }
 
+/** Where each file was left, beyond what the entry carries (AUDIT7 D6). Files at their start are omitted. */
+function currentPlaces(library: Library): Record<string, Place> {
+  const places: Record<string, Place> = {}
+  for (const { id } of library.files) {
+    const anchor = getAnchor(id)
+    const zoom = getZoom(id)
+    const pan = getPan(id)
+    const place: Place = {
+      ...(anchor ? { anchor } : {}),
+      ...(zoom !== 1 ? { zoom } : {}),
+      ...(pan.x || pan.y ? { pan } : {}),
+    }
+    if (Object.keys(place).length) places[id] = place
+  }
+  return places
+}
+
+/**
+ * Makes the restored places the only ones (AUDIT7 D6, B2).
+ *
+ * Every file of the old and the new library is forgotten first. An id keeps its
+ * meaning across a backup, so a position left on this phone would otherwise win
+ * over the restored one, and those of files the restore drops would stay in
+ * storage for good.
+ */
+function restorePlaces(previous: Library, library: Library, places: BackupExtras['places']): void {
+  for (const { id } of previous.files) forgetFile(id)
+  for (const file of library.files) {
+    forgetFile(file.id)
+    if (typeof file.lastScroll === 'number') setScroll(file.id, file.lastScroll)
+    if (typeof file.lastProgress === 'number') setProgress(file.id, file.lastProgress)
+    const { anchor, zoom, pan } = places[file.id] ?? {}
+    if (anchor) setAnchor(file.id, anchor)
+    if (zoom) setZoom(file.id, zoom)
+    if (pan) setPan(file.id, pan.x, pan.y)
+  }
+}
+
 /**
  * Builds the archive in the cache directory and returns its URI.
  *
  * The caller is expected to hand this to the share sheet — writing directly to
  * Downloads would need broad storage permissions we otherwise never ask for.
  */
-export async function exportLibrary(current?: Library): Promise<ExportResult> {
+export async function exportLibrary(current?: Library, control?: TransferControl): Promise<ExportResult> {
   ensureLibraryDir()
 
   /*
@@ -265,131 +312,77 @@ export async function exportLibrary(current?: Library): Promise<ExportResult> {
     )
   }
 
+  const index = strToU8(JSON.stringify({ ...library, places: currentPlaces(library), settings: currentSettings() }))
+  if (index.length > MAX_INDEX_BYTES || library.files.length * 2 >= MAX_ARCHIVE_ENTRIES) {
+    throw new Error('This library has too many files for one backup.')
+  }
+
   // To the second: two backups in the same minute shared a name, and the
   // second overwrote the first while its share target might still be reading.
   const out = new File(Paths.cache, `stackread-${exportStamp(new Date())}.zip`)
   if (out.exists) out.delete()
   out.create({ overwrite: true })
 
-  const writer = out.writableStream().getWriter()
-  let written = 0
-
   /*
-   * Streaming rather than `zipSync`.
-   *
-   * The previous version built the entire archive in memory and wrote it in one
-   * call, so peak usage was the whole library plus the assembled zip — which is
-   * why it needed a size cap and still fell over on a large library. Here each
-   * chunk fflate emits is written straight out, so peak is roughly one file.
+   * One chunk is read, checksummed and written before the next is read
+   * ([AUDIT4 C4](../../docs/history/AUDIT4.md)): nothing queues, so peak memory
+   * is one chunk whatever the size of the file or the library.
    */
-  const zip = new Zip()
-  let failure: Error | null = null
-  /** Every write fflate has emitted so far, in order. */
-  let writeChain: Promise<void> = Promise.resolve()
-  /** Resolves when fflate signals the central directory is written. */
-  let finished: () => void
-  const done = new Promise<void>((resolve) => {
-    finished = resolve
-  })
-
-  zip.ondata = (err, chunk, final) => {
-    if (err) {
-      // Remembered rather than thrown: this fires from fflate's own callback,
-      // where a throw would be unhandled. It is re-thrown on the main path.
-      failure ??= err
-      finished()
-      return
-    }
-    written += chunk.length
-    /*
-     * Chained, and awaited by `addEntry` after every push.
-     *
-     * The write used to be fire-and-forget, on the grounds that the writer
-     * queues. It does — without limit. Nothing ever waited, so every file was
-     * read and queued as fast as the disk could supply it, and a 2GB library
-     * tried to hold 2GB of pending writes ([AUDIT4 C4](../../docs/history/AUDIT4.md)).
-     * Awaiting the chain after each chunk is the backpressure: the next chunk
-     * is not read until this one is on disk.
-     */
-    writeChain = writeChain.then(() => writer.write(chunk))
-    if (final) finished()
+  const writer = out.open(FileMode.WriteOnly)
+  const slice = timeSliced(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+  const step = async () => {
+    if (control?.cancelled) throw new ImportCancelled()
+    await slice()
   }
-
-  /**
-   * Adds one entry, streamed.
-   *
-   * `ZipPassThrough` stores rather than deflates, matching the previous
-   * `level: 0`: the payload is overwhelmingly PDFs, images and already-zipped
-   * EPUBs, so compression costs time and saves almost nothing.
-   */
-  const addEntry = async (name: string, bytes: Uint8Array): Promise<void> => {
-    const entry = new ZipPassThrough(name)
-    zip.add(entry)
-    entry.push(bytes, true)
-    await writeChain
-  }
-
-  /**
-   * Adds one file, read and written a chunk at a time.
-   *
-   * `source.bytes()` read each file whole, so peak memory was the largest file
-   * in the library plus whatever writes were still queued. Through a handle,
-   * peak is one chunk. The previous chunk is held back by one read so the last
-   * push can say `final` — the entry's size and CRC are settled then.
-   */
-  const addFileEntry = async (name: string, source: File): Promise<void> => {
-    const entry = new ZipPassThrough(name)
-    zip.add(entry)
-    const handle = source.open(FileMode.ReadOnly)
-    try {
-      let held = handle.readBytes(EXPORT_CHUNK_BYTES)
-      for (;;) {
-        if (failure) return
-        const next = handle.readBytes(EXPORT_CHUNK_BYTES)
-        const last = next.length === 0
-        entry.push(held, last)
-        await writeChain
-        if (last) return
-        held = next
-      }
-    } finally {
-      handle.close()
-    }
-  }
-
+  const missing: FileEntry[] = []
+  let written = 0
   try {
-    // The index travels with the files so a restore needs nothing else.
-    await addEntry('library.json', strToU8(JSON.stringify(library)))
+    const zip = createZip(writer)
 
-    for (const file of library.files) {
-      if (failure) break
-
-      const source = new File(LIBRARY_DIR, file.storedName)
-      if (!source.exists) continue
-
-      // Streamed in chunks, each on disk before the next is read — this is
-      // what keeps peak memory flat regardless of file or library size.
-      await addFileEntry(`files/${file.storedName}`, source)
-
-      if (file.thumb) {
-        const thumb = new File(LIBRARY_DIR, file.thumb)
-        if (thumb.exists) await addFileEntry(`files/${file.thumb}`, thumb)
+    /** False when this phone no longer has the file. */
+    const addFile = async (storedName: string): Promise<boolean> => {
+      const source = new File(LIBRARY_DIR, storedName)
+      if (!source.exists) return false
+      const reader = source.open(FileMode.ReadOnly)
+      try {
+        await zip.add(`files/${storedName}`, source.size, () => reader.readBytes(EXPORT_CHUNK_BYTES), step)
+      } finally {
+        reader.close()
       }
+      return true
     }
 
-    zip.end()
-    await done
-    // The central directory's writes, and a write error surfaces here rather
-    // than as an unhandled rejection.
-    await writeChain
-    if (failure) throw failure
-  } finally {
-    // Closing drains anything still queued. In the failure path this also
-    // leaves a well-formed (if incomplete) file rather than a locked handle.
-    await writer.close()
-  }
+    // The index travels with the files so a restore needs nothing else.
+    let rest = index
+    await zip.add('library.json', index.length, () => {
+      const chunk = rest.subarray(0, EXPORT_CHUNK_BYTES)
+      rest = rest.subarray(EXPORT_CHUNK_BYTES)
+      return chunk
+    }, step)
 
-  return { uri: out.uri, fileCount: library.files.length, bytes: written }
+    for (const [i, file] of library.files.entries()) {
+      if (!(await addFile(file.storedName))) missing.push(file)
+      if (file.thumb) await addFile(file.thumb)
+      control?.onProgress?.(i + 1, library.files.length)
+    }
+    // A backup of nothing would look like one of everything.
+    if (missing.length && missing.length === library.files.length) {
+      throw new Error('None of your files could be found on this phone, so there is nothing to back up.')
+    }
+    written = zip.finish()
+  } catch (err) {
+    // A partial archive is no use to anyone, and it is as big as what fitted.
+    writer.close()
+    try {
+      out.delete()
+    } catch {
+      // `discardOldExports` takes it next time.
+    }
+    throw err
+  }
+  writer.close()
+
+  return { uri: out.uri, fileCount: library.files.length - missing.length, missing, bytes: written }
 }
 
 export interface ImportResult {
@@ -403,8 +396,16 @@ export interface ImportResult {
  * Destructive by design: merging two libraries would need id-collision handling
  * and a conflict policy, which is a much bigger feature than "get my files
  * back". Callers must confirm before calling.
+ *
+ * `confirmMissing` is asked when the index lists files that neither the backup
+ * nor this device has (AUDIT7 D3). Answering no returns null with nothing
+ * changed; answering yes restores the library without them.
  */
-export async function importLibraryArchive(archiveUri: string): Promise<ImportResult> {
+export async function importLibraryArchive(
+  archiveUri: string,
+  confirmMissing: (missing: FileEntry[], total: number) => Promise<boolean>,
+  control?: TransferControl,
+): Promise<ImportResult | null> {
   const archive = new File(archiveUri)
   if (!archive.exists) throw new Error('Backup file not found')
 
@@ -414,7 +415,7 @@ export async function importLibraryArchive(archiveUri: string): Promise<ImportRe
    * Stage, check, copy, commit ([AUDIT4 C3](../../docs/history/AUDIT4.md)).
    *
    * Nothing in the library directory is touched until the whole archive has
-   * unpacked into staging and its index has parsed. Then:
+   * unpacked into staging, with every file's length and checksum verified. Then:
    *
    *  - a staged name that is a **live** file belonging to a *different* entry
    *    aborts the restore before anything is copied;
@@ -427,10 +428,13 @@ export async function importLibraryArchive(archiveUri: string): Promise<ImportRe
    * age-guarded prune reclaims.
    */
   let library: Library
+  let extras: BackupExtras
   const written = new Set<string>()
   try {
-    library = await unpackArchive(archive)
-    commitStagedFiles(library, written)
+    const restored = await unpackArchive(archive, confirmMissing, control)
+    if (!restored) return null
+    ;({ library, extras } = restored)
+    await commitStagedFiles(library, written, control)
   } finally {
     clearStaging()
   }
@@ -443,28 +447,25 @@ export async function importLibraryArchive(archiveUri: string): Promise<ImportRe
    * leaves the previous library entirely intact.
    */
 
+  // A restore replaces the library wholesale rather than editing it, so the
+  // rows are written directly instead of being diffed against what was there.
+  const previous = readLibrary()
+  replaceLibrary(library)
+
   /*
-   * Reading positions back into MMKV, before the rows land.
+   * Reading positions and settings, in the same step as the rows.
    *
    * MMKV is the live source of truth — every renderer reads `getScroll` on
    * mount and nothing consults `lastScroll` — so restoring the rows alone would
-   * put the positions in the index and leave every book opening at page one.
+   * leave every book opening at page one.
    *
-   * Before `replaceLibrary` rather than after, so the first render of the board
-   * already has progress to draw: the cards subscribe to these keys through
-   * `useMMKVNumber`, and writing them afterwards would paint 0% and then jump.
-   *
-   * Tolerates their absence: an older archive carries neither field and
-   * restores without positions.
+   * After the rows, so a commit that fails leaves the old library with its own
+   * positions. Nothing can draw in between: this is one synchronous step, and
+   * the board re-reads the library only once this function has returned, so its
+   * first frame already has the progress to show.
    */
-  for (const file of library.files) {
-    if (typeof file.lastScroll === 'number') setScroll(file.id, file.lastScroll)
-    if (typeof file.lastProgress === 'number') setProgress(file.id, file.lastProgress)
-  }
-
-  // A restore replaces the library wholesale rather than editing it, so the
-  // rows are written directly instead of being diffed against what was there.
-  replaceLibrary(library)
+  restorePlaces(previous, library, extras.places)
+  applySettings(extras.settings)
 
   /*
    * Reclaim what the previous library left behind.
@@ -485,7 +486,8 @@ export async function importLibraryArchive(archiveUri: string): Promise<ImportRe
 }
 
 /**
- * Streams the archive into the staging directory, returning its index.
+ * Copies the archive's files into the staging directory, returning its index.
+ * Null when the backup lacks files and the user chose not to go on.
  *
  * ## Why this does not clear the library first
  *
@@ -506,21 +508,19 @@ export async function importLibraryArchive(archiveUri: string): Promise<ImportRe
  * library is neither the old one nor the new one — using only writes and one
  * transactional index update, both of which this platform does reliably.
  *
- * ## Why the index is validated mid-stream
+ * ## Read by index, not as a stream
  *
- * `exportLibrary` writes `library.json` as the first entry, so in practice it
- * is validated before a single file is written and a malformed backup is
- * rejected having touched nothing. The check cannot be hoisted out of the
- * stream entirely — the entry's position is a property of the archive, not
- * something we control — so a hand-made archive that puts it last is validated
- * last, and rejecting one of those leaves a few orphans behind. That is the
- * honest trade for never holding the whole library in memory.
+ * The archive's own directory says where each file starts and ends
+ * (`zipDirectory.ts`). This used to read front to back and find the ends by
+ * signature, which damaged every file that is itself a ZIP — EPUB, CBZ, DOCX —
+ * and reported success (AUDIT7 D1). It also means the library index is checked,
+ * and compared with what the backup holds, before anything is written at all.
  */
-async function unpackArchive(archive: File): Promise<Library> {
-  let indexJson: string | null = null
-  let library: Library | null = null
-  let failure: Error | null = null
-
+async function unpackArchive(
+  archive: File,
+  confirmMissing: (missing: FileEntry[], total: number) => Promise<boolean>,
+  control?: TransferControl,
+): Promise<{ library: Library; extras: BackupExtras } | null> {
   // A fresh staging directory: anything left by an interrupted restore is stale.
   clearStaging()
 
@@ -533,159 +533,51 @@ async function unpackArchive(archive: File): Promise<Library> {
    * backups store rather than compress), and again as every chunk is written.
    */
   const diskBudget = availableDiskSpace() - DISK_RESERVE_BYTES
-  if (diskBudget < (archive.size ?? 0)) {
-    throw new RestoreLimitError('There isn’t enough free space on this device to restore this backup.')
-  }
-  let stagedBytes = 0
-  let entryCount = 0
-  let indexBytes = 0
+  if (diskBudget < (archive.size ?? 0)) throw new RestoreLimitError(NO_RESTORE_SPACE)
 
-  RESTORE_STAGING_DIR.create({ intermediates: true })
-
-  const unzip = new Unzip()
-  // Stored *and* deflated. Our own exports use `ZipPassThrough`, but a user can
-  // hand us any zip, and an unregistered method makes `start()` throw.
-  unzip.register(UnzipPassThrough)
-  unzip.register(UnzipInflate)
-
-  unzip.onfile = (entry) => {
-    if (entry.name === 'library.json') {
-      // Small — an index, not a payload — so it is assembled in memory rather
-      // than staged to disk.
-      const parts: Uint8Array[] = []
-      entry.ondata = (err, chunk, final) => {
-        if (err) {
-          failure ??= err
-          return
-        }
-        indexBytes += chunk.length
-        if (indexBytes > MAX_INDEX_BYTES) {
-          failure ??= new RestoreLimitError('This backup’s index is too large to restore.')
-          return
-        }
-        parts.push(chunk)
-        if (final) indexJson = strFromU8(concat(parts))
-      }
-      entry.start()
-      return
-    }
-
-    if (!entry.name.startsWith('files/')) return
-
-    const name = entry.name.slice('files/'.length)
-    // Never let a crafted archive write outside the library directory.
-    // The same rule the index's stored names must pass (`validateLibrary`), so
-    // the two inputs reaching the library directory cannot drift apart.
-    if (!isSafeStoredName(name)) return
-
-    entryCount += 1
-    if (entryCount > MAX_ARCHIVE_ENTRIES) {
-      failure ??= new RestoreLimitError('This backup has more entries than StackRead can restore.')
-      return
-    }
-
-    /*
-     * Written chunk by chunk, synchronously, inside fflate's own callback
-     * ([AUDIT4 D4](../../docs/history/AUDIT4.md)).
-     *
-     * `FileHandle.writeBytes` is synchronous and advances its own offset, so
-     * a chunk goes to disk the moment fflate emits it and no entry is ever in
-     * memory whole. A crafted backup with one enormous entry is bounded by
-     * disk space, checked below, not by memory.
-     *
-     * Blocking the parser on the write is still the behaviour worth having: it
-     * stops a fast archive queueing decompressed data faster than the disk can
-     * take it.
-     */
-    // Into staging, never the library: see `importLibraryArchive`.
-    const target = new File(RESTORE_STAGING_DIR, name)
-    let handle: FileHandle | null = null
-    const closeHandle = (): void => {
-      try {
-        handle?.close()
-      } catch {
-        // Already closed or never opened.
-      }
-      handle = null
-    }
-
-    entry.ondata = (err, chunk, final) => {
-      if (failure) {
-        closeHandle()
-        return
-      }
-      if (err) {
-        failure = err
-        closeHandle()
-        return
-      }
-      try {
-        if (!handle) {
-          target.create({ overwrite: true })
-          handle = target.open(FileMode.WriteOnly)
-        }
-        stagedBytes += chunk.length
-        if (stagedBytes > diskBudget) {
-          throw new RestoreLimitError('There isn’t enough free space on this device to restore this backup.')
-        }
-        if (chunk.length) handle.writeBytes(chunk)
-        if (final) closeHandle()
-      } catch (e) {
-        failure = e instanceof Error ? e : new Error(String(e))
-        closeHandle()
-      }
-    }
-    entry.start()
-  }
-
-  /*
-   * The compressed side streams too.
-   *
-   * Reading the archive with `bytes()` would put the whole thing in memory
-   * before the first entry was even seen, which is half of what this function
-   * exists to stop. Read through a handle in 1MB chunks rather than
-   * `readableStream()`, whose 1KB default made a 1GB backup a million reads;
-   * the yield between chunks keeps the UI responsive.
-   */
+  const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
   const reader = archive.open(FileMode.ReadOnly)
   try {
-    for (;;) {
-      const chunk = reader.readBytes(EXPORT_CHUNK_BYTES)
-      if (chunk.length === 0) {
-        unzip.push(new Uint8Array(0), true)
-        break
+    const source = handleSource(reader, reader.size ?? archive.size ?? 0)
+    const { library: index, stored, missing, extras } = await openBackup(source, pause)
+
+    const kept = namesAlreadyHere(index)
+    const lost = missing.filter((f) => !kept.has(f.storedName))
+    if (lost.length) {
+      if (lost.length === index.files.length) {
+        throw new Error('This backup holds none of the files it lists, so nothing was changed.')
       }
-      unzip.push(chunk, false)
-      if (failure) break
-      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      if (!(await confirmMissing(lost, index.files.length))) return null
     }
+    const library = restorableLibrary(index, (name) => stored.has(name) || kept.has(name))
+
+    RESTORE_STAGING_DIR.create({ intermediates: true })
+    await stageBackup(
+      source,
+      { library, stored },
+      {
+        create: stagedFile,
+        budget: diskBudget,
+        pause,
+        cancelled: () => control?.cancelled ?? false,
+        onFile: control?.onProgress,
+      },
+    )
+    return { library, extras }
   } finally {
     reader.close()
   }
+}
 
-  // A limit is worth naming; anything else is "could not be read". Read through
-  // a typed alias: `failure` is only assigned inside fflate's callbacks, so the
-  // compiler narrows it to null here.
-  const failed = failure as Error | null
-  if (failed instanceof RestoreLimitError) throw failed
-  if (failed) throw new Error('This backup could not be read')
-  if (indexJson === null) throw new Error('This is not a StackRead backup')
-
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(indexJson)
-  } catch {
-    throw new Error('This backup’s index is unreadable')
+/** One file being written into staging — never the library: see `importLibraryArchive`. */
+function stagedFile(name: string): StagedFile {
+  const target = new File(RESTORE_STAGING_DIR, name)
+  target.create({ overwrite: true })
+  const handle: FileHandle = target.open(FileMode.WriteOnly)
+  return {
+    write: (chunk) => handle.writeBytes(chunk),
+    close: () => handle.close(),
   }
-  /*
-   * Field by field, not just "two arrays" ([AUDIT4 D2](../../docs/history/AUDIT4.md)).
-   * Stored names become paths, ids become keys, formats pick renderers — the
-   * validator rejects the whole archive on the first entry that would misuse
-   * any of them, before a single staged file is copied into the library.
-   */
-  library = validateLibrary(parsed)
-
-  return library
 }
 
 /**
@@ -695,11 +587,18 @@ async function unpackArchive(archive: File): Promise<Library> {
  * conflict.
  *
  * Copy-then-delete per file rather than a move: Android's `moveSync` cannot be
- * trusted with a destination that does not exist yet (DETAIL.md §6.3), while
- * `copySync` is what every import already uses. Deleting each staged file once
- * copied keeps the extra disk the restore needs to about one file.
+ * trusted with a destination that does not exist yet (DETAIL.md §6.3). Deleting
+ * each staged file once copied keeps the extra disk the restore needs to about
+ * one file.
+ *
+ * Each copy runs off the JS thread and is awaited. They were `copySync` in one
+ * loop, which held the thread for the whole library: with several gigabytes
+ * Android offered to close the app (AUDIT7 D7).
+ *
+ * Cancelled or failed, it takes back what it had copied, so the library folder
+ * is left as it was.
  */
-function commitStagedFiles(library: Library, written: Set<string>): void {
+async function commitStagedFiles(library: Library, written: Set<string>, control?: TransferControl): Promise<void> {
   const owners = (lib: Library): Map<string, string> => {
     const map = new Map<string, string>()
     for (const f of lib.files) {
@@ -720,19 +619,54 @@ function commitStagedFiles(library: Library, written: Set<string>): void {
     }
   }
 
-  for (const item of staged) {
-    const target = new File(LIBRARY_DIR, item.name)
-    if (live.has(item.name) && target.exists) {
-      // The same entry's own file: identical bytes, already in place.
+  const added: File[] = []
+  try {
+    for (const item of staged) {
+      if (control?.cancelled) throw new ImportCancelled()
+      const target = new File(LIBRARY_DIR, item.name)
+      if (live.has(item.name) && target.exists) {
+        // The same entry's own file: identical bytes, already in place.
+        written.add(item.name)
+        continue
+      }
+      // Not referenced by the live index: an orphan at most, safe to replace.
+      if (target.exists) target.delete()
+      added.push(target)
+      await item.copy(target)
       written.add(item.name)
-      continue
+      item.delete()
     }
-    // Not referenced by the live index: an orphan at most, safe to replace.
-    if (target.exists) target.delete()
-    item.copySync(target)
-    written.add(item.name)
-    item.delete()
+    if (control?.cancelled) throw new ImportCancelled()
+  } catch (err) {
+    for (const target of added) {
+      try {
+        if (target.exists) target.delete()
+      } catch {
+        // No index row refers to it; the prune takes it.
+      }
+    }
+    throw err
   }
+  control?.onFinishing?.()
+}
+
+/**
+ * Stored names the index lists that this device already holds, for the same
+ * entry. A backup lacking one of these has lost nothing: `commitStagedFiles`
+ * and `pruneToManifest` leave the live file be.
+ */
+function namesAlreadyHere(index: Library): Set<string> {
+  const live = new Map(readLibrary().files.map((f) => [f.id, f]))
+  const names = new Set<string>()
+  for (const file of index.files) {
+    const own = live.get(file.id)
+    if (!own) continue
+    for (const name of [file.storedName, file.thumb]) {
+      if (!name || (name !== own.storedName && name !== own.thumb)) continue
+      if (new File(LIBRARY_DIR, name).exists) names.add(name)
+    }
+  }
+  return names
 }
 
 /** Removes the staging directory, whatever state it is in. Never throws. */
@@ -742,20 +676,6 @@ function clearStaging(): void {
   } catch {
     // Left for the next restore, which clears it before starting.
   }
-}
-
-/** Joins streamed chunks. One allocation, sized once. */
-function concat(parts: Uint8Array[]): Uint8Array {
-  if (parts.length === 1) return parts[0]
-  let total = 0
-  for (const part of parts) total += part.length
-  const out = new Uint8Array(total)
-  let at = 0
-  for (const part of parts) {
-    out.set(part, at)
-    at += part.length
-  }
-  return out
 }
 
 /**

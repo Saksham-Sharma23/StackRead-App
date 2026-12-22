@@ -30,10 +30,17 @@ export interface ReadingPrefs {
 const DEFAULTS: ReadingPrefs = { keepAwake: true, tapZones: false, rotationLocked: false }
 const KEY = 'readingPrefs'
 
+/** Stored switches, each kept only if it is one (AUDIT7 S3). */
+export function sanitizeReadingPrefs(raw: unknown): ReadingPrefs {
+  const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+  const flag = (key: keyof ReadingPrefs) => (typeof r[key] === 'boolean' ? r[key] : DEFAULTS[key])
+  return { keepAwake: flag('keepAwake'), tapZones: flag('tapZones'), rotationLocked: flag('rotationLocked') }
+}
+
 function load(): ReadingPrefs {
   try {
     const raw = storage.getString(KEY)
-    return raw ? { ...DEFAULTS, ...(JSON.parse(raw) as Partial<ReadingPrefs>) } : { ...DEFAULTS }
+    return sanitizeReadingPrefs(raw ? JSON.parse(raw) : null)
   } catch {
     return { ...DEFAULTS }
   }
@@ -41,18 +48,22 @@ function load(): ReadingPrefs {
 
 interface ReadingPrefsState extends ReadingPrefs {
   toggle: (key: keyof ReadingPrefs) => void
+  /** What is saved, and putting it back: for a backup. */
+  saved: () => ReadingPrefs
+  restore: (raw: unknown) => void
 }
 
 export const useReadingPrefs = create<ReadingPrefsState>((set, get) => ({
   ...load(),
   toggle: (key) => {
-    const s = get()
-    const next: ReadingPrefs = {
-      keepAwake: s.keepAwake,
-      tapZones: s.tapZones,
-      rotationLocked: s.rotationLocked,
-      [key]: !s[key],
-    }
+    const next = { ...get().saved(), [key]: !get()[key] }
+    storage.set(KEY, JSON.stringify(next))
+    set(next)
+  },
+  // Every value it holds, and nothing else: the actions are dropped with it.
+  saved: () => sanitizeReadingPrefs(get()),
+  restore: (raw) => {
+    const next = sanitizeReadingPrefs(raw)
     storage.set(KEY, JSON.stringify(next))
     set(next)
   },

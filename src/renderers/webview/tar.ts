@@ -10,8 +10,17 @@
  * Bounds are checked on every header: a size that runs past the end of the
  * data ends the listing rather than reading out of range.
  *
+ * A listing reads headers only, wherever the archive is, so a comic on disk is
+ * listed without being read (AUDIT7 R5).
+ *
  * No imports, so the tests run it directly.
  */
+
+/** Random access to an archive on disk. */
+export interface TarSource {
+  readonly size: number
+  readAt(offset: number, length: number): Uint8Array
+}
 
 export interface TarEntry {
   name: string
@@ -20,6 +29,12 @@ export interface TarEntry {
 }
 
 const BLOCK = 512
+/** What `isTar` needs to see. */
+export const TAR_HEADER_BYTES = BLOCK
+/** Far more than any comic; a tar has no index, so each entry is another read. */
+const MAX_ENTRIES = 20_000
+/** Long names and pax records. A path is never near this. */
+const MAX_RECORD_BYTES = 64 * 1024
 
 /** Whether bytes look like a tar archive: the ustar magic, or a valid header checksum. */
 export function isTar(bytes: Uint8Array): boolean {
@@ -30,29 +45,38 @@ export function isTar(bytes: Uint8Array): boolean {
   return checksumOk(bytes, 0)
 }
 
-export function listTar(bytes: Uint8Array): TarEntry[] {
+export function listTar(archive: Uint8Array | TarSource): TarEntry[] {
+  const source: TarSource =
+    archive instanceof Uint8Array
+      ? { size: archive.length, readAt: (offset, length) => archive.subarray(offset, offset + length) }
+      : archive
   const out: TarEntry[] = []
   let at = 0
   let longName: string | null = null
-  while (at + BLOCK <= bytes.length) {
+  for (let n = 0; n < MAX_ENTRIES && at + BLOCK <= source.size; n++) {
+    const header = source.readAt(at, BLOCK)
+    if (header.length < BLOCK) break
     // Two zero blocks end the archive; one is enough to stop.
-    if (bytes[at] === 0 && isZeroBlock(bytes, at)) break
-    if (!checksumOk(bytes, at)) break
-    const size = octal(bytes, at + 124, 12)
-    const type = String.fromCharCode(bytes[at + 156] || 0x30)
+    if (header[0] === 0 && isZeroBlock(header, 0)) break
+    if (!checksumOk(header, 0)) break
+    const size = octal(header, 124, 12)
+    const type = String.fromCharCode(header[156] || 0x30)
     const dataStart = at + BLOCK
-    if (size < 0 || dataStart + size > bytes.length) break
+    if (size < 0 || dataStart + size > source.size) break
 
-    if (type === 'L') {
-      // GNU long name: the next entry's name is this entry's data.
-      longName = utf8(bytes.subarray(dataStart, dataStart + size)).replace(/\0+$/, '')
-    } else if (type === 'x') {
-      const path = /(?:^|\n)\d+ path=([^\n]*)\n/.exec(utf8(bytes.subarray(dataStart, dataStart + size)))
-      if (path) longName = path[1]
+    if (type === 'L' || type === 'x') {
+      if (size > MAX_RECORD_BYTES) break
+      const record = utf8(source.readAt(dataStart, size))
+      if (type === 'L') {
+        // GNU long name: the next entry's name is this entry's data.
+        longName = record.replace(/\0+$/, '')
+      } else {
+        longName = /(?:^|\n)\d+ path=([^\n]*)\n/.exec(record)?.[1] ?? longName
+      }
     } else {
-      const prefix = ascii(bytes, at + 345, 155)
-      const base = ascii(bytes, at + 0, 100)
-      const name = longName ?? (prefix && ascii(bytes, at + 257, 5) === 'ustar' ? `${prefix}/${base}` : base)
+      const prefix = ascii(header, 345, 155)
+      const base = ascii(header, 0, 100)
+      const name = longName ?? (prefix && ascii(header, 257, 5) === 'ustar' ? `${prefix}/${base}` : base)
       longName = null
       // Regular files only: '0', or NUL in old archives.
       if ((type === '0' || type === '\0' || type === '7') && name) out.push({ name, offset: dataStart, size })

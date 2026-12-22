@@ -1,5 +1,3 @@
-import { Unzip, UnzipInflate, UnzipPassThrough } from 'fflate'
-
 import { incomingFileName } from './incomingName.ts'
 import {
   ImportCancelled,
@@ -9,10 +7,16 @@ import {
   baseName,
   verdictFor,
 } from './bulkImportRules.ts'
+import { extractEntry, readDirectory, timeSliced, type ZipEntry, type ZipSource } from './zipDirectory.ts'
 
 /**
- * The streaming core of "Import ZIP as group": which entries to keep, written
- * as they inflate, within the limits.
+ * The core of "Import ZIP as group": which entries to keep, written as they
+ * inflate, within the limits.
+ *
+ * Entries are found through the archive's directory (`zipDirectory.ts`), not by
+ * reading it as a stream: that damaged nested ZIPs — EPUBs, comics, Office
+ * files — in archives that store them without sizes up front (AUDIT7 D2). An
+ * archive cut short has no directory, so it is refused whole.
  *
  * Storage is passed in (`ZipIo`), so the whole path — a ZIP bomb, `../` names,
  * a truncated archive — runs in the Node tests against real archives;
@@ -34,8 +38,8 @@ export interface ZipTarget {
 }
 
 export interface ZipIo<T extends ZipTarget> {
-  /** The next chunk of the archive; empty at the end. */
-  read(): Uint8Array
+  /** The archive. */
+  source: ZipSource
   /** A target for an entry with this display name. May throw; that entry fails. */
   create(name: string): T
   /** Bytes the unpacked files may use in total. */
@@ -54,125 +58,100 @@ export interface Unpacked<T> {
   overLimit: number
 }
 
-const UNREADABLE = 'This ZIP couldn’t be read. It may be damaged, encrypted, or larger than 4 GB.'
+const UNREADABLE = 'This ZIP couldn’t be read. It may be damaged or incomplete.'
+
+/** Counted, not kept: past `MAX_IMPORT_FILES` an entry costs only its listing. */
+const MAX_LISTED_ENTRIES = 200_000
 
 /**
  * Unpacks the supported entries. Throws `ImportCancelled` or `ImportLimitError`
  * after removing everything it wrote; otherwise returns only complete files.
  */
 export async function unpackZipEntries<T extends ZipTarget>(io: ZipIo<T>): Promise<Unpacked<T>> {
-  type Record = { path: string; name: string; target: T; done: boolean }
-  const records: Record[] = []
+  const written: Unpacked<T>['written'] = []
   let unpackedBytes = 0
   let accepted = 0
   let unsupported = 0
   let failed = 0
   let overLimit = 0
-  let fatal: Error | null = null
 
-  const unzip = new Unzip()
-  // Stored and deflated: the two methods real ZIPs use, and all fflate knows.
-  unzip.register(UnzipPassThrough)
-  unzip.register(UnzipInflate)
+  const stopIfCancelled = () => {
+    if (io.cancelled()) throw new ImportCancelled()
+  }
+  const yieldToUi = timeSliced(() => io.pause())
+  const step = async () => {
+    stopIfCancelled()
+    await yieldToUi()
+    // Again: the Cancel button is pressed while we yield.
+    stopIfCancelled()
+  }
 
-  unzip.onfile = (entry) => {
-    if (fatal || entry.name.endsWith('/')) return
-    const verdict = verdictFor(entry.name)
-    if (verdict === 'junk') return
-    if (verdict === 'unsupported') {
-      unsupported += 1
-      return
-    }
-    if (accepted >= MAX_IMPORT_FILES) {
-      overLimit += 1
-      return
-    }
-    accepted += 1
+  let entries: ZipEntry[]
+  try {
+    entries = readDirectory(io.source, MAX_LISTED_ENTRIES)
+  } catch {
+    throw new ImportLimitError(UNREADABLE)
+  }
 
-    const name = incomingFileName(baseName(entry.name), null)
-    let target: T
-    try {
-      target = io.create(name)
-    } catch {
-      failed += 1
-      return
-    }
-    const record: Record = { path: entry.name, name, target, done: false }
-    records.push(record)
+  try {
+    for (const entry of entries) {
+      if (entry.name.endsWith('/')) continue
+      const verdict = verdictFor(entry.name)
+      if (verdict === 'junk') continue
+      if (verdict === 'unsupported') {
+        unsupported += 1
+        continue
+      }
+      if (accepted >= MAX_IMPORT_FILES) {
+        overLimit += 1
+        continue
+      }
+      accepted += 1
+      await step()
 
-    let open = true
-    const close = () => {
-      if (!open) return
-      open = false
+      const name = incomingFileName(baseName(entry.name), null)
+      let target: T
       try {
+        target = io.create(name)
+      } catch {
+        failed += 1
+        continue
+      }
+
+      try {
+        await extractEntry(
+          io.source,
+          entry,
+          (chunk) => {
+            unpackedBytes += chunk.length
+            if (unpackedBytes > io.budget) throw new ImportLimitError(NO_SPACE)
+            target.write(chunk)
+          },
+          step,
+        )
+        // An empty file has no chunks, and a target may only exist once written.
+        if (entry.size === 0) target.write(new Uint8Array(0))
         target.close()
-      } catch {
-        // Already closed.
-      }
-    }
-    // One bad entry (corrupt data, encryption) costs that file, not the import.
-    const drop = () => {
-      close()
-      target.remove()
-      records.splice(records.indexOf(record), 1)
-      failed += 1
-    }
-
-    entry.ondata = (err, chunk, final) => {
-      if (fatal || !records.includes(record)) return close()
-      if (err) return drop()
-      try {
-        unpackedBytes += chunk.length
-        if (unpackedBytes > io.budget) {
-          fatal = new ImportLimitError(NO_SPACE)
-          return close()
+      } catch (err) {
+        try {
+          target.close()
+        } catch {
+          // Already closed.
         }
-        if (chunk.length) target.write(chunk)
-        if (final) {
-          close()
-          record.done = true
-          io.onEntry?.(records.length)
-        }
-      } catch {
-        drop()
+        target.remove()
+        if (err instanceof ImportLimitError || err instanceof ImportCancelled) throw err
+        // One bad entry (corrupt data, encryption) costs that file, not the import.
+        failed += 1
+        continue
       }
+      written.push({ path: entry.name, name, target })
+      io.onEntry?.(written.length)
     }
-    try {
-      entry.start()
-    } catch {
-      drop()
-    }
+    stopIfCancelled()
+  } catch (err) {
+    for (const w of written) w.target.remove()
+    throw err
   }
 
-  for (;;) {
-    if (io.cancelled() || fatal) break
-    const chunk = io.read()
-    try {
-      unzip.push(chunk, chunk.length === 0)
-    } catch {
-      fatal ??= new ImportLimitError(UNREADABLE)
-    }
-    if (chunk.length === 0) break
-    await io.pause()
-  }
-
-  // Read through a typed alias: assigned in fflate's callbacks, so the
-  // compiler narrows `fatal` to null here.
-  const failure = fatal as Error | null
-  if (io.cancelled() || failure) {
-    for (const r of records) r.target.remove()
-    throw failure ?? new ImportCancelled()
-  }
-
-  // An entry cut off by the end of the archive is a damaged file, not a document.
-  const written: Unpacked<T>['written'] = []
-  for (const r of records) {
-    if (r.done) {
-      written.push({ path: r.path, name: r.name, target: r.target })
-    } else {
-      r.target.remove()
-      failed += 1
-    }
-  }
   return { written, unsupported, failed, overLimit }
 }

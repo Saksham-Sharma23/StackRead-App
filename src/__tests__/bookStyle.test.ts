@@ -213,10 +213,10 @@ test('a reading font the user chose beats the book’s, except in code', () => {
 test('an SVG cover’s image becomes a token the viewer fills', () => {
   const epub = source('renderers/webview/epub.ts')
   assert.match(epub, /body = body\.replace\(\/<image\\b\[\^>\]\*>\/gi/, 'SVG <image> tags are rewritten')
-  assert.match(epub, /`<image data-sr-img="\$\{token\}"`/)
+  assert.match(epub, /`<image \$\{place\}`/, 'with the same attributes an <img> gets')
 
   const js = viewerScript()
-  const attach = js.slice(js.indexOf('function attachImage'), js.indexOf('function onImageSettled'))
+  const attach = js.slice(js.indexOf('function isSvgImage'), js.indexOf('function onImageSettled'))
   assert.match(attach, /toLowerCase\(\) === 'image'/)
   assert.match(attach, /setAttribute\('href', url\)/, 'an SVG image takes href, not src')
   assert.match(buildViewerHtml(THEME, 0), /svg\[viewBox\] \{ max-width: 100%; height: auto; \}/)

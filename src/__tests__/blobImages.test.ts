@@ -109,7 +109,8 @@ test('the viewer still loads nothing from the filesystem or network', () => {
    * no scoped form — `allowFileAccess` is all-or-nothing across the app
    * sandbox. Blobs keep the viewer unable to reach the filesystem at all.
    */
-  const html = buildViewerHtml(THEME, 0)
+  // The SVG namespace is a name, not an address: nothing is fetched from it.
+  const html = buildViewerHtml(THEME, 0).replaceAll('http://www.w3.org/2000/svg', '')
   assert.doesNotMatch(html, /<script[^>]+src=/i, 'viewer loads an external script')
   assert.doesNotMatch(html, /https?:\/\/(?!example\.com)/i, 'viewer references a remote origin')
   assert.doesNotMatch(html, /file:\/\//i, 'viewer references the filesystem')

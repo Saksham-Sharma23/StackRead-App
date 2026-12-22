@@ -42,12 +42,30 @@ export const MARGIN_RANGE = { min: 0, max: 56, step: 8 }
 
 const KEY = 'readerSettings'
 
+const THEMES: readonly ReaderTheme[] = ['system', 'light', 'sepia', 'mist', 'dusk', 'dark', 'black']
+
+/**
+ * Stored settings, each checked on its own (AUDIT7 S3), as `sanitizeAppearance`
+ * does. They become the page's CSS, where a bad one is not refused: text of size
+ * "NaN" or 0 is a blank page, in every book, until the settings are reset.
+ */
+export function sanitizeReaderSettings(raw: unknown): ReaderSettings {
+  const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+  const within = (value: unknown, range: { min: number; max: number }, fallback: number) =>
+    typeof value === 'number' && Number.isFinite(value) ? Math.min(range.max, Math.max(range.min, value)) : fallback
+  return {
+    fontSize: within(r.fontSize, FONT_SIZE_RANGE, DEFAULT_SETTINGS.fontSize),
+    lineHeight: within(r.lineHeight, LINE_HEIGHT_RANGE, DEFAULT_SETTINGS.lineHeight),
+    margin: within(r.margin, MARGIN_RANGE, DEFAULT_SETTINGS.margin),
+    theme: THEMES.find((t) => t === r.theme) ?? DEFAULT_SETTINGS.theme,
+  }
+}
+
 function load(): ReaderSettings {
   try {
     const raw = storage.getString(KEY)
     if (!raw) return { ...DEFAULT_SETTINGS }
-    const parsed = JSON.parse(raw) as Partial<ReaderSettings>
-    return { ...DEFAULT_SETTINGS, ...parsed }
+    return sanitizeReaderSettings(JSON.parse(raw))
   } catch {
     return { ...DEFAULT_SETTINGS }
   }
@@ -56,6 +74,9 @@ function load(): ReaderSettings {
 interface ReaderSettingsState extends ReaderSettings {
   set: <K extends keyof ReaderSettings>(key: K, value: ReaderSettings[K]) => void
   reset: () => void
+  /** What is saved, and putting it back: for a backup. */
+  saved: () => ReaderSettings
+  restore: (raw: unknown) => void
 }
 
 export const useReaderSettings = create<ReaderSettingsState>((setState, get) => ({
@@ -72,6 +93,14 @@ export const useReaderSettings = create<ReaderSettingsState>((setState, get) => 
     setState(() => {
       storage.set(KEY, JSON.stringify(DEFAULT_SETTINGS))
       return { ...DEFAULT_SETTINGS }
+    }),
+
+  saved: () => current(get()),
+  restore: (raw) =>
+    setState(() => {
+      const next = sanitizeReaderSettings(raw)
+      storage.set(KEY, JSON.stringify(next))
+      return next
     }),
 }))
 

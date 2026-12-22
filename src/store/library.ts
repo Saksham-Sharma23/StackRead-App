@@ -84,6 +84,12 @@ interface LibraryState {
    */
   shelfVersion: number
   loaded: boolean
+  /**
+   * The index could not be opened (AUDIT7 D9). `loaded` stays false, so nothing
+   * that waits for the library — imports, the prune, unfinished removals — acts
+   * on a library that only looks empty. `load()` tries again.
+   */
+  openFailed: boolean
 
   load: () => Promise<void>
   /** Discards in-memory state and re-reads from disk (used after a restore). */
@@ -109,6 +115,15 @@ interface LibraryState {
    * it, and it appends rather than restoring the original row position.
    */
   restoreGroup: (group: Group) => void
+
+  /**
+   * Undoes a removal: puts back whichever of these files the library no longer
+   * holds, with their group if that is gone too, where they were in their row.
+   *
+   * Files still in the library are left alone, so undoing an ordinary removal
+   * changes nothing here.
+   */
+  restoreRemoved: (removed: { entry: FileEntry; group?: Group; row: string[] }[]) => void
 
   addFiles: (entries: FileEntry[]) => void
   removeFile: (fileId: string) => void
@@ -224,6 +239,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
   pdfsNeedingCovers: [],
   shelfVersion: 0,
   loaded: false,
+  openFailed: false,
 
   load: async () => {
     if (get().loaded) return
@@ -234,7 +250,15 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       // is part of what the board waits for, and splitting them would report a
       // number smaller than the wait the user actually experiences.
       const hydrateStart = now()
-      const lib = await loadLibrary()
+      let lib: Library
+      try {
+        lib = await loadLibrary()
+      } catch {
+        // Logged where it failed. Forgotten here, so the next `load()` runs.
+        loadPromise = null
+        set({ openFailed: true })
+        return
+      }
 
       const { groups, files, invented } = adoptOrphans(lib, () => nanoid(10))
 
@@ -243,7 +267,7 @@ export const useLibrary = create<LibraryState>((set, get) => ({
         files,
       })
       noteHydrate(now() - hydrateStart)
-      set((s) => ({ groups, filesById, groupOrder, fileCount, pdfsNeedingCovers, loaded: true, shelfVersion: s.shelfVersion + 1 }))
+      set((s) => ({ groups, filesById, groupOrder, fileCount, pdfsNeedingCovers, loaded: true, openFailed: false, shelfVersion: s.shelfVersion + 1 }))
 
       /*
        * Deferred and throttled, not run inline.
@@ -435,6 +459,27 @@ export const useLibrary = create<LibraryState>((set, get) => ({
       persist({ groups: renumbered, filesById: s.filesById, groupOrder })
       return { groups: renumbered, groupOrder }
     }),
+
+  restoreRemoved: (removed) => {
+    const missing = removed.filter((r) => !get().filesById[r.entry.id])
+    if (!missing.length) return
+
+    // The row first, so its files are never members of a group that does not exist.
+    for (const { group } of missing) if (group) get().restoreGroup(group)
+    get().addFiles(missing.map((r) => r.entry))
+
+    // `addFiles` appends. Two undos can refill one row in either order, so each
+    // sorts the row by the order it recorded rather than trusting arrival.
+    set((s) => {
+      const groupOrder = { ...s.groupOrder }
+      for (const { entry, row } of missing) {
+        const place = (id: string) => (row.includes(id) ? row.indexOf(id) : row.length)
+        groupOrder[entry.groupId] = [...groupOrder[entry.groupId]].sort((a, b) => place(a) - place(b))
+      }
+      persist({ groups: s.groups, filesById: s.filesById, groupOrder })
+      return { groupOrder }
+    })
+  },
 
   addFiles: (entries) =>
     set((s) => {

@@ -37,13 +37,13 @@ test('bytes that are not a ZIP are not guessed at', () => {
 })
 
 test('comics and ZIPs are checked before anything is unzipped', () => {
+  // The refusal itself, on real files, is in openFromDisk.test.ts.
   const prepare = readFileSync(new URL('../renderers/webview/prepare.ts', import.meta.url), 'utf8')
-  // The comic's bytes are read once, checked for a tar (a CBT, AUDIT5 X3),
-  // then for zip encryption, all before the archive is opened.
-  const comic = prepare.slice(prepare.indexOf("case 'comic': {"), prepare.indexOf('return await prepareComic(load'))
-  assert.match(comic, /let held: Uint8Array \| null = await readBytes\(\)/)
-  assert.ok(comic.indexOf("refuseEncryptedZip(held, 'comic')") > comic.indexOf('await readBytes()'))
-  assert.match(prepare, /refuseEncryptedZip\(bytes, 'archive'\)\s*\n\s*return await prepareArchive/)
+  const comic = prepare.slice(prepare.indexOf("case 'comic': {"), prepare.indexOf("case 'fb2':"))
+  const check = comic.indexOf("await refuseEncrypted(archive, file, 'comic')")
+  assert.ok(check > 0 && check < comic.indexOf('return prepareComic(archive)'))
+  const zip = prepare.slice(prepare.indexOf('async function prepareArchive('), prepare.indexOf('async function listingFromArchive('))
+  assert.ok(zip.indexOf("await refuseEncrypted(archive, file, 'archive')") < zip.indexOf('archive.unzip('))
 })
 
 const FONT_ONLY = `<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#">

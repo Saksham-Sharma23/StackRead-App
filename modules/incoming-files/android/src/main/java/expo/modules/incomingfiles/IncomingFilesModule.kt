@@ -12,6 +12,8 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 
 /**
  * Files handed to StackRead by other apps: "Open with" (ACTION_VIEW) and the
@@ -103,6 +105,10 @@ class IncomingFilesModule : Module() {
     /**
      * Copies a received URI to a file inside this app's private files
      * directory, returning the bytes written. A partial copy is deleted.
+     *
+     * Stops while there is still room for the app to work (AUDIT7 S3). JS checks
+     * the size first when the sender gives one, but a sender need not, and may be
+     * wrong; copying until the disk was full left none for the library itself.
      */
     AsyncFunction("copyTo") { uriString: String, destination: String ->
       val uri = contentUri(uriString)
@@ -111,13 +117,31 @@ class IncomingFilesModule : Module() {
         val input = context.contentResolver.openInputStream(uri)
           ?: throw CodedException("ERR_UNREADABLE", "The sending app did not provide the file", null)
         input.use { source ->
-          FileOutputStream(target).use { sink -> source.copyTo(sink, BUFFER_BYTES) }
+          FileOutputStream(target).use { sink -> copyWithinSpace(source, sink, target) }
         }
       } catch (error: Throwable) {
         target.delete()
         throw error
       }
       target.length()
+    }
+  }
+
+  private fun copyWithinSpace(source: InputStream, sink: OutputStream, target: File) {
+    val folder = target.parentFile ?: target
+    val buffer = ByteArray(BUFFER_BYTES)
+    var untilCheck = 0
+    while (true) {
+      if (untilCheck <= 0) {
+        if (folder.usableSpace < DISK_HEADROOM_BYTES + SPACE_CHECK_BYTES) {
+          throw CodedException("ERR_NO_SPACE", "Not enough free space for this file", null)
+        }
+        untilCheck = SPACE_CHECK_BYTES
+      }
+      val count = source.read(buffer)
+      if (count < 0) return
+      sink.write(buffer, 0, count)
+      untilCheck -= count
     }
   }
 
@@ -191,5 +215,9 @@ class IncomingFilesModule : Module() {
 
   companion object {
     private const val BUFFER_BYTES = 256 * 1024
+    /** Left free after a copy: the same as `DISK_HEADROOM_BYTES` in storage/incoming.ts. */
+    private const val DISK_HEADROOM_BYTES = 64L * 1024 * 1024
+    /** Copied between looks at the free space. */
+    private const val SPACE_CHECK_BYTES = 8 * 1024 * 1024
   }
 }

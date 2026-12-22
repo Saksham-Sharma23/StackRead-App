@@ -41,7 +41,9 @@ function workletCalls(src: string): string[] {
 test('EPUB has a size ceiling, and it is the one prepareFile already enforces', () => {
   const limit = MAX_PREPARE_BYTES.epub
   assert.equal(typeof limit, 'number', 'epub must declare a ceiling')
-  assert.ok(limit! > 0 && limit! <= 200_000_000, 'the ceiling must be a real backstop, not a comment')
+  // Megabytes when the book was read whole. It is read from disk by its index
+  // since AUDIT7 R5, so what is left is what the index reader can address.
+  assert.ok(limit! > 0 && limit! <= 4_294_967_295, 'the ceiling must be a real backstop, not a comment')
 
   // prepareFile reads the per-format table before any branch reads bytes, so
   // adding the entry is what puts EPUB behind it — no EPUB-specific check.
@@ -79,7 +81,7 @@ test('an EPUB open hands the archive to the worker once', () => {
   const epub = source('renderers/webview/epub.ts')
 
   assert.equal(
-    epub.match(/openArchive\(/g)?.length,
+    epub.match(/openStoredArchive\(/g)?.length,
     1,
     'the archive must be opened exactly once per parse',
   )
@@ -96,7 +98,7 @@ test('an EPUB open hands the archive to the worker once', () => {
 
 test('the deferred thunks hold the handle, not the bytes', () => {
   /*
-   * `loadRest` and `loadImages` live in the cached `Prepared`. Capturing the
+   * `loadRest` and `fetchImages` live in the cached `Prepared`. Capturing the
    * archive's bytes there kept a whole book alive on the JS side for as long as
    * the cache held the entry (AUDIT4 A4). They must reach the archive only
    * through the handle, which reloads from disk if the worker dropped it.
@@ -112,13 +114,14 @@ test('phase 2 runs at most once per parse, and then releases the archive', () =>
   const epub = source('renderers/webview/epub.ts')
 
   assert.ok(/if \(!restDone\)/.test(epub), 'loadRest must be memoised')
-  assert.ok(/if \(!imagesInFlight\)/.test(epub), 'concurrent loadImages calls must share one fetch')
+  // Pictures are fetched for as long as the book is open, after the release too:
+  // a handle reopens the file, or reloads it, when it is asked again.
   assert.ok(
-    /const settle = [\s\S]{0,160}archive\.release\(\)/.test(epub),
-    'finishing the last thunk must release the parked archive',
+    /restDone = assembleRest\(\)\.then\([\s\S]{0,80}archive\.release\(\)/.test(epub),
+    'finishing the text must release the archive',
   )
   assert.ok(
-    /if \(!outstanding\) archive\.release\(\)/.test(epub),
+    /if \(!deferred\) archive\.release\(\)/.test(epub),
     'a book with nothing deferred must release the archive immediately',
   )
   assert.ok(
@@ -161,15 +164,13 @@ test('A3: phase 1 does not decompress the book\'s images', () => {
 
 test('A4: phase 2 builds its own chapters, and image bytes are not memoised', () => {
   const epub = source('renderers/webview/epub.ts')
-  const rest = epub.slice(epub.indexOf('const assembleRest'), epub.indexOf('const imageList'))
+  const rest = epub.slice(epub.indexOf('const assembleRest'), epub.indexOf('const mayHaveImages'))
   assert.doesNotMatch(rest, /chapters\.push/, 'phase 2 must not append to the shared chapters array')
   assert.ok(rest.includes('restChapters.push'))
 
-  const images = epub.slice(epub.indexOf('let imagesInFlight'), epub.indexOf('outstanding = ('))
-  assert.ok(
-    /imagesInFlight = null\s*\n\s*if \(!imagesSettled\)/.test(images),
-    'the fetched images must be dropped once delivered, not held by the thunk',
-  )
+  const images = epub.slice(epub.indexOf('const fetchImages = async'), epub.indexOf('// Nothing deferred'))
+  assert.ok(images.length > 0)
+  assert.doesNotMatch(images, /(?:\.set|\.push)\(|\blet\b/, 'fetched images must be handed over, not kept')
 })
 
 test('A4: a finished phase 2 replaces the cache entry with the whole book', () => {
@@ -192,7 +193,7 @@ test('A4: drained batches and images are released as they are delivered', () => 
 
 test('A5: only the active renderer streams, and only into the current payload', () => {
   const renderer = source('renderers/WebViewRenderer.tsx')
-  for (const marker of ['const done = await pending()', 'const fetched = await fetchImages()']) {
+  for (const marker of ['const done = await pending()', 'batch = await stream.next()', '__srPictures()']) {
     const drain = effectContaining(renderer, marker)
     assert.ok(
       /if \(!rendered \|\| !active \|\| !viewerCurrentRef\.current\) return/.test(drain),
@@ -208,8 +209,9 @@ test('A5: only the active renderer streams, and only into the current payload', 
 
 test('A6: covers open a handle on the prefetch lane and read by name', () => {
   const covers = source('storage/covers.ts')
-  // The bytes are read first since AUDIT5 X3, to tell a CBT (tar) or an FB2
-  // from a zip; the archive is still a handle on the prefetch lane.
+  // Books and comics from disk by their index (AUDIT7 R5); the rest, whose
+  // format is told by their bytes, from memory. Both on the prefetch lane.
+  assert.ok(/openStoredArchive\(storedFile\(file\), 'prefetch'\)/.test(covers))
   assert.ok(/openArchive\(async \(\) => bytes, 'prefetch'\)/.test(covers))
   assert.doesNotMatch(covers, /unzipOffThread/, 'covers must not unzip whole archives')
   assert.ok(/finally \{[\s\S]{0,120}archive\.release\(\)/.test(covers), 'the archive must be released')

@@ -469,7 +469,7 @@ test('hasPrepared does not grant a second chance', () => {
  * would look wrong at the point the mistake was made.
  */
 
-test('a referenced image costs the cache nothing until it is fetched', () => {
+test('pictures still in the file cost the cache nothing', () => {
   const base: Prepared = {
     format: 'epub',
     content: 'x'.repeat(1_000),
@@ -477,28 +477,14 @@ test('a referenced image costs the cache nothing until it is fetched', () => {
     totalPages: 10,
   }
 
-  const withRefs: Prepared = {
-    ...base,
-    imageRefs: Array.from({ length: 40 }, (_, i) => ({
-      token: `sr-img-${i}`,
-      mime: 'image/jpeg',
-    })),
-    loadImages: async () => [],
-  }
-
   clearPrepared()
   setPrepared('a', base)
   const plain = prepareCacheStats().bytes
 
   clearPrepared()
-  setPrepared('b', withRefs)
-  const referenced = prepareCacheStats().bytes
+  setPrepared('b', { ...base, fetchImages: async () => [] })
 
-  assert.equal(
-    referenced,
-    plain,
-    'referenced images must not be charged — their bytes are not held here',
-  )
+  assert.equal(prepareCacheStats().bytes, plain, 'their bytes are not held here')
 })
 
 test('fetched image bytes are still charged', () => {
@@ -530,7 +516,7 @@ test('fetched image bytes are still charged', () => {
 test('bytes a document retains through its thunks are charged to it', () => {
   /*
    * An EPUB whose archive stayed on the JS side keeps the whole file alive
-   * through `loadRest` / `loadImages`. Measured on its first-paint markup alone
+   * through `loadRest` / `fetchImages`. Measured on its first-paint markup alone
    * it looked like a few hundred kilobytes, and six of them fit the tail.
    */
   const light = doc(100_000)

@@ -46,6 +46,10 @@ StackRead does not request access to your photos, contacts, location, camera
 or microphone, and it does not request general access to your device storage.
 It can only read the files you explicitly choose to open or import.
 
+If you turn on App lock, StackRead asks Android to check your fingerprint, face
+or screen lock. Android does the checking and answers only yes or no; StackRead
+never receives your fingerprint, face or PIN.
+
 ## Links
 
 If a document contains a web link and you choose to open it, it opens in your

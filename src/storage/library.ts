@@ -1,4 +1,4 @@
-import { EMPTY_LIBRARY, type Library } from '../types'
+import type { Library } from '../types'
 import { noteError } from '../ui/crashLog'
 import { INDEX_BACKUP, INDEX_FILE, ensureLibraryDir } from './paths'
 import {
@@ -92,19 +92,15 @@ function isLibraryShape(value: unknown): value is Library {
 /**
  * Reads the whole library.
  *
- * ## Why a failure here returns empty instead of throwing
+ * ## A failure throws
  *
- * Nothing upstream catches this — the store awaits it inside its `load()` —
- * so throwing would leave the board permanently blank with no way forward. An
- * unopenable database is already unrecoverable for *writing*, and every save
- * will report its own failure loudly, so the useful behaviour is to come up
- * degraded rather than not at all.
+ * It used to return an empty library, which looks exactly like a fresh install:
+ * the user saw a new app and thought everything was gone (AUDIT7 D9). The store
+ * catches this and the board says what happened, with a way to try again.
  *
- * **This is only safe because `schedulePruneOrphans` refuses to run on an empty
- * library.** An empty result here is indistinguishable from a fresh install,
- * and pruning against it would delete every file on disk — the
- * [DETAIL.md §6.3](../../DETAIL.md) incident by a new route. The two rules are
- * a pair; neither should be changed without the other.
+ * Nothing may treat a failure as "no files". `schedulePruneOrphans` still
+ * refuses to run on an empty library, as a second line of defence
+ * ([DETAIL.md §6.3](../../DETAIL.md)).
  */
 export async function loadLibrary(): Promise<Library> {
   ensureLibraryDir()
@@ -124,7 +120,7 @@ export async function loadLibrary(): Promise<Library> {
     // rather than deletes, so a recovered database is repopulated instead of
     // being emptied to match a library that failed to load.
     shadow = EMPTY_SHADOW
-    return { ...EMPTY_LIBRARY }
+    throw err
   }
 }
 

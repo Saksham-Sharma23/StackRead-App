@@ -1,11 +1,14 @@
 import { createWorkletRuntime, runOnRuntimeAsync } from 'react-native-worklets'
 import { unzipSync } from 'fflate'
 
+import { handleSource, ZipReadError } from '../../storage/zipDirectory'
 import { toBase64 } from './bytes'
+import { openZipFile, type OpenSource } from './fileArchive'
 import {
   parkArchive,
   readParked,
   releaseParked,
+  zipRead,
   type ZipEntryInfo,
 } from './zipWorklet'
 import { PERF, now, type PrepareTrace } from '../../ui/perf'
@@ -140,7 +143,7 @@ const MAX_RESIDENT = 2
  * once; every later `unzip` sends only names.
  *
  * **It never holds the bytes on the JS side** once they are parked. Callers
- * that keep a handle in a cached document — `loadRest` and `loadImages` do —
+ * that keep a handle in a cached document — `loadRest` and `fetchImages` do —
  * therefore keep a key and a way to reload, not the whole book.
  */
 export interface ArchiveHandle {
@@ -156,6 +159,91 @@ export interface ArchiveHandle {
   unzip(names: string[], trace?: PrepareTrace): Promise<Record<string, Uint8Array>>
   /** Lets the worker drop the archive. Later `unzip` calls still work, by reloading. */
   release(): void
+  /**
+   * The first bytes of an entry, now, for reading a picture's size. Only for an
+   * archive read from disk; null when they cannot be had.
+   */
+  peek?(name: string, length: number): Uint8Array | null
+  /** Known, and true, when any entry needs a password. */
+  readonly encrypted?: boolean
+}
+
+/** The part of `expo-file-system`'s `File` that `openStoredArchive` needs. */
+export interface StoredFile {
+  readonly size: number | null
+  bytes(): Promise<Uint8Array>
+  open(): { offset: number | null; readBytes(length: number): Uint8Array; close(): void }
+}
+
+/**
+ * The largest archive read whole when its index cannot be read. The process
+ * survives this much; it is the limit every EPUB had before archives were read
+ * from disk.
+ */
+const MAX_WHOLE_ARCHIVE_BYTES = 100_000_000
+
+/** A stored file as a source of ranges. */
+export function openStored(file: StoredFile): OpenSource {
+  const handle = file.open()
+  return { source: handleSource(handle, file.size ?? 0), close: () => handle.close() }
+}
+
+/**
+ * Opens an archive in the library without reading it (AUDIT7 R5): its index now,
+ * and each entry when it is asked for. See `fileArchive.ts`.
+ *
+ * A file whose index does not hold up is given to the older path, which reads it
+ * whole and is more forgiving, as long as it is small enough to survive that.
+ */
+export async function openStoredArchive(
+  file: StoredFile,
+  lane: OffloadLane = 'user',
+  trace?: PrepareTrace,
+): Promise<ArchiveHandle> {
+  let archive: ReturnType<typeof openZipFile>
+  try {
+    const started = now()
+    archive = openZipFile(
+      () => openStored(file),
+      (zip, names) => unpack(zip, names, lane, trace),
+    )
+    trace?.read(now() - started)
+  } catch (err) {
+    if (!(err instanceof ZipReadError)) throw err
+    if ((file.size ?? 0) > MAX_WHOLE_ARCHIVE_BYTES) {
+      throw new Error('This file is damaged: its table of contents could not be read. Try downloading it again.')
+    }
+    return openArchive(() => file.bytes(), lane, trace)
+  }
+  // Nothing is held on either side, so there is nothing to release.
+  return { ...archive, jsBytes: 0, release() {} }
+}
+
+/** Decompresses a small ZIP on the worker, or here if there is none. */
+async function unpack(
+  zip: Uint8Array,
+  names: string[],
+  lane: OffloadLane,
+  trace?: PrepareTrace,
+): Promise<Record<string, Uint8Array>> {
+  if (canOffload()) {
+    try {
+      const started = now()
+      const files = await runOnRuntimeAsync(
+        getRuntime(lane),
+        (data: Uint8Array) => {
+          'worklet'
+          return zipRead(data, null, false).files
+        },
+        zip,
+      )
+      trace?.unzip(now() - started)
+      return files
+    } catch {
+      // An unusual method, or a runtime failure: the bytes are here already.
+    }
+  }
+  return unzipNamed(zip, names, trace)
 }
 
 /** Distinguishes every parked archive, so a reopened file never reads a stale one. */

@@ -147,7 +147,6 @@ export function sanitizeAppearance(raw: unknown): StoredAppearance {
 /** The extra roles a non-Classic look needs, on top of today's `Theme`. */
 export interface LookExtras {
   name: ThemeName | 'Folio' | 'Folio Dark'
-  onAccent: string
   rule: string
   margin: string
   groups: Palette['groups']
@@ -190,12 +189,13 @@ function buildTheme(name: LookExtras['name'], p: Palette): LookTheme {
     fgDim: p.ink2,
     fgFaint: p.ink3,
     accent: p.accent,
+    onAccent: p.onAccent,
     danger: p.danger,
     overlay: dark ? 'rgba(0,0,0,0.6)' : 'rgba(0,0,0,0.45)',
     gutter: dark ? shade(p.bg, 0.55) : shade(p.line, 0.15),
     navScrim: [rgba(p.bg, alphas[0]), rgba(p.bg, alphas[1]), rgba(p.bg, alphas[2]), rgba(p.bg, alphas[3])],
     navScrimEdge: dark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.05)',
-    ext: { name, onAccent: p.onAccent, rule: p.rule, margin: p.margin, groups: p.groups },
+    ext: { name, rule: p.rule, margin: p.margin, groups: p.groups },
   }
 }
 

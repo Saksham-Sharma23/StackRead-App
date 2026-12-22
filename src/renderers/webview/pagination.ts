@@ -7,6 +7,7 @@
  * harmless on device and load-bearing off it — without it the pagination tests
  * fail to import at all.
  */
+import { replaceElements, stripTags } from './markup.ts'
 import { parseXml, asArray, attr, child, textOfNode } from './xml.ts'
 
 /**
@@ -36,10 +37,8 @@ export const CHARS_PER_PAGE_DOCX = 1800
 
 /** Strips markup and collapses whitespace, leaving what a reader actually sees. */
 export function visibleTextLength(html: string): number {
-  const text = html
-    // Script and style content is never visible.
-    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<[^>]+>/g, ' ')
+  // Script and style content is never visible.
+  const text = stripTags(replaceElements(html, ['script', 'style'], () => ' '), ' ')
     // Entities count as roughly one character each.
     .replace(/&[a-z]+;|&#\d+;/gi, 'x')
     .replace(/\s+/g, ' ')
@@ -64,15 +63,24 @@ export interface PageMark {
   href: string
 }
 
+/** Inside the first `<nav>` whose opening tag matches `type`, or null. */
+function navSection(navHtml: string, type: RegExp): string | null {
+  let found: string | null = null
+  replaceElements(navHtml, ['nav'], (whole) => {
+    const end = whole.indexOf('>')
+    if (found === null && type.test(whole.slice(0, end))) found = whole.slice(end + 1, whole.lastIndexOf('<'))
+    return ''
+  })
+  return found
+}
+
 /**
  * Extracts a page list from an EPUB 3 navigation document.
  *
  * Shape: `<nav epub:type="page-list"><ol><li><a href="...">42</a>…`
  */
 export function parseNavPageList(navHtml: string): PageMark[] {
-  const section = navHtml.match(
-    /<nav\b[^>]*epub:type\s*=\s*["'][^"']*page-list[^"']*["'][^>]*>([\s\S]*?)<\/nav>/i,
-  )?.[1]
+  const section = navSection(navHtml, /epub:type\s*=\s*["'][^"']*page-list/i)
   if (!section) return []
   return collectAnchors(section)
 }
@@ -116,24 +124,34 @@ export interface TocEntry {
   depth: number
 }
 
+const HREF = /\bhref\s*=\s*["']([^"']+)["']/i
+
 /** EPUB 3 `<nav epub:type="toc">`. */
 export function parseNavToc(navHtml: string): TocEntry[] {
-  const section = navHtml.match(
-    /<nav\b[^>]*epub:type\s*=\s*["'][^"']*\btoc\b[^"']*["'][^>]*>([\s\S]*?)<\/nav>/i,
-  )?.[1]
+  const section = navSection(navHtml, /epub:type\s*=\s*["'][^"']*\btoc\b/i)
   if (!section) return []
 
   const entries: TocEntry[] = []
-  // Depth is inferred from how many <ol> are open at each anchor.
+  // Depth is inferred from how many <ol> are open at each anchor. Tags are found
+  // one at a time rather than matched as `<a …>…</a>`: see markup.ts.
   let depth = 0
-  const token = /<ol\b[^>]*>|<\/ol>|<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi
+  let link: { href: string; from: number } | null = null
+  const token = /<(\/?)(ol|a)\b/gi
 
-  for (const m of section.matchAll(token)) {
-    if (m[0].toLowerCase().startsWith('<ol')) depth += 1
-    else if (m[0].toLowerCase().startsWith('</ol')) depth = Math.max(0, depth - 1)
-    else if (m[1]) {
-      const title = decodeEntities(m[2].replace(/<[^>]+>/g, '').trim())
-      if (title) entries.push({ title, href: m[1], depth: Math.max(0, depth - 1) })
+  for (let m = token.exec(section); m; m = token.exec(section)) {
+    const end = section.indexOf('>', token.lastIndex)
+    if (end < 0) break
+    token.lastIndex = end + 1
+    const closing = m[1] !== ''
+    if (m[2].toLowerCase() === 'ol') {
+      depth = closing ? Math.max(0, depth - 1) : depth + 1
+    } else if (closing) {
+      const title = link ? decodeEntities(stripTags(section.slice(link.from, m.index)).trim()) : ''
+      if (link && title) entries.push({ title, href: link.href, depth: Math.max(0, depth - 1) })
+      link = null
+    } else if (!link) {
+      const href = HREF.exec(section.slice(m.index, end))?.[1]
+      if (href) link = { href, from: end + 1 }
     }
   }
   return entries
@@ -203,10 +221,13 @@ function decodeEntities(s: string): string {
 /** Anchors inside a nav list, in document order. */
 function collectAnchors(section: string): PageMark[] {
   const marks: PageMark[] = []
-  for (const m of section.matchAll(/<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
-    const label = decodeEntities(m[2].replace(/<[^>]+>/g, '').trim())
-    if (m[1]) marks.push({ label: label || String(marks.length + 1), href: m[1] })
-  }
+  replaceElements(section, ['a'], (whole) => {
+    const end = whole.indexOf('>')
+    const href = HREF.exec(whole.slice(0, end))?.[1]
+    const label = decodeEntities(stripTags(whole.slice(end + 1, whole.lastIndexOf('<'))).trim())
+    if (href) marks.push({ label: label || String(marks.length + 1), href })
+    return ''
+  })
   return marks
 }
 

@@ -26,6 +26,8 @@ export interface Theme {
   fgDim: string
   fgFaint: string
   accent: string
+  /** Text and icons drawn on `accent`. Never plain white: on Terminal's that is 1.5 to 1 (AUDIT7 U8). */
+  onAccent: string
   danger: string
   overlay: string
   /** The grey behind document pages, so each page reads as a separate sheet. */
@@ -57,9 +59,10 @@ const light: Theme = {
   border: '#dcdfe5',
   fg: '#14141a',
   fgDim: '#5c5c68',
-  fgFaint: '#9a9aa6',
+  fgFaint: '#6a6a74',
   accent: '#0a66ff',
-  danger: '#e5342a',
+  onAccent: '#ffffff',
+  danger: '#c92a21',
   overlay: 'rgba(0,0,0,0.45)',
   gutter: '#b8bcc4',
   // Built from `bg` (#f7f7f9) so the strip resolves to the page colour at full
@@ -102,8 +105,9 @@ const dark: Theme = {
   border: '#2b2f3b',
   fg: '#f3f3f6',
   fgDim: '#a0a2ad',
-  fgFaint: '#6b6e78',
+  fgFaint: '#878992',
   accent: '#4c8dff',
+  onAccent: '#0b0c11',
   danger: '#ff5a4e',
   overlay: 'rgba(0,0,0,0.6)',
   /*

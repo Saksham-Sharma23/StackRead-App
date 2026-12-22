@@ -51,20 +51,19 @@ function Illustration({ theme, corner }: { theme: Theme; corner: number }) {
         </View>
       ))}
       <View style={[styles.tag, { backgroundColor: theme.accent, borderRadius: corner >= 10 ? 999 : corner }]}>
-        <Icon name="swipe" size={12} color={e.onAccent} strokeWidth={2} />
-        <Text style={[styles.tagText, { color: e.onAccent }, fonts?.body]}>swipe between files</Text>
+        <Icon name="swipe" size={12} color={theme.onAccent} strokeWidth={2} />
+        <Text style={[styles.tagText, { color: theme.onAccent }, fonts?.body]}>swipe between files</Text>
       </View>
     </View>
   )
 }
 
 export function LookEmptyBoard({ theme, onAddFiles, onImport }: EmptyBoardProps) {
-  const e = ext(theme)
   const fonts = useLookFonts()
   const corner = useSkin()?.corner ?? 14
   // A kit look's one primary button (Folio: ink on page); else the accent.
   const { kit } = useKit()
-  const primary = kit ? kit.primary(theme) : { fill: theme.accent, ink: e.onAccent }
+  const primary = kit ? kit.primary(theme) : { fill: theme.accent, ink: theme.onAccent }
   return (
     <View style={styles.empty}>
       <Illustration theme={theme} corner={corner} />

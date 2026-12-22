@@ -414,8 +414,12 @@ ${
   .sr-comic img:not([src]) { aspect-ratio: 2 / 3; }
   /* A page too large to load. It is still a page: it keeps its place in the
      count and says why it is empty, instead of the book silently skipping it. */
+  .sr-missing {
+    display: inline-block; padding: 6px 10px; border-radius: 6px;
+    background: var(--sr-alt); color: var(--sr-dim); font-size: 14px;
+  }
   .sr-comic .sr-missing {
-    display: flex; align-items: center; justify-content: center;
+    display: flex; border-radius: 0; align-items: center; justify-content: center;
     aspect-ratio: 2 / 3; margin: 0 auto 10px; padding: 24px;
     background: var(--sr-alt); color: var(--sr-dim);
     font-size: 14px; text-align: center;

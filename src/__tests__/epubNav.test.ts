@@ -42,8 +42,8 @@ test('the nav document is found once, and that one lookup feeds both the unzip a
   const epub = readFileSync(join(SRC, 'renderers/webview/epub.ts'), 'utf8')
   const lookups = epub.match(/const navItem\w* = /g) ?? []
   assert.equal(lookups.length, 1, 'two lookups can disagree — that is how the chapters went missing')
-  assert.match(epub, /if \(navItem\) wanted\.add\(resolvePath\(opfPath, navItem\.href\)\)/, 'phase 1 unzips it')
-  assert.match(epub, /if \(navItem\) \{\s*\n\s*const navPath = resolvePath\(opfPath, navItem\.href\)/, 'the chapter list reads it')
+  assert.match(epub, /if \(navItem\) wanted\.add\(entryPath\(opfPath, navItem\.href\)\)/, 'phase 1 unzips it')
+  assert.match(epub, /if \(navItem\) \{\s*\n\s*const navPath = entryPath\(opfPath, navItem\.href\)/, 'the chapter list reads it')
 })
 
 test('properties is matched as a space-separated list, not by substring', () => {

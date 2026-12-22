@@ -47,19 +47,16 @@ function viewerFunction<T extends (...args: never[]) => unknown>(name: string): 
 
 /* ==================== B3: images after chapter 3 ==================== */
 
-test('B3: the image thunk waits for phase 2 and reads the live image map', () => {
+test('B3: pictures of chapters after the first paint can be fetched', () => {
   const epub = source('renderers/webview/epub.ts')
-  const fetch = epub.slice(epub.indexOf('const fetchImages'), epub.indexOf('let imagesInFlight'))
-
-  const rest = fetch.indexOf('await loadRest()')
-  const read = fetch.indexOf('for (const [token, image] of images)')
-  assert.ok(rest > 0 && read > rest, 'phase 2 must register its images before the list is read')
-  assert.doesNotMatch(fetch, /imageList/, 'the phase-1 snapshot must not decide what is fetched')
-
+  // Read when called: phase 2's chapters add theirs after this is made.
+  const fetch = epub.slice(epub.indexOf('const fetchImages'), epub.indexOf('// Nothing deferred'))
+  assert.ok(fetch.includes('images.get(token)'))
   assert.ok(
-    /loadImages: mayHaveImages \? loadImages : undefined/.test(epub),
-    'a book whose images start after the first paint must still get an image thunk',
+    /fetchImages: mayHaveImages \? fetchImages : undefined/.test(epub),
+    'a book whose images start after the first paint must still get them',
   )
+  assert.match(epub, /restSpine\.length > 0 && \[\.\.\.manifest\.values\(\)\]\.some/)
 })
 
 /* ==================== B4: partial failures ==================== */

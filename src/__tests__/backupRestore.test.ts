@@ -1,317 +1,431 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { Zip, ZipDeflate, ZipPassThrough, strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
+
 import {
-  Unzip,
-  UnzipInflate,
-  UnzipPassThrough,
-  Zip,
-  ZipPassThrough,
-  strToU8,
-  strFromU8,
-} from 'fflate'
+  RestoreLimitError,
+  openBackup,
+  restorableLibrary,
+  stageBackup,
+  type OpenedBackup,
+} from '../storage/restoreArchive.ts'
+import {
+  ZipReadError,
+  extractEntry,
+  handleSource,
+  readDirectory,
+  type ZipSource,
+} from '../storage/zipDirectory.ts'
 
 /*
  * The restore half of `storage/backup.ts`.
  *
  * Restore is the last line of defence for a user's library, and until R1 it was
  * the most dangerous code in the app: it decompressed the entire archive into
- * memory, deleted `LIBRARY_DIR`, and only then wrote the files. The likely
- * failure was therefore an OOM kill *after* the delete and partway through the
- * writes, leaving the directory gone, the new one half-populated and the index
- * still describing the old library ([AUDIT2 §1.1](../../docs/history/AUDIT2.md),
- * [AUDIT §1.2](../../docs/history/AUDIT.md)).
+ * memory, deleted `LIBRARY_DIR`, and only then wrote the files
+ * ([AUDIT2 §1.1](../../docs/history/AUDIT2.md)).
  *
- * Kept in its own file rather than appended to `backup.test.ts`, which covers
- * export: the two halves are different operations with different failure modes,
- * and the export file's own header explains its mirroring at length.
+ * This file used to *mirror* the reading half, because `backup.ts` pulls in
+ * `expo-file-system`. The mirror passed while the restore damaged every EPUB,
+ * comic and Office file (AUDIT7 D1): none of its samples was itself a ZIP. The
+ * reading half now lives in `restoreArchive.ts`, free of device APIs, so these
+ * tests run the code that ships.
  *
- * `storage/backup.ts` cannot be imported here — it pulls in
- * `expo-file-system` — so the streaming unpack is mirrored exactly, the same
- * way `backup.test.ts` mirrors the streaming export. What that can and cannot
- * prove is worth being honest about:
- *
- *  - It **does** pin the pure logic: every entry recovered byte-for-byte, one
- *    entry buffered at a time, a malformed index refused, path traversal
- *    refused, and the commit last.
- *  - It **cannot** prove the real function calls `File.write` in the right
- *    order, or that a process kill mid-restore is survivable. That remains a
- *    device check, and [TASKS2 R1-2](../../TASKS2.md) spells it out.
+ * What they cannot prove is the commit on a real phone: that a process kill
+ * mid-restore is survivable remains a device check.
  */
 
-/** Mirrors the streaming construction in `exportLibrary`. */
-async function buildArchive(entries: Record<string, Uint8Array>): Promise<Uint8Array> {
-  const chunks: Uint8Array[] = []
-  const zip = new Zip()
+const noPause = async () => {}
 
-  let failure: Error | null = null
-  let finished!: () => void
-  const done = new Promise<void>((resolve) => {
-    finished = resolve
-  })
-
-  zip.ondata = (err, chunk, final) => {
-    if (err) {
-      failure ??= err
-      finished()
-      return
-    }
-    chunks.push(chunk)
-    if (final) finished()
+function memorySource(bytes: Uint8Array, maxRead = Infinity): ZipSource {
+  return {
+    size: bytes.length,
+    // A copy, and possibly a short one, as a file handle gives.
+    readAt: (offset, length) => bytes.slice(offset, offset + Math.min(length, maxRead)),
   }
-
-  for (const [name, bytes] of Object.entries(entries)) {
-    const entry = new ZipPassThrough(name)
-    zip.add(entry)
-    entry.push(bytes, true)
-  }
-
-  zip.end()
-  await done
-  if (failure) throw failure
-
-  return concat(chunks)
 }
 
-/** Mirrors the helper of the same name in `storage/backup.ts`. */
-function concat(parts: Uint8Array[]): Uint8Array {
-  if (parts.length === 1) return parts[0]
-  let total = 0
-  for (const part of parts) total += part.length
-  const out = new Uint8Array(total)
-  let at = 0
-  for (const part of parts) {
-    out.set(part, at)
-    at += part.length
+/** Mirrors the streaming construction in `exportLibrary`. */
+function buildArchive(entries: [string, Uint8Array][], Entry: typeof ZipPassThrough | typeof ZipDeflate = ZipPassThrough): Uint8Array {
+  const chunks: Uint8Array[] = []
+  const zip = new Zip((err, chunk) => {
+    if (err) throw err
+    chunks.push(chunk)
+  })
+  for (const [name, bytes] of entries) {
+    const entry = new Entry(name)
+    zip.add(entry)
+    // In pieces, as the export pushes them.
+    const half = bytes.length >> 1
+    if (half) entry.push(bytes.slice(0, half), false)
+    entry.push(bytes.slice(half), true)
+  }
+  zip.end()
+  return new Uint8Array(Buffer.concat(chunks))
+}
+
+function file(id: string, ext = 'epub', extra: Record<string, unknown> = {}) {
+  return {
+    id,
+    name: `${id}.${ext}`,
+    storedName: `${id}.${ext}`,
+    format: ext,
+    groupId: 'g',
+    orderInGroup: 0,
+    size: 1,
+    addedAt: 1,
+    ...extra,
+  }
+}
+
+const indexOf = (files: unknown[]): Uint8Array =>
+  strToU8(JSON.stringify({ groups: [{ id: 'g', title: 'G', order: 0, createdAt: 1 }], files }))
+
+const noise = (n: number, seed = 31) => new Uint8Array(n).map((_, i) => (i * i * seed + (i >> 3)) % 251)
+
+/** A real EPUB-shaped ZIP: stored mimetype, compressed text, a stored picture. */
+const epub = (seed: number) =>
+  zipSync({
+    mimetype: [strToU8('application/epub+zip'), { level: 0 }],
+    'META-INF/container.xml': strToU8('<container/>'),
+    'OEBPS/ch1.xhtml': strToU8(`<p>chapter ${seed}</p>`.repeat(4000)),
+    'OEBPS/plate.jpg': [noise(300_000, seed), { level: 0 }],
+  })
+
+async function restore(archive: Uint8Array, options: { budget?: number; maxRead?: number } = {}) {
+  const source = memorySource(archive, options.maxRead)
+  const opened = await openBackup(source, noPause)
+  const files = new Map<string, Uint8Array>()
+  let open = 0
+  let peakOpen = 0
+  let largestWrite = 0
+  await stageBackup(source, opened, {
+    budget: options.budget ?? Infinity,
+    pause: noPause,
+    create: (name) => {
+      const parts: Uint8Array[] = []
+      open += 1
+      peakOpen = Math.max(peakOpen, open)
+      return {
+        write: (chunk) => {
+          largestWrite = Math.max(largestWrite, chunk.length)
+          parts.push(chunk.slice())
+        },
+        close: () => {
+          open -= 1
+          files.set(name, new Uint8Array(Buffer.concat(parts)))
+        },
+      }
+    },
+  })
+  return { ...opened, files, peakOpen, largestWrite, stillOpen: open }
+}
+
+const same = (a: Uint8Array | undefined, b: Uint8Array) => a !== undefined && Buffer.from(a).equals(b)
+
+/* ==================== AUDIT7 D1 ==================== */
+
+test('D1: files that are ZIPs themselves restore byte for byte', async () => {
+  const books: [string, Uint8Array][] = [
+    ['a', epub(7)],
+    ['b', epub(13)],
+    ['c', epub(29)],
+  ]
+  const pdf = noise(500_000)
+  const archive = buildArchive([
+    ['library.json', indexOf([...books.map(([id]) => file(id)), file('p', 'pdf')])],
+    ...books.map(([id, bytes]): [string, Uint8Array] => [`files/${id}.epub`, bytes]),
+    ['files/p.pdf', pdf],
+  ])
+
+  for (const maxRead of [Infinity, 10_007]) {
+    const { files, missing } = await restore(archive, { maxRead })
+    assert.equal(missing.length, 0)
+    for (const [id, bytes] of books) assert.ok(same(files.get(`${id}.epub`), bytes), `${id}.epub differs`)
+    assert.ok(same(files.get('p.pdf'), pdf))
+  }
+  // And what came out opens.
+  const { files } = await restore(archive)
+  assert.match(strFromU8(unzipSync(files.get('b.epub')!)['OEBPS/ch1.xhtml']), /^<p>chapter 13/)
+})
+
+test('D1: a backup inside a backup is one file, not the backup', async () => {
+  const inner = buildArchive([['library.json', indexOf([])]])
+  const archive = buildArchive([
+    ['library.json', indexOf([file('z', 'zip', { format: 'archive' })])],
+    ['files/z.zip', inner],
+  ])
+  const { library, files } = await restore(archive)
+  assert.equal(library.files.length, 1)
+  assert.ok(same(files.get('z.zip'), inner))
+})
+
+test('D1: a damaged file stops the restore instead of passing as whole', async () => {
+  const book = epub(7)
+  const archive = buildArchive([['library.json', indexOf([file('a')])], ['files/a.epub', book]])
+  const at = Buffer.from(archive).indexOf(Buffer.from(book.subarray(20_000, 20_032)))
+  assert.ok(at > 0)
+  archive[at] ^= 0xff
+  await assert.rejects(restore(archive), /damaged or incomplete, so nothing was changed/)
+})
+
+/* ==================== AUDIT7 D3 ==================== */
+
+test('D3: a backup cut short anywhere is refused before anything is written', async () => {
+  const a = epub(7)
+  const archive = buildArchive([
+    ['library.json', indexOf([file('a'), file('b')])],
+    ['files/a.epub', a],
+    ['files/b.epub', epub(13)],
+  ])
+  const endOfA = Buffer.from(archive).indexOf(Buffer.from(a)) + a.length
+  const cuts = {
+    // The tail is then a.epub's own, perfectly good, end record.
+    'right after a.epub': endOfA,
+    // Its data descriptor: exactly between two entries, which raised no error.
+    'between two entries': endOfA + 16,
+    'inside b.epub': endOfA + 5000,
+    'inside the directory': archive.length - 60,
+    'one byte short': archive.length - 1,
+  }
+  for (const [where, at] of Object.entries(cuts)) {
+    await assert.rejects(openBackup(memorySource(archive.slice(0, at)), noPause), /damaged or incomplete/, where)
+  }
+})
+
+test('D3: files the index lists and the archive lacks are named', async () => {
+  const archive = buildArchive([
+    ['library.json', indexOf([file('a'), file('b'), file('c')])],
+    ['files/a.epub', epub(7)],
+    ['files/c.epub', epub(29)],
+  ])
+  const { missing } = await openBackup(memorySource(archive), noPause)
+  assert.deepEqual(missing.map((f) => f.name), ['b.epub'])
+})
+
+test('D3: what cannot be restored is left out, and a lost cover is only redrawn', () => {
+  const library = {
+    groups: [],
+    files: [file('a', 'pdf', { thumb: 'a.thumb.jpg' }), file('b'), file('c', 'pdf', { thumb: 'c.thumb.jpg' })],
+  } as unknown as OpenedBackup['library']
+  const have = new Set(['a.pdf', 'a.thumb.jpg', 'c.pdf'])
+  const out = restorableLibrary(library, (name) => have.has(name))
+  assert.deepEqual(out.files.map((f) => [f.id, f.thumb]), [['a', 'a.thumb.jpg'], ['c', undefined]])
+})
+
+test('D3: the user is asked before staging, and the commit waits for the answer', () => {
+  const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
+  const backup = read('storage/backup.ts')
+  const ask = backup.indexOf('if (!(await confirmMissing(lost, index.files.length))) return null')
+  assert.ok(ask > 0 && ask < backup.indexOf('RESTORE_STAGING_DIR.create('), 'asked before anything is written')
+
+  const board = read('screens/useBoardTransfers.ts')
+  assert.ok(board.includes('importLibraryArchive(asset.uri, confirmMissingFiles, control)'))
+  assert.ok(/onDismiss: \(\) => resolve\(false\)/.test(board), 'dismissing the question keeps the library')
+})
+
+/* ==================== what already held ==================== */
+
+test('every entry is recovered byte for byte, stored or deflated', async () => {
+  const payload = noise(4096)
+  // Bytes that a stringifying bug would mangle: invalid UTF-8 and a NUL.
+  payload[0] = 0x00
+  payload[1] = 0xff
+  const entries: [string, Uint8Array][] = [
+    ['library.json', indexOf([file('abc', 'pdf', { thumb: 'abc.thumb.jpg' }), file('nil', 'pdf')])],
+    ['files/abc.pdf', payload],
+    ['files/abc.thumb.jpg', new Uint8Array([1, 2, 3])],
+    ['files/nil.pdf', new Uint8Array(0)],
+  ]
+  // Our own exports store, but a backup repacked by a desktop tool is deflated.
+  for (const Entry of [ZipPassThrough, ZipDeflate]) {
+    const { files } = await restore(buildArchive(entries, Entry))
+    assert.deepEqual([...files.keys()].sort(), ['abc.pdf', 'abc.thumb.jpg', 'nil.pdf'])
+    assert.ok(same(files.get('abc.pdf'), payload))
+    assert.ok(same(files.get('abc.thumb.jpg'), new Uint8Array([1, 2, 3])))
+    assert.equal(files.get('nil.pdf')?.length, 0, 'an empty file is still created')
+  }
+})
+
+test('one file is open at a time and none is held whole, whatever the library size', async () => {
+  const names = Array.from({ length: 40 }, (_, i) => `f${i}`)
+  const { files, peakOpen, stillOpen, largestWrite } = await restore(
+    buildArchive([
+      ['library.json', indexOf([...names, 'big'].map((n) => file(n, 'pdf')))],
+      ...names.map((n, i): [string, Uint8Array] => [`files/${n}.pdf`, new Uint8Array(1024).fill(i)]),
+      ['files/big.pdf', noise(2_000_000)],
+    ]),
+  )
+  assert.equal(files.size, 41)
+  assert.equal(peakOpen, 1)
+  assert.equal(stillOpen, 0)
+  assert.ok(largestWrite <= 256 * 1024, `wrote ${largestWrite} bytes at once`)
+})
+
+test('an archive with no index, or a malformed one, is refused', async () => {
+  const open = (index?: string) =>
+    openBackup(
+      memorySource(buildArchive([...(index === undefined ? [] : [['library.json', strToU8(index)] as [string, Uint8Array]]), ['files/a.pdf', noise(9)]])),
+      noPause,
+    )
+  await assert.rejects(open(), /not a StackRead backup/)
+  await assert.rejects(open('not json at all'), /index is unreadable/)
+  await assert.rejects(open('{"groups":[]}'), /index is invalid/)
+})
+
+test('a crafted archive cannot write outside the library directory', async () => {
+  const archive = buildArchive([
+    ['library.json', indexOf([file('ok', 'pdf')])],
+    ['files/../../evil.txt', noise(3)],
+    ['files/nested/evil.txt', noise(3)],
+    ['files/', new Uint8Array(0)],
+    ['files/ok.pdf', noise(4)],
+  ])
+  const { stored, files } = await restore(archive)
+  assert.deepEqual([...stored.keys()], ['ok.pdf'], 'only the flat, in-directory entry survives')
+  assert.deepEqual([...files.keys()], ['ok.pdf'])
+})
+
+test('running out of room stops the restore and says so', async () => {
+  const archive = buildArchive([['library.json', indexOf([file('a', 'pdf')])], ['files/a.pdf', noise(600_000)]])
+  await assert.rejects(restore(archive, { budget: 300_000 }), (e: unknown) => e instanceof RestoreLimitError)
+})
+
+/* ==================== the reader itself ==================== */
+
+test('the directory reader refuses too many entries, and lying sizes', async () => {
+  const many = zipSync(Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`f${i}`, strToU8('x')])))
+  assert.throws(() => readDirectory(memorySource(many), 11), /too many entries/)
+  assert.equal(readDirectory(memorySource(many), 12).length, 12)
+
+  // A bomb whose directory claims it is small stops at the claimed size.
+  const bomb = memorySource(zipSync({ 'b.txt': new Uint8Array(20_000_000) }))
+  const [entry] = readDirectory(bomb, 10)
+  let written = 0
+  await assert.rejects(
+    extractEntry(bomb, { ...entry, size: 1000 }, (c) => void (written += c.length), noPause),
+    (e: unknown) => e instanceof ZipReadError,
+  )
+  assert.equal(written, 0)
+})
+
+test('an archive comment and Unicode names are read', async () => {
+  const zip = zipSync({ 'Página 1 – 日本.txt': strToU8('hola') }, { comment: '' })
+  const comment = strToU8('made by a tool')
+  const out = new Uint8Array(zip.length + comment.length)
+  out.set(zip)
+  out.set(comment, zip.length)
+  new DataView(out.buffer).setUint16(zip.length - 2, comment.length, true)
+  assert.equal(readDirectory(memorySource(out), 10)[0].name, 'Página 1 – 日本.txt')
+})
+
+/**
+ * An archive of over 4 GB without the 4 GB: each entry's bytes sit at their
+ * real offsets, and everything between reads as zeros.
+ */
+function sparse(size: number, pieces: [number, Uint8Array][]): ZipSource {
+  return {
+    size,
+    readAt(offset, length) {
+      const out = new Uint8Array(Math.max(0, Math.min(length, size - offset)))
+      for (const [at, bytes] of pieces) {
+        const from = Math.max(at, offset)
+        const to = Math.min(at + bytes.length, offset + out.length)
+        if (from < to) out.set(bytes.subarray(from - at, to - at), from - offset)
+      }
+      return out
+    },
+  }
+}
+
+function localAndCentral(name: string, zip64Offset?: number) {
+  const zip = zipSync({ [name]: strToU8(`data of ${name}`) }, { level: 0 })
+  const cd = new DataView(zip.buffer).getUint32(zip.length - 6, true)
+  const local = zip.slice(0, cd)
+  let central = zip.slice(cd, zip.length - 22)
+  if (zip64Offset !== undefined) {
+    const extra = new Uint8Array(12)
+    const v = new DataView(extra.buffer)
+    v.setUint16(0, 1, true)
+    v.setUint16(2, 8, true)
+    v.setBigUint64(4, BigInt(zip64Offset), true)
+    central = new Uint8Array(Buffer.concat([central, extra]))
+    const c = new DataView(central.buffer)
+    c.setUint16(30, 12, true)
+    c.setUint32(42, 0xffffffff, true)
+  }
+  return { local, central }
+}
+
+const GB = 1024 ** 3
+
+async function readAll(source: ZipSource) {
+  const out: Record<string, string> = {}
+  for (const entry of readDirectory(source, 10)) {
+    let text = ''
+    await extractEntry(source, entry, (c) => void (text += strFromU8(c)), noPause)
+    out[entry.name] = text
   }
   return out
 }
 
-interface UnpackResult {
-  library: unknown
-  /** Basename to bytes, standing in for the writes the real function performs. */
-  written: Map<string, Uint8Array>
-  /** Peak entries buffered at once. Must never exceed one. */
-  peakBuffered: number
-  /** What happened, in order. */
-  log: string[]
-}
-
-/**
- * Mirrors `unpackArchive`, with disk writes recorded rather than performed.
- *
- * The archive is pushed in small chunks, as a file reader would deliver it, so
- * the multi-chunk paths through fflate are actually exercised rather than the
- * degenerate single-push one.
- */
-function unpackArchive(archive: Uint8Array): UnpackResult {
-  let indexJson: string | null = null
-  const written = new Map<string, Uint8Array>()
-  const log: string[] = []
-  let failure: Error | null = null
-  let buffered = 0
-  let peakBuffered = 0
-
-  const unzip = new Unzip()
-  unzip.register(UnzipPassThrough)
-  unzip.register(UnzipInflate)
-
-  unzip.onfile = (entry) => {
-    if (entry.name === 'library.json') {
-      const parts: Uint8Array[] = []
-      entry.ondata = (err, chunk, final) => {
-        if (err) {
-          failure ??= err
-          return
-        }
-        parts.push(chunk)
-        if (final) {
-          indexJson = strFromU8(concat(parts))
-          log.push('read-index')
-        }
-      }
-      entry.start()
-      return
-    }
-
-    if (!entry.name.startsWith('files/')) return
-    const name = entry.name.slice('files/'.length)
-    if (!name || name.includes('/') || name.includes('\\') || name.includes('..')) return
-
-    const parts: Uint8Array[] = []
-    buffered += 1
-    peakBuffered = Math.max(peakBuffered, buffered)
-
-    entry.ondata = (err, chunk, final) => {
-      if (err) {
-        failure ??= err
-        return
-      }
-      parts.push(chunk)
-      if (!final) return
-      written.set(name, concat(parts))
-      parts.length = 0
-      buffered -= 1
-      log.push('write:' + name)
-    }
-    entry.start()
-  }
-
-  const CHUNK = 512
-  for (let at = 0; at < archive.length; at += CHUNK) {
-    unzip.push(archive.subarray(at, Math.min(at + CHUNK, archive.length)), false)
-    if (failure) break
-  }
-  unzip.push(new Uint8Array(0), true)
-
-  if (failure) throw new Error('This backup could not be read')
-  if (indexJson === null) throw new Error('This is not a StackRead backup')
-
-  let library: unknown
-  try {
-    const parsed = JSON.parse(indexJson) as { groups?: unknown; files?: unknown }
-    if (!Array.isArray(parsed.groups) || !Array.isArray(parsed.files)) throw new Error('shape')
-    library = parsed
-  } catch {
-    throw new Error('This backup index is unreadable')
-  }
-  log.push('commit')
-
-  return { library, written, peakBuffered, log }
-}
-
-const EMPTY_INDEX = strToU8('{"groups":[],"files":[]}')
-
-test('a streamed restore recovers every entry byte-for-byte', async () => {
-  // Bytes that a stringifying bug would mangle: invalid UTF-8 and a NUL.
-  const payload = new Uint8Array(4096)
-  for (let i = 0; i < payload.length; i++) payload[i] = (i * 13) % 256
-  payload[0] = 0x00
-  payload[1] = 0xff
-
-  const archive = await buildArchive({
-    'library.json': strToU8(
-      JSON.stringify({ groups: [{ id: 'g', title: 'G', order: 0 }], files: [] }),
-    ),
-    'files/abc.pdf': payload,
-    'files/abc.thumb.jpg': new Uint8Array([1, 2, 3]),
+test('a backup over 4 GB reads back, though fflate wrote its offsets wrapped', async () => {
+  const at = [0, 3 * GB, 5 * GB, 8.5 * GB]
+  const parts = at.map((offset, i) => {
+    const p = localAndCentral(`f${i}`)
+    new DataView(p.central.buffer).setUint32(42, offset % 2 ** 32, true)
+    return { offset, ...p }
   })
-
-  const { written } = unpackArchive(archive)
-
-  assert.deepEqual([...written.keys()].sort(), ['abc.pdf', 'abc.thumb.jpg'])
-  assert.deepEqual([...written.get('abc.pdf')!], [...payload])
-  assert.deepEqual([...written.get('abc.thumb.jpg')!], [1, 2, 3])
+  const start = 10 * GB
+  const directory = new Uint8Array(Buffer.concat(parts.map((p) => p.central)))
+  const end = new Uint8Array(22)
+  const v = new DataView(end.buffer)
+  v.setUint32(0, 0x06054b50, true)
+  v.setUint16(10, 4, true)
+  v.setUint32(12, directory.length, true)
+  v.setUint32(16, start % 2 ** 32, true)
+  const source = sparse(start + directory.length + 22, [
+    ...parts.map((p): [number, Uint8Array] => [p.offset, p.local]),
+    [start, directory],
+    [start + directory.length, end],
+  ])
+  assert.deepEqual(await readAll(source), { f0: 'data of f0', f1: 'data of f1', f2: 'data of f2', f3: 'data of f3' })
 })
 
-test('only one entry is ever buffered, whatever the library size', async () => {
-  /*
-   * The point of the whole rewrite.
-   *
-   * The previous version held the archive plus every decompressed entry at
-   * once, so peak memory scaled with the library — which is why a library that
-   * exported successfully could not necessarily be restored on the device that
-   * made it. Peak must be one entry regardless of how many there are.
-   */
-  const entries: Record<string, Uint8Array> = { 'library.json': EMPTY_INDEX }
-  for (let i = 0; i < 40; i++) entries['files/f' + i + '.bin'] = new Uint8Array(1024).fill(i)
-
-  const { written, peakBuffered } = unpackArchive(await buildArchive(entries))
-
-  assert.equal(written.size, 40)
-  assert.equal(
-    peakBuffered,
-    1,
-    'more than one entry buffered at a time — peak memory is scaling with the library again',
-  )
+test('ZIP64 archives, which other tools write past 4 GB, read too', async () => {
+  const p = localAndCentral('big', 5 * GB)
+  const start = 6 * GB
+  const tail = new Uint8Array(56 + 20 + 22)
+  const v = new DataView(tail.buffer)
+  v.setUint32(0, 0x06064b50, true)
+  v.setBigUint64(40, BigInt(p.central.length), true)
+  v.setBigUint64(48, BigInt(start), true)
+  v.setUint32(56, 0x07064b50, true)
+  v.setBigUint64(64, BigInt(start + p.central.length), true)
+  v.setUint32(76, 0x06054b50, true)
+  v.setUint16(86, 0xffff, true)
+  v.setUint32(88, 0xffffffff, true)
+  v.setUint32(92, 0xffffffff, true)
+  const source = sparse(start + p.central.length + tail.length, [
+    [5 * GB, p.local],
+    [start, p.central],
+    [start + p.central.length, tail],
+  ])
+  assert.deepEqual(await readAll(source), { big: 'data of big' })
 })
 
-test('the commit happens last, after the index has parsed', async () => {
-  /*
-   * The ordering property, and the one three audits have asked for.
-   *
-   * `exportLibrary` writes `library.json` first, so in practice it is validated
-   * before a single file is touched — asserted below because it is what makes
-   * a malformed backup cost nothing. What must hold unconditionally is the
-   * weaker and more important half: nothing is committed until the index has
-   * been proven readable.
-   */
-  const { log } = unpackArchive(
-    await buildArchive({
-      'library.json': EMPTY_INDEX,
-      'files/a.bin': new Uint8Array([1]),
-      'files/b.bin': new Uint8Array([2]),
-    }),
-  )
-
-  assert.equal(log[0], 'read-index', 'our own exports put the index first, so it is read first')
-  assert.equal(log[log.length - 1], 'commit', 'the commit must be the last thing that happens')
-  assert.deepEqual(log, ['read-index', 'write:a.bin', 'write:b.bin', 'commit'])
-})
-
-test('an archive with no index is refused', async () => {
-  const archive = await buildArchive({ 'files/a.bin': new Uint8Array([1]) })
-  assert.throws(() => unpackArchive(archive), /not a StackRead backup/)
-})
-
-test('an archive whose index is malformed is refused', async () => {
-  const missingFiles = await buildArchive({ 'library.json': strToU8('{"groups":[]}') })
-  assert.throws(() => unpackArchive(missingFiles), /index is unreadable/)
-
-  const notJson = await buildArchive({ 'library.json': strToU8('not json at all') })
-  assert.throws(() => unpackArchive(notJson), /index is unreadable/)
-})
-
-test('a crafted archive cannot write outside the library directory', async () => {
-  /*
-   * Path traversal. The guard predates this rewrite and is carried through it
-   * unchanged — which is exactly the kind of thing a rewrite drops silently,
-   * because nothing else in the file would fail.
-   */
-  const { written } = unpackArchive(
-    await buildArchive({
-      'library.json': EMPTY_INDEX,
-      'files/../../evil.txt': new Uint8Array([1]),
-      'files/nested/evil.txt': new Uint8Array([2]),
-      'files/': new Uint8Array([3]),
-      'files/ok.bin': new Uint8Array([4]),
-    }),
-  )
-
-  assert.deepEqual([...written.keys()], ['ok.bin'], 'only the flat, in-directory entry survives')
-})
-
-test('a deflated archive restores as well as a stored one', async () => {
-  /*
-   * Our own exports use ZipPassThrough, but a user can hand us any zip — one
-   * repacked by a desktop tool, say. An unregistered compression method makes
-   * fflate throw inside start(), which would surface as an unreadable backup
-   * for a file that is perfectly fine.
-   */
-  const { ZipDeflate } = await import('fflate')
-
-  const chunks: Uint8Array[] = []
-  const zip = new Zip()
-  let finished!: () => void
-  const done = new Promise<void>((resolve) => {
-    finished = resolve
-  })
-  zip.ondata = (_err, chunk, final) => {
-    chunks.push(chunk)
-    if (final) finished()
+test('a file handle is read at the offset asked for', () => {
+  const bytes = noise(100)
+  const handle = {
+    offset: 0 as number | null,
+    readBytes(n: number) {
+      const out = bytes.slice(this.offset ?? 0, (this.offset ?? 0) + n)
+      this.offset = (this.offset ?? 0) + out.length
+      return out
+    },
   }
-
-  const index = new ZipDeflate('library.json')
-  zip.add(index)
-  index.push(EMPTY_INDEX, true)
-
-  const payload = new Uint8Array(2048).fill(0x41)
-  const file = new ZipDeflate('files/a.bin')
-  zip.add(file)
-  file.push(payload, true)
-
-  zip.end()
-  await done
-
-  const { written } = unpackArchive(concat(chunks))
-  assert.deepEqual([...written.get('a.bin')!], [...payload])
+  const source = handleSource(handle, bytes.length)
+  assert.ok(same(source.readAt(90, 20), bytes.subarray(90)))
+  assert.ok(same(source.readAt(3, 4), bytes.subarray(3, 7)))
 })

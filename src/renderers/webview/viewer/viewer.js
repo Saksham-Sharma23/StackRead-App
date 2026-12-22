@@ -103,6 +103,31 @@
    */
   var streamingDone = true;
 
+  /**
+   * Whether the page is somewhere other than where the reader left it, or asked
+   * to go, because that part of the document has not arrived.
+   *
+   * Nothing may be saved while this is true (AUDIT7 R1). A long book reopens
+   * with only its first sections, so what is on screen is not the reader's
+   * place; saving it replaced the real one, and closing the book then lost it
+   * for good. The position is still reported, marked held, for the page counter.
+   *
+   * Scrolling by hand does not end it, on purpose: the restore arrives within
+   * moments and is what they opened the book for, while giving it up would throw
+   * the saved place away over one stray drag. Asking for a page, a chapter, a
+   * link or a search result does.
+   */
+  function restoring() {
+    return pendingAnchor > 0 || pendingScroll > 0 || pendingHref !== null;
+  }
+
+  /** The reader chose somewhere else to be, or the restore is over. */
+  function dropRestore() {
+    pendingAnchor = 0;
+    pendingScroll = 0;
+    pendingHref = null;
+  }
+
   /** A4 proportion, used only to space the painted separators. */
   var PAGE_ASPECT = 1.414;
   /** Comfortable reading measure. */
@@ -625,6 +650,7 @@
       label: currentLabel(),
       percent: percent,
       scrollY: scrollY,
+      held: restoring()
     });
 
     scheduleAnchorReport();
@@ -644,6 +670,8 @@
     if (anchorTimer) clearTimeout(anchorTimer);
     anchorTimer = setTimeout(function () {
       anchorTimer = null;
+      // Not their place, so not a position to keep; the restore reports again.
+      if (restoring()) return;
       var offset = anchorAtTop();
       if (offset >= 0) post({ type: 'anchor', offset: offset });
     }, 250);
@@ -656,6 +684,7 @@
     requestAnimationFrame(function () {
       ticking = false;
       reportPosition();
+      planSoon();
     });
   }, { passive: true });
 
@@ -681,31 +710,50 @@
       y = total > 1 ? ((target - 1) / (total - 1)) * scrollRange : 0;
     }
 
+    dropRestore();
     window.scrollTo(0, y);
     reportPosition(true);
   }
 
-  /** Scrolls to a TOC target, matched against the chapter it came from. */
-  /** The element an href points at, if it is in the DOM yet. */
+  /** A path as written or percent-encoded, in one form, so the two compare equal. */
+  function samePath(path) {
+    try { return decodeURIComponent(path); } catch (e) { return path; }
+  }
+
+  function byId(root, id) {
+    var node = root.querySelector('[id="' + cssEscape(id) + '"]');
+    // A link may name an id percent-encoded, as any URL fragment can be.
+    if (!node && id.indexOf('%') >= 0) node = root.querySelector('[id="' + cssEscape(samePath(id)) + '"]');
+    return node;
+  }
+
+  /**
+   * The element an href points at, if it is in the DOM yet.
+   *
+   * The chapter first, by its exact path, and then the id inside it. Ids are
+   * unique within one file of a book, not across the book: many books call the
+   * first footnote of every chapter "fn1". Searching the whole document for the
+   * id opened whichever chapter used it first, and matching paths by partial
+   * text sent notes.xhtml to endnotes.xhtml (AUDIT7 R3).
+   *
+   * A chapter that has the wrong id, or lacks the right one, opens at its start:
+   * the book named that chapter, and anywhere else would be a guess.
+   */
   function findHrefTarget(href) {
     var hash = href.indexOf('#');
     var path = hash >= 0 ? href.slice(0, hash) : href;
-    var frag = hash >= 0 ? href.slice(hash + 1) : null;
+    var frag = hash >= 0 ? href.slice(hash + 1) : '';
 
-    var node = null;
-    if (frag) node = el.querySelector('[id="' + cssEscape(frag) + '"]');
-    if (!node && path) {
-      // Chapters carry their source path, so a fragment-less link still lands.
-      var chapters = el.querySelectorAll('.sr-chapter');
-      for (var i = 0; i < chapters.length; i++) {
-        var src = chapters[i].getAttribute('data-src') || '';
-        if (src === path || src.indexOf(path) >= 0 || path.indexOf(src) >= 0) {
-          node = chapters[i];
-          break;
-        }
-      }
+    // Everything but an EPUB is one file, whose links name no path.
+    if (!path) return frag ? byId(el, frag) : null;
+
+    var wanted = samePath(path);
+    var chapters = el.querySelectorAll('.sr-chapter');
+    for (var i = 0; i < chapters.length; i++) {
+      if (samePath(chapters[i].getAttribute('data-src') || '') !== wanted) continue;
+      return (frag && byId(chapters[i], frag)) || chapters[i];
     }
-    return node;
+    return null;
   }
 
   function seekToHref(href) {
@@ -717,19 +765,23 @@
      * With progressive delivery a chapter link can name content still in
      * flight, so remember it and let appendChunk retry rather than dropping the
      * tap. Before streaming this branch was unreachable, which is why it simply
-     * returned.
+     * returned. Once everything has arrived it is a target that does not exist,
+     * and waiting for it would hold the reading position for good.
      */
     if (!node) {
+      if (streamingDone) return;
+      dropRestore();
       pendingHref = href;
       return;
     }
 
     // Satisfied: drop any competing restore so the two cannot fight over the
     // scroll position as later batches land.
-    pendingHref = null;
-    pendingScroll = 0;
+    dropRestore();
 
-    window.scrollTo(0, node.offsetTop);
+    // Not offsetTop, which counts from the nearest table cell or positioned box:
+    // a note inside a table scrolled to the top of the book.
+    window.scrollTo(0, node.getBoundingClientRect().top + window.scrollY);
     reportPosition(true);
   }
 
@@ -933,6 +985,7 @@
 
     // Centred rather than scrolled to the top edge: a match at the very top of
     // the viewport reads as cut off, and gives no context above it.
+    dropRestore();
     var top = mark.getBoundingClientRect().top + window.scrollY;
     window.scrollTo(0, Math.max(0, top - window.innerHeight * 0.4));
 
@@ -1033,6 +1086,12 @@
     if (typeof offset !== 'number' || offset < 0) return false;
     if (textIndexStale) buildTextIndex();
     if (!textNodes.length) return false;
+
+    // nodeAt answers with the last node for anything past the end, which is
+    // right for a finished document and wrong for one still arriving: it sent
+    // every deep place in a long book to the end of its first sections and
+    // called that a success (AUDIT7 R1).
+    if (!streamingDone && offset >= textAll.length) return false;
 
     var pos = nodeAt(offset);
     if (!pos) return false;
@@ -1448,6 +1507,9 @@
       } else {
         el.innerHTML = sanitize(payload.content);
       }
+      // Before measuring: each picture's space is part of the layout.
+      resetPictures(payload.lazyPictures === true);
+      collectPictures();
 
       // A new document starts unfitted, with the hint not yet shown.
       el.classList.remove('sr-fit');
@@ -1462,12 +1524,13 @@
       var pending = imgs.length;
       for (var i = 0; i < imgs.length; i++) {
         if (imgs[i].complete) { pending--; continue; }
+        // Once each: a picture that loads later replaces a blank of its own size.
         imgs[i].addEventListener('load', function () {
-          if (--pending <= 0) { measure(); reportPosition(true); }
-        });
+          if (--pending === 0) { measure(); reportPosition(true); }
+        }, { once: true });
         imgs[i].addEventListener('error', function () {
-          if (--pending <= 0) { measure(); reportPosition(true); }
-        });
+          if (--pending === 0) { measure(); reportPosition(true); }
+        }, { once: true });
       }
 
       /*
@@ -1485,10 +1548,9 @@
        * thing after a rotation or a font change. scrollY remains the fallback:
        * a document with no usable text nodes still has to restore somewhere.
        */
-      pendingAnchor = 0;
+      dropRestore();
       if (typeof payload.anchor === 'number' && payload.anchor > 0) {
         if (scrollToAnchor(payload.anchor)) {
-          pendingScroll = 0;
           reportPosition(true);
           /*
            * Ready, then return -- the early exit used to skip the ready at the
@@ -1506,30 +1568,32 @@
       }
 
       var target = payload.scroll || 0;
-      pendingScroll = 0;
       if (target > 0) {
+        // Parked from the start, so nothing is saved until it is reached.
+        pendingScroll = target;
         var tries = 0;
         (function settle() {
+          // Reached by a batch, or the reader went somewhere else.
+          if (pendingScroll !== target) return;
           window.scrollTo(0, target);
-          if (Math.abs(window.scrollY - target) <= 2) {
-            /*
-             * Layout grew while this loop ran — that is what it was waiting
-             * for — so the cached scroll range measured before it is short.
-             * Refreshing it here keeps the first reported percentage honest;
-             * without it a restored position reads as further through the
-             * document than it is, until the next resize or append.
-             */
-            measure();
-            reportPosition(true);
+          var there = Math.abs(window.scrollY - target) <= 2;
+          if (!there && ++tries < 12) {
+            requestAnimationFrame(settle);
             return;
           }
-          if (++tries < 12) {
-            requestAnimationFrame(settle);
-          } else if (payload.streaming) {
-            // Out of tries and still short: the content is not here yet rather
-            // than the layout being unsettled.
-            pendingScroll = target;
-          }
+          // Out of tries and still short with more to come: the content is not
+          // here yet rather than the layout being unsettled. Left parked.
+          if (!there && !streamingDone) return;
+          pendingScroll = 0;
+          /*
+           * Layout grew while this loop ran — that is what it was waiting
+           * for — so the cached scroll range measured before it is short.
+           * Refreshing it here keeps the first reported percentage honest;
+           * without it a restored position reads as further through the
+           * document than it is, until the next resize or append.
+           */
+          measure();
+          reportPosition(true);
         })();
       }
 
@@ -1633,11 +1697,34 @@
        * that is on screen and readable for want of one batch (AUDIT4 B4).
        */
       post({ type: 'warn', message: 'batch decode failed: ' + String(e) });
+      if (isLast) finishStream();
     }
   };
 
+  /** The host has nothing more to send, and the last batch could not say so. */
+  window.__srEnd = function () { if (!streamingDone) finishStream(); };
+
+  /**
+   * Everything there is has arrived: settle whatever was still waiting for it.
+   *
+   * A place past the end now means the document is shorter than it was, so the
+   * nearest there is will do, and a chapter that never came does not exist.
+   */
+  function finishStream() {
+    streamingDone = true;
+    if (!(pendingAnchor > 0 && scrollToAnchor(pendingAnchor)) && pendingScroll > 0) {
+      window.scrollTo(0, pendingScroll);
+    }
+    dropRestore();
+    reportPosition(true);
+    post({ type: 'complete' });
+  }
+
   function appendChunk(html, isLast) {
-    if (!html) return;
+    if (!html) {
+      if (isLast) finishStream();
+      return;
+    }
 
     /*
      * Parsed into a fragment rather than concatenated onto innerHTML.
@@ -1654,6 +1741,8 @@
      * load-bearing" rule held only for the first three chapters.
      */
     el.insertAdjacentHTML('beforeend', sanitize(html));
+    collectPictures();
+    planSoon();
 
     /*
      * New text means the flat search index no longer describes the document.
@@ -1699,11 +1788,8 @@
       }
     }
 
-    reportPosition(true);
-    if (isLast) {
-      streamingDone = true;
-      post({ type: 'complete' });
-    }
+    if (isLast) finishStream();
+    else reportPosition(true);
   }
 
   /**
@@ -1723,14 +1809,24 @@
    */
   var blobUrls = [];
 
-  function attachImage(token, mime, data) {
-    if (!token || !data) return;
-    try {
-      var binary = atob(data);
-      var bytes = new Uint8Array(binary.length);
-      for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  function blobUrl(mime, data) {
+    var binary = atob(data);
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return URL.createObjectURL(new Blob([bytes], { type: mime || 'image/jpeg' }));
+  }
 
-      var url = URL.createObjectURL(new Blob([bytes], { type: mime || 'image/jpeg' }));
+  /** An SVG image takes href (SVG 2, which every Android WebView in support reads). */
+  function isSvgImage(node) {
+    return String(node.tagName).toLowerCase() === 'image';
+  }
+
+  function attachImage(token, mime, data) {
+    if (!token) return;
+    if (pictures[token]) { attachPicture(pictures[token], mime, data); return; }
+    if (!data) return;
+    try {
+      var url = blobUrl(mime, data);
       // Tracked so they can be released; a blob: URL is a live reference and
       // the browser will not reclaim its bytes while one exists.
       blobUrls.push(url);
@@ -1739,13 +1835,8 @@
       // illustration is one entry delivered once.
       var targets = el.querySelectorAll('[data-sr-img="' + cssEscape(token) + '"]');
       for (var t = 0; t < targets.length; t++) {
-        if (String(targets[t].tagName).toLowerCase() === 'image') {
-          // An SVG image -- an EPUB cover, usually. It has no src; it takes
-          // href (SVG 2, which every Android WebView in support reads).
-          targets[t].setAttribute('href', url);
-        } else {
-          targets[t].src = url;
-        }
+        if (isSvgImage(targets[t])) targets[t].setAttribute('href', url);
+        else targets[t].src = url;
         // Re-measure once it decodes: an image changes layout, which moves
         // every page anchor below it.
         targets[t].addEventListener('load', onImageSettled);
@@ -1757,6 +1848,200 @@
       post({ type: 'warn', message: 'image: ' + String(e) });
     }
   }
+
+  /* ==================== pictures around the reader ====================
+   *
+   * An EPUB or a comic loads its pictures as the reader comes near them, and
+   * lets the furthest go when it holds too many (AUDIT7 R2, R5). They used to
+   * all be loaded, so there had to be a limit on all of them, and past it a
+   * book's pictures were missing and a comic would not open.
+   *
+   * The page decides and the host fetches. planPictures walks outward from the
+   * picture at the top of the screen, further ahead than behind, and keeps as
+   * many as fit in HOLD_BYTES. What it lacks it asks for, nearest first; what it
+   * has beyond them it drops. A book whose pictures all fit ends up with all of
+   * them, exactly as before.
+   *
+   * A picture that is not loaded still takes its real space: a blank drawing of
+   * the same size stands in for it, from the size in the markup or the one it
+   * had when it was here. So nothing moves as pictures come and go.
+   */
+
+  /** Compressed bytes held at once. The browser decodes only what is near the screen. */
+  var HOLD_BYTES = 48000000;
+  /** Pictures asked for at once: one on its way and the next few. */
+  var ASK_AHEAD = 4;
+
+  /** By token: { token, bytes, nodes, url, failed }. Empty unless the host fetches on request. */
+  var pictures = {};
+  /** Every place a picture appears, in document order. */
+  var places = [];
+  var lazyPictures = false;
+  /** The last list asked for, so the same one is not sent twice. */
+  var asked = '';
+
+  function resetPictures(lazy) {
+    for (var token in pictures) if (pictures[token].url) URL.revokeObjectURL(pictures[token].url);
+    pictures = {};
+    places = [];
+    asked = '';
+    lazyPictures = lazy;
+  }
+
+  /** Finds the pictures in the page, keeping what is known about those already here. */
+  function collectPictures() {
+    if (!lazyPictures) return;
+    places = [];
+    var nodes = el.querySelectorAll('[data-sr-img]');
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      var token = node.getAttribute('data-sr-img');
+      var p = pictures[token];
+      if (!p) p = pictures[token] = { token: token, bytes: Number(node.getAttribute('data-sr-len')) || 0, nodes: [], url: null, failed: false };
+      places.push({ node: node, picture: p });
+      if (p.nodes.indexOf(node) >= 0) continue;
+      p.nodes.push(node);
+      // A later chapter can use a picture that is already loaded.
+      if (p.url) showPicture(p, node);
+      else holdPlace(node, node.getAttribute('data-sr-size'));
+    }
+  }
+
+  /** Stands a blank of the picture's size in for it. SVG images have a size of their own. */
+  function holdPlace(node, size) {
+    if (isSvgImage(node)) { node.removeAttribute('href'); return; }
+    node.onload = node.onerror = null;
+    var m = /^(\d+)x(\d+)$/.exec(size || '');
+    if (!m) { node.removeAttribute('src'); return; }
+    /*
+     * The shape is said twice. The blank carries it for whatever the book's own
+     * stylesheet does with an image's size, but takes a moment to load, and a
+     * saved place is restored before that: so the element is told as well. The
+     * width goes again once the blank is there: left on, it would stretch a
+     * picture whose stylesheet gives only a height.
+     */
+    node.style.aspectRatio = 'auto ' + m[1] + ' / ' + m[2];
+    if (!node.getAttribute('width') && !node.getAttribute('height')) {
+      node.setAttribute('width', m[1]);
+      node.setAttribute('data-sr-held', '');
+      node.onload = function () { releaseWidth(node); };
+    }
+    node.src = 'data:image/svg+xml,' + encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="' + m[1] + '" height="' + m[2] + '"/>');
+  }
+
+  /** Takes back the width holdPlace lent. */
+  function releaseWidth(node) {
+    node.onload = null;
+    if (!node.hasAttribute('data-sr-held')) return;
+    node.removeAttribute('data-sr-held');
+    node.removeAttribute('width');
+  }
+
+  function showPicture(p, node) {
+    if (isSvgImage(node)) { node.setAttribute('href', p.url); return; }
+    releaseWidth(node);
+    node.onerror = function () { failPicture(p); planPictures(); };
+    // Only a picture whose size was not known moves anything when it arrives.
+    node.onload = node.getAttribute('data-sr-size') ? null : function () {
+      node.onload = null;
+      if (node.naturalWidth) node.setAttribute('data-sr-size', node.naturalWidth + 'x' + node.naturalHeight);
+      onImageSettled();
+    };
+    node.src = p.url;
+  }
+
+  /** The host's answer for one picture: its bytes, or none if it could not be read. */
+  function attachPicture(p, mime, data) {
+    // Asked for twice while the first was on its way.
+    if (p.url || p.failed) return;
+    try {
+      if (!data) throw new Error('unreadable');
+      p.url = blobUrl(mime, data);
+      for (var i = 0; i < p.nodes.length; i++) showPicture(p, p.nodes[i]);
+    } catch (e) {
+      failPicture(p);
+    }
+    planPictures();
+  }
+
+  /** Says a picture is missing, where it would have been. */
+  function failPicture(p) {
+    if (p.url) URL.revokeObjectURL(p.url);
+    p.url = null;
+    p.failed = true;
+    for (var i = 0; i < places.length; i++) {
+      var node = places[i].node;
+      if (places[i].picture !== p || isSvgImage(node) || !node.parentNode) continue;
+      var note = document.createElement('span');
+      note.className = 'sr-missing';
+      note.textContent = 'This picture could not be shown';
+      node.parentNode.replaceChild(note, node);
+      places[i].node = note;
+    }
+    onImageSettled();
+  }
+
+  function dropPicture(p) {
+    URL.revokeObjectURL(p.url);
+    p.url = null;
+    for (var i = 0; i < p.nodes.length; i++) holdPlace(p.nodes[i], p.nodes[i].getAttribute('data-sr-size'));
+  }
+
+  /** The first place at or below the top of the screen. Places are in page order. */
+  function placeAtTop() {
+    var low = 0, high = places.length - 1;
+    while (low < high) {
+      var mid = (low + high) >> 1;
+      if (places[mid].node.getBoundingClientRect().bottom > 0) high = mid;
+      else low = mid + 1;
+    }
+    return low;
+  }
+
+  function planPictures() {
+    if (!lazyPictures || !places.length) return;
+    var top = placeAtTop();
+    var ahead = top, behind = top - 1;
+    var keep = {};
+    var want = [];
+    var held = 0;
+    var full = false;
+    for (var step = 0; !full && (ahead < places.length || behind >= 0); step++) {
+      // Two ahead for each one behind, until one side runs out.
+      var forward = behind < 0 || (step % 3 !== 2 && ahead < places.length);
+      var p = places[forward ? ahead++ : behind--].picture;
+      if (keep[p.token] || p.failed) continue;
+      full = held + p.bytes > HOLD_BYTES;
+      if (full) break;
+      held += p.bytes;
+      keep[p.token] = true;
+      if (!p.url && want.length < ASK_AHEAD) want.push(p.token);
+    }
+
+    // Only when something had to be left out: until then everything is kept.
+    if (full) for (var token in pictures) if (pictures[token].url && !keep[token]) dropPicture(pictures[token]);
+
+    var list = want.join();
+    if (list && list !== asked) post({ type: 'wantImages', tokens: want });
+    asked = list;
+  }
+
+  /** Follows the reader, a few times a second at most: each look reads layout. */
+  var planTimer = null;
+  function planSoon() {
+    if (!lazyPictures || planTimer) return;
+    planTimer = setTimeout(function () {
+      planTimer = null;
+      planPictures();
+    }, 150);
+  }
+
+  /** The host is ready to fetch: this page has just been shown, or shown again. */
+  window.__srPictures = function () {
+    asked = '';
+    planPictures();
+  };
 
   /*
    * Coalesced re-measure.
@@ -1781,6 +2066,7 @@
   window.addEventListener('pagehide', function () {
     for (var i = 0; i < blobUrls.length; i++) URL.revokeObjectURL(blobUrls[i]);
     blobUrls = [];
+    resetPictures(false);
   });
 
   /*

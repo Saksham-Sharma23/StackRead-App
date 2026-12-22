@@ -114,10 +114,8 @@ test('CBT: a tar of pages lists in natural order, long names included', () => {
 test('CBT: a zip is not mistaken for a tar, and a tar runs through the comic path', () => {
   assert.equal(isTar(zipSync({ 'a.png': strToU8('x') })), false)
   assert.equal(isTar(new Uint8Array(100)), false)
-  const prepare = source('renderers/webview/prepare.ts')
-  assert.match(prepare, /if \(isTar\(held\)\) return comicFromArchive\(tarArchive\(held\)\)/)
-  // Copied out: a view would carry the whole tar across each worklet crossing.
-  assert.match(prepare, /readTarEntry\(bytes, entry\)\.slice\(\)/)
+  // Opened from disk in openFromDisk.test.ts.
+  assert.match(source('renderers/webview/prepare.ts'), /isTar\(peekFile\(target, TAR_HEADER_BYTES\)\)\) return prepareComic\(tarArchive\(file\)\)/)
 })
 
 test('CBT: a header whose size runs past the end ends the listing', () => {

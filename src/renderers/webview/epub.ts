@@ -2,17 +2,20 @@ import { File } from 'expo-file-system'
 import { strFromU8 } from 'fflate'
 
 import { LIBRARY_DIR } from '../../storage/paths'
+import { storedFile } from '../../storage/storedFile'
 import { normalizeBookCss } from './bookCss'
 import { mimeForImage } from './bytes'
 // Images are registered as raw bytes here and encoded once, lazily, when the
 // renderer streams them — so no base64 work happens during parsing any more.
-import { openArchive, toBase64OffThread, type ArchiveHandle, type OffloadLane } from './offload'
+import { openStoredArchive, toBase64OffThread, type ArchiveHandle, type OffloadLane } from './offload'
+import { pictureAttributes } from './pictures'
 // `resolvePath` lives with the font code so both resolve hrefs one way.
 import { ENCRYPTION_PATH, chooseFonts, encryptedPaths, fontMime, inlineFontUrls, resolvePath } from './bookFonts'
 import { drmProtection } from './zipProbe'
 import { bodyClassOf, parseViewport, svgSizeOf, viewportOf } from './fixedLayout'
-import { now, type PrepareTrace } from '../../ui/perf'
+import type { PrepareTrace } from '../../ui/perf'
 import { parseXml, asArray, attr, child, textOfNode } from './xml'
+import { bodyOf, startTags } from './markup'
 import { sanitizeHtml } from './sanitize'
 import {
   CHARS_PER_PAGE,
@@ -43,29 +46,13 @@ import {
  * when a book declares nothing do we fall back to a character-count estimate.
  */
 
-const MAX_INLINE_IMAGE_BYTES = 2_000_000
-
 /**
- * Total budget for images carried with one book.
- *
- * The per-image cap alone is not enough: a book of sixty 1.5MB illustrations
- * passes every individual check and still adds up to ~90MB, which is what
- * exhausts memory on a real device.
- *
- * Past the budget, images are dropped rather than the book failing to open —
- * text is what a reader is there for, and a partly-illustrated book is far
- * better than a hang.
- *
- * **This is now a budget on raw bytes, not on base64.** Images used to be
- * embedded in the HTML as `data:` URIs, which cost ~4/3 of the bytes as a
- * string, held in the prepared-document cache, concatenated into one giant
- * document, and then duplicated again on the far side of the bridge — roughly
- * three times the underlying size. They are now delivered separately and turned
- * into `blob:` URLs inside the viewer (see `streamImages` in
- * `WebViewRenderer`), so the browser holds them as binary and decodes them
- * lazily, and the HTML string stays proportional to the *text*.
+ * Largest picture shown, as for a comic's page: past this, decoding one could
+ * take the page down. It was 2 MB, with 24 MB for the whole book, because every
+ * picture was loaded with the book. They load around the reader now
+ * (`Prepared.fetchImages`), so how many there are no longer matters.
  */
-const MAX_TOTAL_INLINE_BYTES = 24_000_000
+const MAX_IMAGE_BYTES = 10_000_000
 
 /**
  * Spine items decompressed for the first paint.
@@ -129,22 +116,8 @@ export interface EpubResult {
    * delivery.
    */
   loadRest?: () => Promise<{ rest: string[]; totalPages: number }>
-  /**
-   * Images the markup references, **as paths rather than bytes**.
-   *
-   * Keeping them out of the HTML is what stops a heavily illustrated book
-   * becoming one enormous string; keeping the *bytes* out of here as well is
-   * what stops it becoming 24MB sitting in the prepared-document cache — three
-   * of which the pinned window can hold at once.
-   *
-   * `loadImages` fetches them, once, when the reader streams them in. So a book
-   * closed after two pages never decompresses an illustration it did not reach
-   * — which the delivery code has always claimed and could not previously
-   * deliver, because parsing had already paid for every one of them.
-   */
-  images: EpubImageRef[]
-  /** Decompresses the registered images. Absent when the book has none. */
-  loadImages?: () => Promise<EpubImage[]>
+  /** Fetches pictures by token. Absent when the book has none. See `Prepared.fetchImages`. */
+  fetchImages?: (tokens: string[]) => Promise<EpubImage[]>
   /** Archive bytes the thunks keep alive on the JS side. See `Prepared.retainedBytes`. */
   retainedBytes: number
 }
@@ -155,34 +128,11 @@ export interface EpubImage {
   bytes: Uint8Array
 }
 
-/**
- * An image the markup references, **without its bytes**.
- *
- * Registered during parsing from the size in the ZIP central directory, so the
- * budgets below can be enforced with nothing decompressed. `loadImages`
- * fetches the bytes later, once the reader is actually looking at the book.
- */
-export interface EpubImageRef {
-  token: string
-  mime: string
-  /** Path inside the archive. */
-  path: string
-}
-
 function textOf(zip: Record<string, Uint8Array>, path: string): string | null {
   const entry = zip[path]
   return entry ? strFromU8(entry) : null
 }
 
-
-/** `chapter3.xhtml#page_42` → `{ path, fragment }`, resolved against the OPF. */
-function splitHref(base: string, href: string): { path: string; fragment: string | null } {
-  const hash = href.indexOf('#')
-  return {
-    path: resolvePath(base, hash >= 0 ? href.slice(0, hash) : href),
-    fragment: hash >= 0 ? href.slice(hash + 1) : null,
-  }
-}
 
 export async function loadEpubAsHtml(
   storedName: string,
@@ -191,37 +141,18 @@ export async function loadEpubAsHtml(
   /**
    * Optional timing sink, threaded from `prepareFile`.
    *
-   * EPUB is the one format that reads its own bytes rather than being handed
-   * them, so the `read` segment has to be recorded here — `prepareFile` never
-   * sees the file for this branch.
+   * EPUB is the one format that opens its own file rather than being handed its
+   * bytes, so `prepareFile` never sees the reads for this branch.
    */
   trace?: PrepareTrace,
 ): Promise<EpubResult> {
   const source = new File(LIBRARY_DIR, storedName)
 
   /*
-   * Reads the book off disk.
-   *
-   * A function rather than bytes, and that is the point of A2
-   * ([AUDIT4](../../../docs/history/AUDIT4.md)). The archive is handed to the worker once
-   * and parked there, and `loadRest` / `loadImages` below hold the *handle* —
-   * so a cached book no longer keeps its whole file alive on the JS side. If
-   * the worker has evicted the archive by the time they run, the handle calls
-   * this again. Only the first read is a real part of opening the book, so
-   * only it is timed.
+   * Read from disk by its index: the text and pictures come out as they are
+   * wanted, and the book is never in memory whole (AUDIT7 R5).
    */
-  let firstRead = true
-  const load = async (): Promise<Uint8Array> => {
-    const started = now()
-    const bytes = await source.bytes()
-    if (firstRead) {
-      firstRead = false
-      trace?.read(now() - started)
-    }
-    return bytes
-  }
-
-  const archive = await openArchive(load, lane, trace)
+  const archive = await openStoredArchive(storedFile(source), lane, trace)
   try {
     return await buildBook(archive, lane, trace)
   } catch (err) {
@@ -258,6 +189,23 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
    */
   const sizeOf = new Map<string, number>()
   for (const entry of archive.entries) sizeOf.set(entry.name, entry.originalSize)
+
+  /**
+   * The archive path an href names, from the file it is written in.
+   *
+   * Hrefs are URLs and may be percent-encoded; archive names are not. Compared
+   * as written, a chapter called `Part%201.xhtml` in the manifest was not found,
+   * and nor were its pictures.
+   */
+  const entryPath = (from: string, href: string): string => {
+    const path = resolvePath(from, href)
+    if (sizeOf.has(path) || !path.includes('%')) return path
+    try {
+      return decodeURIComponent(path)
+    } catch {
+      return path
+    }
+  }
 
   // The container names the OPF, and the OPF names everything else — so the
   // first read has to be these two before the rest can even be identified.
@@ -379,23 +327,21 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
   const firstSpine = spine.slice(0, FIRST_PAINT_SPINE_ITEMS)
 
   const wanted = new Set<string>()
-  if (navItem) wanted.add(resolvePath(opfPath, navItem.href))
-  if (ncxItemEarly) wanted.add(resolvePath(opfPath, ncxItemEarly.href))
+  if (navItem) wanted.add(entryPath(opfPath, navItem.href))
+  if (ncxItemEarly) wanted.add(entryPath(opfPath, ncxItemEarly.href))
   for (const item of manifest.values()) {
-    if (/text\/css/i.test(item.type)) wanted.add(resolvePath(opfPath, item.href))
+    if (/text\/css/i.test(item.type)) wanted.add(entryPath(opfPath, item.href))
     /*
      * Images are deliberately **not** fetched here.
      *
      * An earlier note claimed they had to be, because `registerImage` "resolves
      * an <img> against the decompressed slice". It does not: it reads `sizeOf`,
      * the central-directory listing, and never looks at a slice. Fetching them
-     * here decompressed every illustration in the book — with no budget, since
-     * `MAX_TOTAL_INLINE_BYTES` applies only at registration — and copied it all
-     * back across the worklet boundary, only for `loadImages` to decompress the
-     * budgeted subset again after the first paint ([AUDIT4 A3](../../../docs/history/AUDIT4.md)).
+     * here decompressed every illustration in the book before its first page
+     * ([AUDIT4 A3](../../../docs/history/AUDIT4.md)). `fetchImages` reads each when the page asks.
      */
   }
-  for (const href of firstSpine) wanted.add(resolvePath(opfPath, href))
+  for (const href of firstSpine) wanted.add(entryPath(opfPath, href))
 
   // The book's own typefaces, in this same pass: the stylesheet that names
   // them is needed for the first paint, so its fonts are too.
@@ -406,18 +352,31 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
 
   // ---- navigation: page numbers and chapter list ----------------------------
 
+  /*
+   * Every link in the nav or the NCX, as the full path of the file it names.
+   *
+   * They are written relative to the file they are in, which is not always the
+   * folder the chapters are in, and a book can take its page list from one file
+   * and its chapters from the other. Left as written, the viewer could only
+   * match them to chapters by partial text (AUDIT7 R3).
+   */
+  const resolved = <T extends { href: string }>(from: string, links: T[]): T[] =>
+    links.map((link) => {
+      const href = unescapeUrl(link.href)
+      const hash = href.indexOf('#')
+      const file = hash < 0 ? href : href.slice(0, hash)
+      return { ...link, href: (file ? entryPath(from, file) : from) + (hash < 0 ? '' : href.slice(hash)) }
+    })
+
   let pageMarks: PageMark[] = []
   let toc: TocEntry[] = []
-  let navBase = opfPath
-
   // EPUB 3: the manifest item carrying properties="nav" (found above).
   if (navItem) {
-    const navPath = resolvePath(opfPath, navItem.href)
+    const navPath = entryPath(opfPath, navItem.href)
     const navDoc = textOf(zip, navPath)
     if (navDoc) {
-      navBase = navPath
-      pageMarks = parseNavPageList(navDoc)
-      toc = parseNavToc(navDoc)
+      pageMarks = resolved(navPath, parseNavPageList(navDoc))
+      toc = resolved(navPath, parseNavToc(navDoc))
     }
   }
 
@@ -426,14 +385,11 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
     const ncxId = attr(spineNode, 'toc')
     const ncxItem = ncxId ? manifest.get(ncxId) : [...manifest.values()].find((i) => /ncx/i.test(i.type))
     if (ncxItem) {
-      const ncxPath = resolvePath(opfPath, ncxItem.href)
+      const ncxPath = entryPath(opfPath, ncxItem.href)
       const ncx = textOf(zip, ncxPath)
       if (ncx) {
-        if (!pageMarks.length) {
-          pageMarks = parseNcxPageList(ncx)
-          navBase = ncxPath
-        }
-        if (!toc.length) toc = parseNcxToc(ncx)
+        if (!pageMarks.length) pageMarks = resolved(ncxPath, parseNcxPageList(ncx))
+        if (!toc.length) toc = resolved(ncxPath, parseNcxToc(ncx))
       }
     }
   }
@@ -442,7 +398,9 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
   // its anchors injected while it is being processed.
   const marksByChapter = new Map<string, { label: string; fragment: string | null }[]>()
   for (const mark of pageMarks) {
-    const { path, fragment } = splitHref(navBase, mark.href)
+    const hash = mark.href.indexOf('#')
+    const path = hash < 0 ? mark.href : mark.href.slice(0, hash)
+    const fragment = hash < 0 ? null : mark.href.slice(hash + 1)
     const list = marksByChapter.get(path) ?? []
     list.push({ label: mark.label, fragment })
     marksByChapter.set(path, list)
@@ -470,7 +428,7 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
   const cssParts: string[] = []
   for (const item of manifest.values()) {
     if (!/text\/css/i.test(item.type)) continue
-    const cssPath = resolvePath(opfPath, item.href)
+    const cssPath = entryPath(opfPath, item.href)
     const css = textOf(zip, cssPath)
     if (css) cssParts.push(inlineFontUrls(css, cssPath, fontUris))
   }
@@ -478,52 +436,32 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
   // ---- chapters -------------------------------------------------------------
 
   /**
-   * Images this book needs, keyed by the token written into its markup.
+   * Pictures this book needs, keyed by the token written into its markup.
    *
-   * Held as raw bytes rather than base64 `data:` URIs. The renderer streams
-   * these to the viewer after the document renders, and the viewer turns each
-   * into a `blob:` URL — so the bytes cross the bridge once, as binary, and the
-   * browser decodes them lazily instead of the app holding a ~4/3-sized string
-   * copy of every image on both sides.
-   */
-  /**
-   * Images this book needs, keyed by the token written into its markup.
-   *
-   * **Paths, not bytes.** The budgets below are enforced from the uncompressed
-   * sizes in the ZIP central directory, which phase 1 already has — so a book
-   * can be parsed, budgeted and rendered without a single illustration being
-   * decompressed or crossing the worklet boundary
-   * ([AUDIT2 §1.2](../../docs/history/AUDIT2.md)).
+   * **Paths, not bytes.** The size of each comes from the ZIP's directory, so a
+   * book is parsed and rendered without one picture being decompressed.
    */
   const images = new Map<string, { path: string; mime: string }>()
-  /** Token -> zip path, so a repeated image resolves to one entry. */
+  /** Zip path -> token, so a repeated image is one entry. */
   const tokenByPath = new Map<string, string>()
-  let inlinedBytes = 0
 
   /**
-   * Registers one image for later fetching, returning its token.
-   *
-   * No decompression and no bytes: the size comes from the central-directory
-   * listing, so both budgets are applied exactly as before while the image
-   * itself stays compressed in the archive until something asks for it.
-   *
-   * The budget accounting lives here, on the registration path, so two chapters
-   * referencing the same image charge it once.
+   * Registers one picture for later fetching. Returns the attributes that mark
+   * its place, 'large' for one too large to show, or null if the book does not
+   * have it.
    */
   const registerImage = (path: string): string | null => {
-    const existing = tokenByPath.get(path)
-    if (existing) return existing
-
     const size = sizeOf.get(path)
-    if (size === undefined || size > MAX_INLINE_IMAGE_BYTES) return null
+    if (size === undefined) return null
+    if (size > MAX_IMAGE_BYTES) return 'large'
 
-    if (inlinedBytes + size > MAX_TOTAL_INLINE_BYTES) return null
-    inlinedBytes += size
-
-    const token = `sr-img-${images.size}`
-    images.set(token, { path, mime: mimeForImage(path) })
-    tokenByPath.set(path, token)
-    return token
+    let token = tokenByPath.get(path)
+    if (!token) {
+      token = `sr-img-${images.size}`
+      images.set(token, { path, mime: mimeForImage(path) })
+      tokenByPath.set(path, token)
+    }
+    return pictureAttributes(archive, path, token, size)
   }
 
   const chapters: string[] = []
@@ -545,11 +483,11 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
     href: string,
     slice: Record<string, Uint8Array>,
   ): { html: string; chars: number } | null => {
-    const chapterPath = resolvePath(opfPath, href)
+    const chapterPath = entryPath(opfPath, href)
     const raw = textOf(slice, chapterPath)
     if (!raw) return null
 
-    let body = raw.match(/<body[^>]*>([\s\S]*?)<\/body>/i)?.[1] ?? raw
+    let body = bodyOf(raw) ?? raw
 
     /*
      * Sanitise before anything else touches the chapter.
@@ -563,8 +501,9 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
     body = sanitizeHtml(body)
 
     /*
-     * Rewrite image sources to tokens; drop ones we cannot resolve rather than
-     * leaving a broken icon.
+     * Rewrite image sources to tokens; drop ones the book does not have rather
+     * than leaving a broken icon. One that is too large says so in its place
+     * (AUDIT7 R2): it used to go without a word, and the reader could not tell.
      *
      * Runs after sanitising, so an <img> a hostile book tried to smuggle past
      * the sanitiser is already gone and is never registered.
@@ -581,10 +520,11 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
       if (!src) return ''
       if (/^(https?:|data:)/i.test(src)) return ''
 
-      const token = registerImage(resolvePath(chapterPath, src))
-      if (!token) return ''
+      const place = registerImage(entryPath(chapterPath, unescapeUrl(src)))
+      if (!place) return ''
+      if (place === 'large') return TOO_LARGE
 
-      return tag.replace(/\bsrc\s*=\s*["'][^"']+["']/i, `data-sr-img="${token}"`)
+      return tag.replace(/\bsrc\s*=\s*["'][^"']+["']/i, place)
     })
 
     /*
@@ -597,19 +537,23 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
      * blob: URL by the viewer exactly as an `<img>` is. A `data:` image is
      * already loadable and is left alone; a remote one is dropped.
      */
+    let tooLarge = false
     body = body.replace(/<image\b[^>]*>/gi, (tag) => {
       const href = tag.match(/\s(?:xlink:)?href\s*=\s*["']([^"']+)["']/i)?.[1]
       if (!href) return tag
       if (/^data:/i.test(href)) return tag
       if (/^https?:/i.test(href)) return ''
 
-      const token = registerImage(resolvePath(chapterPath, href))
-      if (!token) return ''
+      const place = registerImage(entryPath(chapterPath, unescapeUrl(href)))
+      if (place === 'large') tooLarge = true
+      if (!place || place === 'large') return ''
 
       return tag
         .replace(/\s(?:xlink:)?href\s*=\s*["'][^"']+["']/gi, '')
-        .replace(/^<image\b/i, `<image data-sr-img="${token}"`)
+        .replace(/^<image\b/i, `<image ${place}`)
     })
+    // A notice is text, which has no place inside a drawing.
+    if (tooLarge) body = TOO_LARGE + body
 
     body = injectPageAnchors(body, marksByChapter.get(chapterPath))
 
@@ -674,29 +618,13 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
   const restSpine = spine.slice(FIRST_PAINT_SPINE_ITEMS)
 
   /*
-   * When the archive can leave the worker.
-   *
-   * Phase 2 needs the archive, and it runs after the first paint — so it stays
-   * parked until each thunk this book returns has finished once, then is
-   * released. Set below, once `imageList` says whether there is an image thunk.
-   * A thunk that is never called (the reader left before the first paint)
-   * leaves the archive to the worker's own eviction, which keeps at most two.
-   */
-  let outstanding = 0
-  const settle = (): void => {
-    outstanding -= 1
-    if (outstanding === 0) archive.release()
-  }
-
-  /*
    * Phase 2 runs **at most once** per parse.
    *
    * The thunk lives in the cached `Prepared`, so every renderer mounted from
    * that cache drains it: a reopen, a remounted neighbour. It appends to the
    * shared `chapters` array, so running it twice delivered the rest of the book
-   * twice and doubled the page count ([AUDIT4 B2](../../../docs/history/AUDIT4.md)). It is
-   * also what decides when the archive is released, which only works if it
-   * finishes once. A failure clears the memo so a later mount can retry.
+   * twice and doubled the page count ([AUDIT4 B2](../../../docs/history/AUDIT4.md)). A
+   * failure clears the memo so a later mount can retry.
    */
   let restDone: Promise<{ rest: string[]; totalPages: number }> | null = null
 
@@ -704,7 +632,7 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
     if (!restDone) {
       restDone = assembleRest().then(
         (result) => {
-          settle()
+          archive.release()
           return result
         },
         (err: unknown) => {
@@ -730,7 +658,7 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
     let restChars = 0
 
     if (restSpine.length) {
-      const restPaths = restSpine.map((href) => resolvePath(opfPath, href))
+      const restPaths = restSpine.map((href) => entryPath(opfPath, href))
       const restZip = await archive.unzip(restPaths)
       for (const href of restSpine) {
         const built = assembleChapter(href, restZip)
@@ -774,108 +702,30 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
     }
   }
 
-  /** The images registered so far — by phase 1 only, at this point. */
-  const imageList: EpubImageRef[] = []
-  for (const [token, image] of images) {
-    imageList.push({ token, mime: image.mime, path: image.path })
-  }
-
   /*
-   * Whether there may be images to fetch, which is not the same as whether
-   * phase 1 found any.
-   *
-   * `imageList` is a snapshot taken before phase 2 runs, and phase 2's chapters
-   * register images of their own. Gating the image thunk on the snapshot meant
-   * a book whose illustrations start in chapter 4 had no image thunk at all,
-   * and one with images on both sides fetched only the first three chapters'
-   * ([AUDIT4 B3](../../../docs/history/AUDIT4.md)). Any image in the manifest, with chapters
-   * still to assemble, is reason enough to keep the thunk.
+   * Whether there may be pictures, which is not the same as whether phase 1 found
+   * any: phase 2's chapters register their own. A book whose illustrations start
+   * in chapter 4 once had no way to load them ([AUDIT4 B3](../../../docs/history/AUDIT4.md)).
    */
   const mayHaveImages =
-    imageList.length > 0 ||
-    (restSpine.length > 0 && [...manifest.values()].some((i) => /^image\//i.test(i.type)))
-
-  /**
-   * Fetches the registered images, in one targeted unzip.
-   *
-   * Called by the renderer when it starts streaming them, which is after the
-   * document is on screen — so an illustrated book opens at the same speed as a
-   * plain one, and one closed after two pages decompresses nothing at all.
-   *
-   * A single pass for every image rather than one per image: the archive's
-   * central directory is walked once either way, and forty separate crossings
-   * would cost far more than the one this makes.
-   */
-  const fetchImages = async (): Promise<EpubImage[]> => {
-    /*
-     * Phase 2 first, so its chapters' images are registered before the list is
-     * read. `loadRest` is memoised: when the renderer has already started it —
-     * it drains text first — this waits on the same run rather than starting a
-     * second. If it fails, the images phase 1 found still load.
-     */
-    if (restSpine.length) {
-      try {
-        await loadRest()
-      } catch {
-        // Phase 2 failed; deliver what was registered.
-      }
-    }
-
-    // Read live, not from the phase-1 snapshot.
-    const refs: EpubImageRef[] = []
-    for (const [token, image] of images) refs.push({ token, mime: image.mime, path: image.path })
-    if (!refs.length) return []
-
-    const slice = await archive.unzip(refs.map((i) => i.path))
-    const out: EpubImage[] = []
-    for (const ref of refs) {
-      const entry = slice[ref.path]
-      // An image the archive turns out not to contain simply does not arrive;
-      // its element stays empty, exactly as a failed decode already does.
-      if (entry) out.push({ token: ref.token, mime: ref.mime, bytes: entry })
-    }
-    return out
-  }
+    images.size > 0 || (restSpine.length > 0 && [...manifest.values()].some((i) => /^image\//i.test(i.type)))
 
   /*
-   * Deduplicated while in flight, but the result is **not** kept.
-   *
-   * Unlike `loadRest`'s batches, which become the cached book's text, these are
-   * up to `MAX_TOTAL_INLINE_BYTES` of decoded image bytes. Memoising them would
-   * hold every illustration in the cache for as long as it kept the entry,
-   * uncounted — the A4 leak in a new place. So two renderers asking at once
-   * share one fetch, and a later mount fetches again, through the handle, which
-   * re-parks the archive from disk if it has gone.
-   *
-   * The first success still settles, so the archive is released once both
-   * thunks have finished once.
+   * Reads `images` when called, not now, so it knows phase 2's as well. The
+   * viewer only asks for tokens it has seen in the text, which that phase wrote.
    */
-  let imagesInFlight: Promise<EpubImage[]> | null = null
-  let imagesSettled = false
-
-  const loadImages = (): Promise<EpubImage[]> => {
-    if (!imagesInFlight) {
-      imagesInFlight = fetchImages().then(
-        (result) => {
-          imagesInFlight = null
-          if (!imagesSettled) {
-            imagesSettled = true
-            settle()
-          }
-          return result
-        },
-        (err: unknown) => {
-          imagesInFlight = null
-          throw err
-        },
-      )
-    }
-    return imagesInFlight
+  const fetchImages = async (tokens: string[]): Promise<EpubImage[]> => {
+    const wanted = tokens.flatMap((token) => {
+      const image = images.get(token)
+      return image ? [{ token, ...image }] : []
+    })
+    const files = await archive.unzip(wanted.map((i) => i.path))
+    return wanted.flatMap(({ token, mime, path }) => (files[path] ? [{ token, mime, bytes: files[path] }] : []))
   }
 
-  outstanding = (restSpine.length ? 1 : 0) + (mayHaveImages ? 1 : 0)
-  // Nothing deferred: phase 1 was the whole book, so the worker can drop it now.
-  if (!outstanding) archive.release()
+  // Nothing deferred: phase 1 was the whole book.
+  const deferred = restSpine.length > 0 || mayHaveImages
+  if (!deferred) archive.release()
 
   /*
    * The two-tier page count, with the second tier now provisional.
@@ -891,7 +741,7 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
    * change it ([DETAIL.md §5.2](../../DETAIL.md)). `loadRest` replaces it with
    * the exact figure a moment later.
    */
-  const spinePaths = spine.map((href) => resolvePath(opfPath, href))
+  const spinePaths = spine.map((href) => entryPath(opfPath, href))
   // A fixed-layout book's pages are its spine items, exactly.
   const totalPages = fixedLayout
     ? spine.length
@@ -909,12 +759,10 @@ async function buildBook(archive: ArchiveHandle, lane: OffloadLane, trace?: Prep
     // Phase 1 delivers everything it assembled; the remainder arrives through
     // `loadRest`.
     rest: [],
-    images: imageList,
-    loadImages: mayHaveImages ? loadImages : undefined,
+    fetchImages: mayHaveImages ? fetchImages : undefined,
     loadRest: restSpine.length ? loadRest : undefined,
-    // Zero when parked on the worker. Read once, so it stays conservative after
-    // a release; `replacePrepared` re-measures once phase 2 has finished.
-    retainedBytes: outstanding ? archive.jsBytes : 0,
+    // Zero when the book is read from disk, which is nearly always.
+    retainedBytes: deferred ? archive.jsBytes : 0,
   }
 }
 
@@ -931,32 +779,37 @@ function injectPageAnchors(
 ): string {
   if (!marks?.length) return body
 
-  let out = body
-  for (const mark of marks) {
-    const marker = `<span class="sr-pb" data-page="${escapeAttr(mark.label)}"></span>`
-
-    if (!mark.fragment) {
-      // Whole-chapter target: the boundary is the start of the chapter.
-      out = marker + out
-      continue
-    }
-
-    // Place the marker immediately before the element carrying that id.
-    const idPattern = new RegExp(
-      `<[a-z][a-z0-9]*\\b[^>]*\\bid\\s*=\\s*["']${escapeRegex(mark.fragment)}["']`,
-      'i',
-    )
-    const at = out.search(idPattern)
-    if (at >= 0) out = out.slice(0, at) + marker + out.slice(at)
-    else out = marker + out
+  /*
+   * One pass over the tags, not one search per mark: a long chapter can hold a
+   * few hundred page marks, and each search started again from its first line.
+   */
+  const at = new Map<string, number>()
+  for (const { tag, at: start } of startTags(body, '[a-z][a-z0-9]*')) {
+    const id = /\sid\s*=\s*["']([^"']*)["']/i.exec(tag)?.[1]
+    if (id && !at.has(id)) at.set(id, start)
   }
-  return out
+
+  // A mark with no id, or one the chapter does not have, is the chapter's start.
+  let out = ''
+  let done = 0
+  const placed = marks
+    .map((mark) => ({ label: mark.label, at: (mark.fragment && at.get(mark.fragment)) || 0 }))
+    .sort((a, b) => a.at - b.at)
+  for (const mark of placed) {
+    out += body.slice(done, mark.at) + `<span class="sr-pb" data-page="${escapeAttr(mark.label)}"></span>`
+    done = mark.at
+  }
+  return out + body.slice(done)
+}
+
+/** Shown where a picture over `MAX_IMAGE_BYTES` would be. A span: it can be inside a paragraph. */
+const TOO_LARGE = '<span class="sr-missing">This picture is too large to show</span>'
+
+/** An `&` in a URL is written `&amp;` in HTML, and is a plain `&` in a file name. */
+function unescapeUrl(url: string): string {
+  return url.replace(/&amp;/g, '&')
 }
 
 function escapeAttr(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
-}
-
-function escapeRegex(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }

@@ -16,18 +16,16 @@ function source(path: string): string {
 
 /* ------------------------------------------------------------ A1 comics */
 
-test('A1: comic pages are streamed, not unzipped at open', () => {
+test('A1: comic pages are fetched as they are read, not unzipped at open', () => {
+  // Behaviour, on real comics: openFromDisk.test.ts and viewerPictures.test.ts.
   const prepare = source('renderers/webview/prepare.ts')
-  const comic = prepare.slice(prepare.indexOf('function comicFromArchive'), prepare.indexOf('ZIP -> a browsable listing'))
+  const comic = prepare.slice(prepare.indexOf('async function prepareComic'), prepare.indexOf('ZIP -> a browsable listing'))
 
-  assert.ok(comic.includes('streamImages,'), 'the comic hands back a page stream')
+  assert.ok(comic.includes('fetchImages,'), 'the comic hands back a way to fetch pages')
   assert.doesNotMatch(comic, /images:/, 'and no eager image list')
   assert.ok(comic.includes('totalPages: pages.length'), 'every page is counted, shown or not')
   assert.match(comic, /class="sr-missing">Page \$\{n \+ 1\} is too large to show/, 'a page that cannot load says so in its place')
   assert.doesNotMatch(comic, /MAX_INLINE_IMAGE_BYTES|MAX_TOTAL_IMAGE_BYTES/, 'the listing budgets no longer cut comics')
-
-  // The handle reloads from disk, so it must not close over bytes already read.
-  assert.doesNotMatch(prepare, /prepareComic\(await readBytes\(\)/)
 })
 
 test('A1: the renderer pumps a stream, and the cache never keeps one', () => {
@@ -53,7 +51,7 @@ test('A1: the viewer payload carries only what the viewer reads', () => {
   assert.equal([...renderer.matchAll(/\.\.\.viewerFields\(/g)].length, 2, 'both payloads are built field by field')
 
   const fields = renderer.slice(renderer.indexOf('function viewerFields'), renderer.indexOf('function readCached'))
-  for (const banned of ['images', 'rest', 'loadRest', 'loadImages', 'streamImages', 'imageRefs']) {
+  for (const banned of ['images', 'rest', 'loadRest', 'fetchImages', 'streamImages']) {
     assert.ok(!new RegExp(`\\b${banned}\\b:`).test(fields), `${banned} must not travel in the payload`)
   }
 })
@@ -83,7 +81,7 @@ test('A4: UTF-8 keeps its native fast path; other encodings are detected', () =>
     'the native UTF-8 decode is tried first',
   )
   assert.ok(read.includes('if (text !== null && !looksMisdecoded(text)) return'), 'and kept unless it shows a wrong guess')
-  assert.ok(read.includes('detectEncoding(bytes)'))
+  assert.match(read, /detectEncoding\(from \? bytes\.subarray\(from\) : bytes\)/)
   assert.ok(read.includes('chars: charCount(bytes, encoding)'), 'a viewer-decoded file is still counted in characters')
 
   const viewer = source('renderers/webview/viewerHtml.ts') + source('renderers/webview/viewer/viewer.js')
@@ -149,20 +147,20 @@ test('A7: the busy overlays take every touch, and back waits', () => {
   assert.doesNotMatch(overlay, /pointerEvents="none"/, 'the board under it must not be usable')
   assert.ok(overlay.includes('onStartShouldSetResponder={() => true}'))
   const board = source('screens/LibraryScreen.tsx')
-  const busyBlock = board.slice(board.indexOf('{(importing || busy) && bulk === null && ('))
-  assert.match(busyBlock.slice(0, 900), /<BusyOverlay theme=\{theme\} label=\{busy \?\? 'Importing…'\} \/>/)
+  assert.ok(board.includes('{work && <BusyOverlay theme={theme} label={work.label} onCancel={work.cancel} />}'))
   // The busy state and its back-button guard moved to useBoardTransfers.ts (AUDIT5 E5).
+  // Back cancels what can be cancelled, and never leaves the app (AUDIT7 B3).
   assert.ok(
-    /if \(!importing && busy === null\) return\s*\n\s*const sub = BackHandler\.addEventListener\('hardwareBackPress', \(\) => true\)/.test(
+    /if \(!working\) return\s*\n\s*const sub = BackHandler\.addEventListener\('hardwareBackPress', \(\) => \{\s*workRef\.current\?\.cancel\?\.\(\)\s*return true/.test(
       source('screens/useBoardTransfers.ts'),
     ),
-    'back is swallowed while the board is busy',
+    'back is taken while the board is busy',
   )
 
   const app = source('../App.tsx')
   const receiving = app.slice(app.indexOf('{receiving !== null && ('))
   assert.match(receiving.slice(0, 400), /<BusyOverlay theme=\{theme\} label=\{receiving\} \/>/)
-  assert.ok(app.includes('useIncomingFiles(loaded && !boardBusy, openReceived)'), 'files received mid-restore wait')
+  assert.ok(app.includes('useIncomingFiles(loaded && !boardBusy && !locked, openReceived)'), 'files received mid-restore wait')
 })
 
 /* ---------------------------------------------------------- A8 PDF links */

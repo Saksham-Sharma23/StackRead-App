@@ -29,6 +29,7 @@ in one row and swiping between them.
 - **Fast PDFs:** large PDFs open instantly at the last-read spot.
 - **Remembers your place** in every file.
 - **Backup and restore** the whole library as one `.zip`.
+- **App lock** with fingerprint, face or the phone's PIN (off by default).
 
 ## Formats
 

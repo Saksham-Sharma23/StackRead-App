@@ -1,0 +1,7 @@
+{
+  "name": "app-privacy",
+  "version": "1.0.0",
+  "description": "Keeps StackRead's screen out of the recent-apps list while the app lock is on",
+  "main": "src/index.ts",
+  "private": true
+}

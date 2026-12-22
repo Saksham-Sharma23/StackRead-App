@@ -203,13 +203,16 @@ test('measure() is what refreshes the cached range', () => {
 
 test('the settle loop re-measures once the layout it waited for has landed', () => {
   const js = viewerScript()
-  const settle = js.slice(js.indexOf('(function settle()'), js.indexOf('reportPosition(true);\n    }'))
+  const from = js.indexOf('(function settle()')
+  const settle = js.slice(from, js.indexOf('})();', from))
 
   // The loop exists because layout is still growing. The range measured before
   // it is therefore short, and a restored position would read as further
   // through the book than it is.
+  // Matched by order, not by the shape of the `if`: AUDIT7 R1 gave the loop one
+  // way out instead of two, and what matters is measure before report.
   assert.ok(
-    /Math\.abs\(window\.scrollY - target\) <= 2\)\s*\{[\s\S]*?measure\(\)/.test(settle),
+    /Math\.abs\(window\.scrollY - target\) <= 2[\s\S]*?measure\(\);\s*reportPosition\(true\)/.test(settle),
     'settling on a restored position must refresh the cached range',
   )
 })
@@ -554,16 +557,16 @@ test('the import handler does not depend on values that change on every mutation
   const deps = /const handleAddFiles = useCallback\(([\s\S]*?)\n  \)/.exec(screen)?.[1] ?? ''
   assert.ok(deps.length > 0, 'handleAddFiles must be a useCallback')
   assert.ok(
-    /\[addFiles\],\s*$/.test(deps.trimEnd()),
-    'handleAddFiles must depend only on the (stable) zustand action — groupCounts and importing belong in refs',
+    /\[addFiles, run\],\s*$/.test(deps.trimEnd()),
+    'handleAddFiles must depend only on stable functions — groupCounts and the work in progress belong in refs',
   )
   assert.ok(
     screen.includes('groupCountsRef.current[groupId]'),
     'the file count must be read through a ref at tap time, not captured as a dependency',
   )
   assert.ok(
-    screen.includes('if (importingRef.current) return'),
-    'the re-entrancy guard must read the ref, or `importing` becomes a dependency again',
+    /const run = useCallback\([\s\S]{0,200}if \(workRef\.current\) return[\s\S]*?\n  \}, \[\]\)/.test(screen),
+    'the re-entrancy guard must read the ref, or the work in progress becomes a dependency again',
   )
 })
 
@@ -1079,12 +1082,12 @@ test('the splash failsafe disarms once the library has loaded', () => {
   assert.ok(at > 0, 'the failsafe itself must remain — load() has no rejection path')
 
   const effectStart = app.lastIndexOf('useEffect(() => {', at)
-  const effectEnd = app.indexOf('}, [loaded])', at)
+  const effectEnd = app.indexOf('}, [ready])', at)
   assert.ok(effectStart >= 0 && effectEnd > effectStart, 'the failsafe must be an effect')
 
   const failsafe = app.slice(effectStart, effectEnd)
   assert.ok(
-    failsafe.includes('if (loaded) return'),
+    failsafe.includes('if (ready) return'),
     'the failsafe must disarm once loaded, or it fires a redundant second hideAsync',
   )
 })
@@ -1092,7 +1095,7 @@ test('the splash failsafe disarms once the library has loaded', () => {
 
 test('the disk cache declines documents whose content is still a thunk', () => {
   /*
-   * `loadRest` and `loadImages` are closures over the archive bytes, and
+   * `loadRest` and `fetchImages` are closures over the archive, and
    * `JSON.stringify` drops a function **silently**. A persisted entry carrying
    * either would come back as a book that renders its opening chapters and then
    * stops forever, with every illustration blank — and nothing about the write
@@ -1109,8 +1112,8 @@ test('the disk cache declines documents whose content is still a thunk', () => {
     'writePrepared must decline a document whose remainder has not been assembled',
   )
   assert.ok(
-    /if \(prepared\.loadImages\) return/.test(disk),
-    'writePrepared must decline a document whose images have not been fetched',
+    /if \(prepared\.fetchImages\) return/.test(disk),
+    'writePrepared must decline a document whose images are fetched on request',
   )
 })
 
@@ -1197,11 +1200,11 @@ test('only the active renderer persists a reading position', () => {
   )
 
   assert.ok(
-    /if \(activeRef\.current\) \{[\s\S]*?setScroll\(file\.id/.test(posBlock),
+    /if \(activeRef\.current && !msg\.held\) \{[\s\S]*?setScroll\(file\.id/.test(posBlock),
     'setScroll must be gated on the renderer being the active one',
   )
   assert.ok(
-    /if \(activeRef\.current\) \{[\s\S]*?setProgress\(file\.id/.test(posBlock),
+    /if \(activeRef\.current && !msg\.held\) \{[\s\S]*?setProgress\(file\.id/.test(posBlock),
     'setProgress must be gated on the renderer being the active one',
   )
   assert.ok(

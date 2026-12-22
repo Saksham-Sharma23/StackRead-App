@@ -115,7 +115,7 @@ test('C3: conflicts are checked before anything is copied, and live files are ne
   const commit = backup.slice(backup.indexOf('function commitStagedFiles'), backup.indexOf('function clearStaging'))
 
   const check = commit.indexOf('throw new Error(')
-  const copy = commit.indexOf('copySync(')
+  const copy = commit.indexOf('await item.copy(')
   assert.ok(check > 0 && copy > check, 'every conflict must be found before the first copy')
   assert.ok(/liveOwner !== undefined && liveOwner !== restored\.get\(item\.name\)/.test(commit))
   assert.ok(
@@ -127,10 +127,12 @@ test('C3: conflicts are checked before anything is copied, and live files are ne
 test('C3: the commit order is unpack, copy, then replaceLibrary; staging is always cleared', () => {
   const backup = source('storage/backup.ts')
   const restore = backup.slice(backup.indexOf('export async function importLibraryArchive'), backup.indexOf('async function unpackArchive'))
-  const unpack = restore.indexOf('await unpackArchive(archive)')
-  const copy = restore.indexOf('commitStagedFiles(library, written)')
+  const unpack = restore.indexOf('await unpackArchive(archive, confirmMissing, control)')
+  const copy = restore.indexOf('await commitStagedFiles(library, written, control)')
   const commit = restore.indexOf('replaceLibrary(library)')
   assert.ok(unpack > 0 && copy > unpack && commit > copy)
+  // Declining an incomplete backup leaves before any of it (AUDIT7 D3).
+  assert.ok(/if \(!restored\) return null/.test(restore.slice(unpack, copy)))
   assert.ok(/\} finally \{\s*\n\s*clearStaging\(\)/.test(restore))
 })
 
@@ -140,22 +142,20 @@ test('C4: export streams each file in chunks and waits for every write', () => {
   const backup = source('storage/backup.ts')
   const exp = backup.slice(backup.indexOf('export async function exportLibrary'), backup.indexOf('export interface ImportResult'))
 
-  assert.doesNotMatch(exp, /await source\.bytes\(\)|await thumb\.bytes\(\)/, 'no file may be read whole')
-  assert.ok(exp.includes('handle.readBytes(EXPORT_CHUNK_BYTES)'))
-  assert.ok(/writeChain = writeChain\.then\(\(\) => writer\.write\(chunk\)\)/.test(exp))
-  assert.doesNotMatch(exp, /void writer\.write/, 'writes must not be fire-and-forget')
-  assert.ok(
-    /entry\.push\(held, last\)\s*\n\s*await writeChain/.test(exp),
-    'each chunk must be on disk before the next is read',
-  )
+  assert.doesNotMatch(exp, /\.bytes\(\)/, 'no file may be read whole')
+  assert.ok(exp.includes('readBytes(EXPORT_CHUNK_BYTES)'))
+  // Written by `createZip` since AUDIT7 D5. Its writes are synchronous, so each
+  // chunk is on disk before the next is read; what it writes is in zipWriter.test.ts.
+  assert.ok(exp.includes('createZip('))
+  assert.doesNotMatch(exp, /getWriter|writableStream|void \w+\.write/, 'writes must not be fire-and-forget')
 })
 
 test('C4: export backs up the library as it is in memory', () => {
   const backup = source('storage/backup.ts')
-  assert.ok(/export async function exportLibrary\(current\?: Library\)/.test(backup))
+  assert.ok(/export async function exportLibrary\(current\?: Library, /.test(backup))
   assert.ok(/flushLibrarySave\(\)\s*\n\s*const library = await withPositions\(current \?\? \(await loadLibrary\(\)\)\)/.test(backup))
 
   // The import, backup and restore handlers live in useBoardTransfers.ts since AUDIT5 E5.
   const screen = source('screens/LibraryScreen.tsx') + source('screens/useBoardTransfers.ts')
-  assert.ok(screen.includes('exportLibrary(snapshotLibrary())'), 'the board must pass its in-memory library')
+  assert.ok(screen.includes('exportLibrary(snapshotLibrary(), control)'), 'the board must pass its in-memory library')
 })

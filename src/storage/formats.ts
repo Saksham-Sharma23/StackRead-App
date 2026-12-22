@@ -205,10 +205,9 @@ const FALLBACK: FormatSpec = {
  * reaches the *viewer*, which is a different question and comes too late to
  * prevent an OOM kill.
  *
- * The limits differ because the formats do. A ZIP or CBZ expands to more than
- * it occupies and is mostly already-compressed images, so its ceiling is the
- * highest. A spreadsheet becomes a DOM node per cell, which is the real
- * constraint rather than the bytes on disk. Plain text keeps the original 6MB.
+ * The limits differ because the formats do. A spreadsheet becomes a DOM node per
+ * cell, which is the real constraint rather than the bytes on disk. Plain text
+ * keeps the original 6MB.
  *
  * ## Why these are generous rather than tight
  *
@@ -216,8 +215,6 @@ const FALLBACK: FormatSpec = {
  * backstop against being killed by the OOM reaper — not a policy about what is
  * reasonable to read. Anything that fits should open.
  *
- * EPUB is here too, though it streams chapters: the whole archive is still
- * read into JS before a chapter is chosen ([AUDIT4 A1](../../docs/history/AUDIT4.md)).
  * Formats drawn by native views from disk (PDF, image) never load their bytes
  * into JS, so they have no entry.
  */
@@ -229,28 +226,14 @@ export const MAX_PREPARE_BYTES: Partial<Record<FileFormat, number>> = {
   xlsx: 40_000_000,
   csv: 40_000_000,
   /*
-   * 40MB: a ceiling the process survives. The archive is read whole into JS
-   * and copied across the worklet boundary ([AUDIT2 §1.2](../../docs/history/AUDIT2.md)),
-   * so a much larger file is killed before this check could help. A refusal
-   * the user can read beats an OOM kill they cannot. Raise it only after a
-   * device test shows headroom.
+   * Read from disk by their index, never whole (AUDIT7 R5): opening one costs
+   * its table of contents, and then a page or a chapter at a time. So these are
+   * not about memory, and only stop a file that is not a book at all. They were
+   * 40 MB and 100 MB, which refused most scanned comic volumes.
    */
-  comic: 40_000_000,
-  archive: 40_000_000,
-  /*
-   * 100MB, above comics because an EPUB is never unzipped whole.
-   *
-   * The archive is read once and parked on the worker; only first-paint
-   * chapters, then the rest of the text, then budgeted images
-   * (`MAX_TOTAL_INLINE_BYTES` in `epub.ts`) are ever decompressed. So the
-   * transient cost is roughly two copies of the file plus what is extracted,
-   * not the multiple of the file that a comic's full unzip costs. Most
-   * illustrated novels are well under 50MB; textbooks are what this stops.
-   *
-   * **Measured on no device yet.** Raise it after a release-build test of a
-   * large book shows headroom, not before.
-   */
-  epub: 100_000_000,
+  comic: 4_000_000_000,
+  archive: 4_000_000_000,
+  epub: 4_000_000_000,
   /*
    * AUDIT5 X3. Each is read whole into JS and converted there, so each is
    * bounded like the format it most resembles: FB2 carries its pictures as

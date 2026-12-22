@@ -1,10 +1,12 @@
-import { File } from 'expo-file-system'
+import { File, FileMode } from 'expo-file-system'
 
 import { LIBRARY_DIR } from './paths'
 import { MAX_PREPARE_BYTES } from './formats'
-import { openArchive, type ArchiveHandle } from '../renderers/webview/offload'
+import { openArchive, openStoredArchive, type ArchiveHandle } from '../renderers/webview/offload'
 import { findComicCover, findEpubCover, findFb2Cover, type CoverBytes } from './coverSelect'
-import { isTar, listTar, readTarEntry } from '../renderers/webview/tar'
+import { isTar, listTar, TAR_HEADER_BYTES } from '../renderers/webview/tar'
+import { peekFile, storedFile } from './storedFile'
+import { handleSource, readExactly } from './zipDirectory'
 
 export type { CoverBytes } from './coverSelect'
 export { extensionOfPath } from './coverSelect'
@@ -62,42 +64,23 @@ export async function extractCover(
    * may never open, and on the user lane they queued a book the user did open
    * behind them.
    */
-  let bytes: Uint8Array
-  try {
-    bytes = await file.bytes()
-  } catch {
-    return null
-  }
-
-  /*
-   * The formats that are not (only) zips (AUDIT5 X3). A CBT is a tar, read in
-   * place; an FB2 carries its cover as base64 in the book itself; a TIFF's
-   * cover is its first page, decoded.
-   */
-  try {
-    if (format === 'tiff') return await tiffCover(bytes)
-    if (format === 'mobi') return (await import('../renderers/webview/mobi')).mobiCover(bytes)
-    if (format === 'fb2' && !isZipBytes(bytes)) return findFb2Cover(latin1(bytes))
-    if (format === 'comic' && isTar(bytes)) {
-      const list = listTar(bytes)
-      const byName = new Map(list.map((e) => [e.name, e]))
-      const entries = list.map((e) => ({ name: e.name, originalSize: e.size }))
-      return await findComicCover(entries, async (names) => {
-        const out: Record<string, Uint8Array> = {}
-        for (const name of names) {
-          const entry = byName.get(name)
-          if (entry) out[name] = readTarEntry(bytes, entry).slice()
-        }
-        return out
-      })
-    }
-  } catch {
-    return null
-  }
-
   let archive: ArchiveHandle
   try {
-    archive = await openArchive(async () => bytes, 'prefetch')
+    if (format === 'comic' && isTar(peekFile(file, TAR_HEADER_BYTES))) return await tarCover(file)
+    if (format === 'epub' || format === 'comic') {
+      archive = await openStoredArchive(storedFile(file), 'prefetch')
+    } else {
+      /*
+       * The formats that are not (only) zips (AUDIT5 X3). An FB2 carries its
+       * cover as base64 in the book itself; a TIFF's cover is its first page,
+       * decoded.
+       */
+      const bytes = await file.bytes()
+      if (format === 'tiff') return await tiffCover(bytes)
+      if (format === 'mobi') return (await import('../renderers/webview/mobi')).mobiCover(bytes)
+      if (!isZipBytes(bytes)) return findFb2Cover(latin1(bytes))
+      archive = await openArchive(async () => bytes, 'prefetch')
+    }
   } catch {
     // A corrupt or non-zip file is not an error here — the card shows a badge.
     return null
@@ -132,6 +115,29 @@ export type CoverFormat = 'epub' | 'comic' | 'fb2' | 'tiff' | 'mobi'
  * its badge.
  */
 const MAX_TIFF_COVER_PIXELS = 4_000_000
+
+/** The first page of a CBT, from its place in the file. */
+async function tarCover(file: File): Promise<CoverBytes | null> {
+  const reader = file.open(FileMode.ReadOnly)
+  try {
+    const source = handleSource(reader, file.size)
+    const list = listTar(source)
+    const byName = new Map(list.map((e) => [e.name, e]))
+    return await findComicCover(
+      list.map((e) => ({ name: e.name, originalSize: e.size })),
+      async (names) => {
+        const out: Record<string, Uint8Array> = {}
+        for (const name of names) {
+          const entry = byName.get(name)
+          if (entry) out[name] = readExactly(source, entry.offset, entry.size)
+        }
+        return out
+      },
+    )
+  } finally {
+    reader.close()
+  }
+}
 
 async function tiffCover(bytes: Uint8Array): Promise<CoverBytes | null> {
   const { openTiff } = await import('../renderers/webview/tiff')

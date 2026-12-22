@@ -80,8 +80,12 @@ const MAX_ENTRY_BYTES = 12_000_000
  *
  * 4: fixed-layout EPUBs are shown page by page at their designed size
  * (AUDIT5 X3). A version-3 entry holds such a book reflowed, in `paper` mode.
+ *
+ * 5: CSV text is decoded before it is parsed, and a book's chapter links name
+ * their file by its full path (AUDIT7 R3, R4). A version-4 entry holds the
+ * garbled table, and links the viewer no longer guesses at.
  */
-const FORMAT_VERSION = 4
+const FORMAT_VERSION = 5
 
 interface Envelope {
   v: number
@@ -220,15 +224,14 @@ export function writePrepared(fileId: string, source: File, prepared: Prepared):
   if (prepared.loadRest) return
 
   /*
-   * Same for images that have only been referenced.
+   * Same for pictures that are fetched when the page asks.
    *
-   * `loadImages` is a closure over the archive bytes; serialised, the entry
-   * would come back with a list of tokens the markup expects and no way to ever
-   * fetch them, so every illustration would be permanently blank.
+   * `fetchImages` is a closure over the archive; serialised, the entry would
+   * come back with places for pictures and no way to ever fill them, so every
+   * illustration would be permanently blank. A TIFF's page stream is the same
+   * ([AUDIT5 A1](../../../AUDIT5.md)).
    */
-  if (prepared.loadImages) return
-
-  // A comic's page stream is a closure over the archive too ([AUDIT5 A1](../../../AUDIT5.md)).
+  if (prepared.fetchImages) return
   if (prepared.streamImages) return
 
   // Unlocked with a password: its HTML must not be readable at rest (AUDIT5).

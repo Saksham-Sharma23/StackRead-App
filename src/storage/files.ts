@@ -10,6 +10,7 @@ import { MAX_PREPARE_BYTES, extensionOf, formatBytes, formatOf, isKnownExtension
 import { storage, LAST_FULL_SAVE_KEY, LAST_PRUNE_KEY } from './mmkv'
 import { isOldEnoughToPrune } from './pruneGuard'
 import { canReceive, findExisting } from './incomingName'
+import { DISK_HEADROOM_BYTES, ImportCancelled, ImportLimitError, NO_SPACE, type ImportControl } from './bulkImportRules'
 import { LIBRARY_DIR, ensureLibraryDir, storedFile, thumbFile } from './paths'
 
 /**
@@ -44,6 +45,8 @@ export interface ImportChecks {
   existing: () => Iterable<FileEntry>
   /** Asked once, with every duplicate's name; true adds them anyway. */
   confirmDuplicates: (names: string[]) => Promise<boolean>
+  /** Cancel, and progress, once the files are picked. */
+  control: ImportControl
 }
 
 /**
@@ -70,7 +73,7 @@ export interface ImportChecks {
 export async function importFiles(
   groupId: string,
   startOrder: number,
-  checks?: ImportChecks,
+  checks: ImportChecks,
 ): Promise<ImportResult> {
   // Decided before picking: the picker's own option chooses which URI comes back.
   const nativeCopy = Incoming.isAvailable()
@@ -109,19 +112,41 @@ export async function importFiles(
     }
     return true
   })
-  if (checks) {
-    const existing = [...checks.existing()]
-    const repeated = assets.filter((a) => canReceive(a.name) && findExisting(existing, a.name, a.size ?? null))
-    if (repeated.length && !(await checks.confirmDuplicates(repeated.map((a) => a.name)))) {
-      for (const asset of repeated) {
-        duplicates.push(asset.name)
-        discardPickerCopy(asset.uri)
-      }
+  const existing = [...checks.existing()]
+  const repeated = assets.filter((a) => canReceive(a.name) && findExisting(existing, a.name, a.size ?? null))
+  /*
+   * The files themselves, never their names (AUDIT7 D10). Skipping by name also
+   * dropped a different `notes.pdf` picked together with the one already here.
+   */
+  const refused = new Set<(typeof assets)[number]>()
+  if (repeated.length && !(await checks.confirmDuplicates(repeated.map((a) => a.name)))) {
+    for (const asset of repeated) {
+      refused.add(asset)
+      duplicates.push(asset.name)
+      discardPickerCopy(asset.uri)
     }
   }
-  const accepted = assets.filter((a) => !duplicates.includes(a.name))
+  const accepted = assets.filter((a) => !refused.has(a))
 
-  for (const asset of accepted) {
+  // Room for all of them first, as for a folder or a ZIP: a full disk breaks the
+  // library's own writes.
+  const needed = accepted.reduce((sum, a) => sum + (canReceive(a.name) ? (a.size ?? 0) : 0), 0)
+  if (needed > Paths.availableDiskSpace - DISK_HEADROOM_BYTES) {
+    for (const asset of accepted) discardPickerCopy(asset.uri)
+    throw new ImportLimitError(NO_SPACE)
+  }
+
+  /** A cancel takes back everything this import copied, as a folder import does. */
+  const stopIfCancelled = () => {
+    if (!checks.control.cancelled) return
+    for (const entry of entries) deleteFromLibrary(entry)
+    for (const asset of accepted) discardPickerCopy(asset.uri)
+    throw new ImportCancelled()
+  }
+
+  for (const [i, asset] of accepted.entries()) {
+    stopIfCancelled()
+    checks.control.onProgress?.(i + 1, accepted.length)
     /*
      * Openable, not merely known ([AUDIT5 A14](../../AUDIT5.md)). TIFF is
      * listed in the format table, unsupported, so it passed a known-extension
@@ -157,6 +182,7 @@ export async function importFiles(
     }
   }
 
+  stopIfCancelled()
   return { entries, skipped, tooLarge, duplicates, cancelled: false }
 }
 

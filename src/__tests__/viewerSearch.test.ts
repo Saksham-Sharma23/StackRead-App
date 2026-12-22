@@ -117,6 +117,9 @@ function anchorHarness(paragraphs: string[]) {
     var NodeFilter = { SHOW_TEXT: 4 };
     var post = deps.post;
     var reportPosition = function () {};
+    // These documents are whole; readingPlace.test.ts covers arriving ones.
+    var streamingDone = true;
+    var dropRestore = function () {};
     ${src}
     return {
       buildTextIndex: buildTextIndex,
@@ -288,6 +291,9 @@ test('an anchor survives a layout change, which is the whole point', () => {
     var NodeFilter = { SHOW_TEXT: 4 };
     var post = function () {};
     var reportPosition = function () {};
+    // These documents are whole; readingPlace.test.ts covers arriving ones.
+    var streamingDone = true;
+    var dropRestore = function () {};
     ${src}
     return { anchorAtTop: anchorAtTop, scrollToAnchor: scrollToAnchor };
     `,

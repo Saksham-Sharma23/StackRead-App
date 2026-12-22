@@ -40,11 +40,13 @@
  * regression, whereas leaving it for the DOM pass is not.
  */
 
+import { removeComments, removeTags, replaceElements } from './markup.ts'
+
 /** Elements that can execute, navigate, or fetch. Removed with their content. */
-const VOID_OF_MEANING = /<(script|iframe|object|embed|applet|frame|frameset|noscript)\b[\s\S]*?<\/\1\s*>/gi
+const VOID_OF_MEANING = ['script', 'iframe', 'object', 'embed', 'applet', 'frame', 'frameset', 'noscript']
 
 /** The same tags when self-closed or unterminated, plus the empty ones. */
-const DANGLING = /<\/?(script|iframe|object|embed|applet|frame|frameset|noscript|base|meta|link)\b[^>]*>/gi
+const DANGLING = [...VOID_OF_MEANING, 'base', 'meta', 'link']
 
 /**
  * Attributes whose value is a URL, matched on the *local* name so `xlink:href`
@@ -164,14 +166,14 @@ export function sanitizeHtml(html: string): string {
 
   // Comments first: a handler hidden in a conditional comment is invisible to
   // the attribute passes but not to a browser's parser.
-  out = out.replace(/<!--[\s\S]*?-->/g, '')
+  out = removeComments(out)
 
-  out = out.replace(VOID_OF_MEANING, '')
-  out = out.replace(DANGLING, '')
+  out = replaceElements(out, VOID_OF_MEANING, () => '')
+  out = removeTags(out, DANGLING)
 
   // <style> elements: the viewer removes these too, but doing it here keeps the
   // two passes agreeing about what a document is allowed to contain.
-  out = out.replace(/<style\b[\s\S]*?<\/style\s*>/gi, '')
+  out = replaceElements(out, ['style'], () => '')
 
   // Attributes last, on what is left: handlers, inline styles, executable URLs.
   return rewriteStartTags(out)

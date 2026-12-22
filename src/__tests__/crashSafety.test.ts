@@ -107,17 +107,15 @@ test('A11: comics and archives are budgeted before anything is decompressed', ()
   const prepare = source('renderers/webview/prepare.ts')
 
   /*
-   * Comics no longer unzip their pages at open: a stream fetches them while
-   * they are delivered (AUDIT5 A1). The guard is the same: the limits are
-   * applied to declared sizes before anything is decompressed, and only
-   * pages that passed them are ever unzipped.
+   * A comic has no limit on the whole since AUDIT7 R5: its pages are fetched as
+   * the reader comes near them, and the page holds a bounded number at once
+   * (viewerPictures.test.ts). A single page is still checked by its declared
+   * size, and only pages that passed can be asked for.
    */
-  const comic = prepare.slice(prepare.indexOf('function comicFromArchive'), prepare.indexOf('ZIP -> a browsable listing'))
-  const limits = comic.indexOf('budget + size > MAX_COMIC_TOTAL_BYTES')
-  assert.ok(limits > 0, 'the comic has a total limit on declared sizes')
-  assert.ok(comic.includes('size > MAX_COMIC_PAGE_BYTES'), 'and a per-page one')
-  assert.ok(limits < comic.indexOf('archive.unzip('), 'the comic budget must be applied to declared sizes before the unzip')
-  assert.ok(/archive\.unzip\(batch\.map\(\(b\) => b\.path\)\)/.test(comic), 'only chosen pages are unzipped')
+  const comic = prepare.slice(prepare.indexOf('async function prepareComic'), prepare.indexOf('ZIP -> a browsable listing'))
+  const limit = comic.indexOf('size > MAX_COMIC_PAGE_BYTES')
+  assert.ok(limit > 0 && limit < comic.indexOf('shown.set('), 'a page over the limit is never offered')
+  assert.ok(comic.indexOf('shown.get(token)') < comic.indexOf('archive.unzip('), 'only offered pages are unzipped')
 
   const listing = prepare.slice(prepare.indexOf('async function listingFromArchive'))
   assert.ok(

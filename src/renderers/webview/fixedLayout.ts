@@ -7,8 +7,9 @@
  * `viewBox` is the size. `epub.ts` wraps the page in a box of that size and
  * the viewer scales the box to the screen.
  *
- * No imports, so the tests run it directly.
+ * Imports nothing that needs a device, so the tests run it directly.
  */
+import { matchTag } from './markup.ts'
 
 export interface PageSize {
   w: number
@@ -27,19 +28,19 @@ export function parseViewport(content: string | undefined): PageSize | null {
 
 /** A fixed-layout page's size from its viewport `<meta>`. */
 export function viewportOf(raw: string): PageSize | null {
-  const meta = /<meta\b[^>]*\bname\s*=\s*["']viewport["'][^>]*>/i.exec(raw)?.[0]
+  const meta = matchTag(raw, 'meta', /\bname\s*=\s*["']viewport["'][^>]*>/i)?.input
   return parseViewport(meta ? /\bcontent\s*=\s*["']([^"']*)["']/i.exec(meta)?.[1] : undefined)
 }
 
 /** A page that is one SVG: its `viewBox` size. */
 export function svgSizeOf(body: string): PageSize | null {
-  const box = /<svg\b[^>]*\bviewBox\s*=\s*["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(body)
+  const box = matchTag(body, 'svg', /\bviewBox\s*=\s*["']\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)/i)
   return box ? parseViewport(`width=${box[1]}, height=${box[2]}`) : null
 }
 
 /** A page's `<body>` classes, kept to plain class names. */
 export function bodyClassOf(raw: string): string {
-  return (/<body\b[^>]*\sclass\s*=\s*["']([^"']*)["']/i.exec(raw)?.[1] ?? '')
+  return (matchTag(raw, 'body', /\sclass\s*=\s*["']([^"']*)["']/i)?.[1] ?? '')
     .split(/\s+/)
     .filter((c) => /^[A-Za-z_][\w-]*$/.test(c))
     .join(' ')

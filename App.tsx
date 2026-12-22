@@ -13,11 +13,13 @@ import { ThemeVeil } from './src/ui/ThemeVeil'
 import { useLastRead } from './src/store/lastRead'
 import type { OpenRect } from './src/ui/openTransition'
 import { useLibrary } from './src/store/library'
+import { useAppLock } from './src/store/appLock'
 import { useLook, useTheme } from './src/ui/theme'
 import { useAppLifecycle } from './src/ui/useAppLifecycle'
 import { perf, reportStartup } from './src/ui/perf'
 import { installCrashLog, takePendingCrashReport } from './src/ui/crashLog'
 import { offerCrashReport } from './src/ui/crashPrompt'
+import { AppLock } from './src/components/AppLock'
 import { ErrorBoundary } from './src/components/ErrorBoundary'
 import { PdfCoverFactory } from './src/components/PdfCoverFactory'
 import { BusyOverlay } from './src/components/BusyOverlay'
@@ -106,9 +108,11 @@ function Root() {
    * in `store/selectors.ts` does not apply here.
    */
   const loaded = useLibrary((s) => s.loaded)
+  // Or it could not be opened, and the board has that to say (AUDIT7 D9).
+  const ready = useLibrary((s) => s.loaded || s.openFailed)
 
   useEffect(() => {
-    if (!loaded) return
+    if (!ready) return
     // The splash coming down is the first moment there is anything to look at,
     // so it is where the startup line is complete and worth emitting.
     reportStartup()
@@ -121,7 +125,7 @@ function Root() {
      */
     const crash = takePendingCrashReport()
     if (crash) offerCrashReport(crash)
-  }, [loaded])
+  }, [ready])
 
   /*
    * Hide the splash regardless after a few seconds.
@@ -148,7 +152,7 @@ function Root() {
      * that flag alone would turn a recoverable index read error into a launch
      * screen that never goes away.
      */
-    if (loaded) return
+    if (ready) return
 
     const t = setTimeout(() => {
       // Reported distinctly from the ordinary path. A startup line that arrived
@@ -160,7 +164,7 @@ function Root() {
       void SplashScreen.hideAsync().catch(() => {})
     }, 4000)
     return () => clearTimeout(t)
-  }, [loaded])
+  }, [ready])
 
   /*
    * Above the screen swap below, deliberately.
@@ -287,7 +291,9 @@ function Root() {
    * in the native queue until this is enabled again.
    */
   const boardBusy = useBoardActivity((s) => s.busy)
-  const receiving = useIncomingFiles(loaded && !boardBusy, openReceived)
+  // And while the app is locked: opening a file is showing it.
+  const locked = useAppLock((s) => s.locked)
+  const receiving = useIncomingFiles(loaded && !boardBusy && !locked, openReceived)
 
   const handleClosed = useCallback(() => {
     const gen = closeGen.current
@@ -484,7 +490,9 @@ export default function App() {
           exiting the app ([AUDIT4 A10](docs/history/AUDIT4.md)).
         */}
         <ErrorBoundary name="root" fallback={(_, reset) => <RootFallback reset={reset} />}>
-          <Root />
+          <AppLock>
+            <Root />
+          </AppLock>
         </ErrorBoundary>
       </SafeAreaProvider>
     </GestureHandlerRootView>

@@ -1,6 +1,7 @@
 import { strFromU8 } from 'fflate'
 
 import { escapeText, type DocImage, type DocResult, type DocTocEntry } from './docXml.ts'
+import { bodyOf, matchTag, replaceElements, stripTags } from './markup.ts'
 
 /**
  * Kindle and Palm e-books → HTML: MOBI, PRC, AZW, AZW3 (KF8), and PalmDOC
@@ -291,18 +292,25 @@ class Images {
   }
 }
 
-function bodyOf(html: string): string {
-  return /<body\b[^>]*>([\s\S]*?)(?:<\/body>|$)/i.exec(html)?.[1] ?? html
+/** Many Kindle books never close their `<body>`. */
+function pageBody(html: string): string {
+  const closed = bodyOf(html)
+  if (closed !== null) return closed
+  const open = matchTag(html, 'body', /[^]*/)
+  return open ? html.slice(html.indexOf(open.input) + open.input.length) : html
 }
 
 /** Ids on headings, and a chapter list from them. */
 function withHeadings(html: string, toc: DocTocEntry[]): string {
-  return html.replace(/<h([1-3])\b([^>]*)>([\s\S]*?)<\/h\1>/gi, (whole, level: string, attrs: string, inner: string) => {
-    const title = inner.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()
+  return replaceElements(html, ['h1', 'h2', 'h3'], (whole, name) => {
+    const end = whole.indexOf('>')
+    const attrs = whole.slice(3, end)
+    const inner = whole.slice(end + 1, whole.lastIndexOf('<'))
+    const title = stripTags(inner).replace(/\s+/g, ' ').trim()
     if (!title || toc.length >= MAX_TOC) return whole
     const id = `mobi-h-${toc.length + 1}`
-    toc.push({ title: decodeEntities(title), href: `#${id}`, depth: Number(level) - 1 })
-    return `<h${level} id="${id}"${attrs.replace(/\sid\s*=\s*("[^"]*"|'[^']*'|\S+)/i, '')}>${inner}</h${level}>`
+    toc.push({ title: decodeEntities(title), href: `#${id}`, depth: Number(name[1]) - 1 })
+    return `<${name} id="${id}"${attrs.replace(/\sid\s*=\s*("[^"]*"|'[^']*'|\S+)/i, '')}>${inner}</${name}>`
   })
 }
 
@@ -328,7 +336,7 @@ function mobi6(raw: Uint8Array, h: Header, images: Images): string {
       const token = n ? images.token(Number(n)) : null
       return token ? `<img data-sr-img="${token}" alt="">` : ''
     })
-  return bodyOf(decodeText(fromLatin1(s), h.codepage))
+  return pageBody(decodeText(fromLatin1(s), h.codepage))
 }
 
 /** KF8: flows from FDST, then each XHTML file reassembled (see the header note). */
@@ -392,7 +400,7 @@ function kf8(raw: Uint8Array, records: Uint8Array[], start: number, h: Header, i
       const cut = tail ? tail.index : skeleton.length
       file = skeleton.slice(0, cut) + fragments + skeleton.slice(cut)
     }
-    const body = bodyOf(resolve(file))
+    const body = pageBody(resolve(file))
     if (body.trim()) chapters.push(`<div class="sr-chapter">${body}</div>`)
   })
   return { html: chapters.join('\n'), css: css.join('\n') }

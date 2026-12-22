@@ -171,9 +171,11 @@ test('D2: duplicates and non-libraries are rejected; progress is clamped', () =>
 test('D2: archive entry names and index names share one rule', () => {
   assert.equal(isSafeStoredName('abc.pdf'), true)
   assert.equal(isSafeStoredName('abc.thumb.jpg'), true)
-  const backup = source('storage/backup.ts')
-  assert.ok(backup.includes('if (!isSafeStoredName(name)) return'), 'archive entries use the shared check')
-  assert.ok(backup.includes('library = validateLibrary(parsed)'), 'the index is validated before use')
+  // Reading the backup moved to restoreArchive.ts (AUDIT7 D1), which
+  // backupRestore.test.ts runs on crafted archives.
+  const restore = source('storage/restoreArchive.ts')
+  assert.ok(restore.includes('if (!isSafeStoredName(name)) continue'), 'archive entries use the shared check')
+  assert.ok(restore.includes('library = validateLibrary(parsed)'), 'the index is validated before use')
 })
 
 /* ==================== D4: restore limits ==================== */
@@ -182,14 +184,18 @@ test('D4: restored entries are written in chunks and bounded by free space', () 
   const backup = source('storage/backup.ts')
   const unpack = backup.slice(backup.indexOf('async function unpackArchive'), backup.indexOf('function commitStagedFiles'))
 
-  const staged = unpack.slice(unpack.indexOf('const target = new File(RESTORE_STAGING_DIR, name)'))
-  assert.ok(staged.includes('handle.writeBytes(chunk)'), 'each chunk goes straight to disk')
-  assert.doesNotMatch(staged.slice(0, staged.indexOf('entry.start()')), /concat\(parts\)/, 'no staged entry is buffered whole')
-  assert.ok(/stagedBytes > diskBudget/.test(unpack), 'the running total is checked against free space')
-  assert.ok(/if \(diskBudget < \(archive\.size \?\? 0\)\)/.test(unpack), 'and the archive size up front')
-  assert.ok(/entryCount > MAX_ARCHIVE_ENTRIES/.test(unpack))
-  assert.ok(/indexBytes > MAX_INDEX_BYTES/.test(unpack), 'the in-memory index is capped')
-  assert.ok(/if \(failed instanceof RestoreLimitError\) throw failed/.test(unpack), 'limits are reported as such')
+  /*
+   * What is device-specific stays pinned here; the running total, the entry
+   * count and the index cap moved to restoreArchive.ts with AUDIT7 D1, and
+   * backupRestore.test.ts now exercises them instead of matching their spelling.
+   */
+  assert.ok(/write: \(chunk\) => handle\.writeBytes\(chunk\)/.test(unpack), 'each chunk goes straight to disk')
+  assert.ok(/if \(diskBudget < \(archive\.size \?\? 0\)\)/.test(unpack), 'the archive size is checked up front')
+  assert.ok(/budget: diskBudget/.test(unpack), 'and the staged bytes as they are written')
+
+  const restore = source('storage/restoreArchive.ts')
+  assert.ok(/readDirectory\(source, MAX_ARCHIVE_ENTRIES\)/.test(restore))
+  assert.ok(/index\.size > MAX_INDEX_BYTES/.test(restore), 'the in-memory index is capped')
 })
 
 /* ==================== D5: viewer messages ==================== */

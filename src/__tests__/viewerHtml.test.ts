@@ -201,7 +201,8 @@ test('binary anchor search handles the degenerate arrays', () => {
 test('the viewer stays locked down', () => {
   // These are load-bearing security properties, not styling. The viewer must
   // not gain a way to reach the network or the filesystem by accident.
-  const html = buildViewerHtml(THEME, 0)
+  // The SVG namespace is a name, not an address: nothing is fetched from it.
+  const html = buildViewerHtml(THEME, 0).replaceAll('http://www.w3.org/2000/svg', '')
   assert.doesNotMatch(html, /<script[^>]+src=/i, 'viewer loads an external script')
   assert.doesNotMatch(html, /https?:\/\/(?!example\.com)/i, 'viewer references a remote origin')
 })
@@ -234,6 +235,8 @@ function reportPositionHarness() {
     // rejection rather than a failure. Stubbed so this test keeps measuring the
     // one thing it is about: which frames cross the bridge.
     var scheduleAnchorReport = function () {};
+    // Nothing is being restored here; readingPlace.test.ts covers that.
+    var restoring = function () { return false; };
     ${src}
     return reportPosition;
     `,

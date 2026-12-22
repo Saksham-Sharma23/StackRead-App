@@ -22,6 +22,7 @@ import { prepareAndCache } from './webview/prepareOnce'
 import { strToU8 } from 'fflate'
 
 import { toBase64OffThread } from './webview/offload'
+import { createPictureFetcher } from './webview/pictureFetcher'
 import { getPrepared, replacePrepared, setPrepared } from './webview/prepareCache'
 import { readPrepared, readPreparedAsync, writePrepared } from './webview/diskCache'
 import { LIBRARY_DIR } from '../storage/paths'
@@ -77,6 +78,8 @@ type Payload = {
    * simply not here yet and must be parked until it arrives.
    */
   streaming?: boolean
+  /** The page asks for its pictures as the reader nears them (`Prepared.fetchImages`). */
+  lazyPictures?: boolean
 }
 
 /**
@@ -176,7 +179,7 @@ function readPreparedFromDisk(fileId: string, storedName: string): Prepared | un
  */
 function viewerFields(
   p: Prepared,
-): Pick<Payload, 'format' | 'content' | 'encoding' | 'mono' | 'css' | 'mode' | 'totalPages'> {
+): Pick<Payload, 'format' | 'content' | 'encoding' | 'mono' | 'css' | 'mode' | 'totalPages' | 'lazyPictures'> {
   return {
     format: p.format,
     content: p.content,
@@ -185,7 +188,19 @@ function viewerFields(
     css: p.css,
     mode: p.mode,
     totalPages: p.totalPages,
+    lazyPictures: p.fetchImages !== undefined,
   }
+}
+
+/**
+ * Whether more of the document's text follows the first paint.
+ *
+ * A pending `loadRest` counts: an EPUB's first open carries its rest as a
+ * thunk, not as batches. The viewer parks a saved place it cannot reach yet
+ * only when this says more is coming.
+ */
+function hasMoreText(p: Prepared): boolean {
+  return Boolean(p.rest?.length) || p.loadRest != null
 }
 
 /**
@@ -297,11 +312,16 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
   const [payload, setPayload] = useState<Payload | null>(() => {
     const cached = warmRef.current.hit
     if (!cached) return null
-    return { ...viewerFields(cached), scroll: getScroll(file.id), anchor: getAnchor(file.id), settings: viewerSettings(
-      { fontSize, lineHeight, margin, theme: readerTheme },
-      theme,
-      lookFont,
-    ) }
+    return {
+      ...viewerFields(cached),
+      scroll: getScroll(file.id),
+      anchor: getAnchor(file.id),
+      settings: viewerSettings({ fontSize, lineHeight, margin, theme: readerTheme }, theme, lookFont),
+      // The same rule as `apply()` below. Left out, the viewer took the first
+      // sections of a cached book for the whole of it, and gave up on a saved
+      // place further in instead of waiting for it (AUDIT7 R1).
+      streaming: hasMoreText(cached),
+    }
   })
   /**
    * The payload embedded in the document, if this mount started warm.
@@ -409,9 +429,6 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
   const webViewStyle = useMemo(() => ({ backgroundColor: theme.bg }), [theme.bg])
 
   const initialScroll = useRef(getScroll(file.id)).current
-  // Read once on mount for the same reason as the offset above: re-reading it
-  // later would fight the reader's own scrolling.
-  const initialAnchor = useRef(getAnchor(file.id)).current
 
   /*
    * The page is built from the theme this renderer mounted with, and never
@@ -505,21 +522,8 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
   const loadRestRef = useRef<Prepared['loadRest'] | null>(null)
 
   /**
-   * The EPUB image fetcher, still to be run.
-   *
-   * Paired with `imagesRef`: when this is set, the images have been *referenced*
-   * but not decompressed, and the streaming effect below fetches them before it
-   * starts encoding. That is what keeps an illustrated book out of the prepared
-   * cache at full size and lets one closed after two pages pay for nothing.
-   */
-  const loadImagesRef = useRef<Prepared['loadImages'] | null>(null)
-
-  /**
-   * A comic's page stream, still to be opened.
-   *
-   * The comic counterpart of `loadImagesRef`: pages are fetched a few at a time
-   * while they are delivered, so the whole book is never in memory at once
-   * ([AUDIT5 A1](../../AUDIT5.md)).
+   * A TIFF's page stream, still to be opened: pages are drawn one at a time as
+   * they are delivered, so they are never all in memory at once.
    */
   const streamImagesRef = useRef<Prepared['streamImages'] | null>(null)
 
@@ -548,7 +552,6 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
       restRef.current = warm.rest ?? []
       imagesRef.current = warm.images ?? []
       loadRestRef.current = warm.loadRest ?? null
-      loadImagesRef.current = warm.loadImages ?? null
       streamImagesRef.current = warm.streamImages ?? null
     }
   }
@@ -613,7 +616,6 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
       restRef.current = prepared.rest ?? []
       imagesRef.current = prepared.images ?? []
       loadRestRef.current = prepared.loadRest ?? null
-      loadImagesRef.current = prepared.loadImages ?? null
       streamImagesRef.current = prepared.streamImages ?? null
       sourceRef.current = prepared
       /*
@@ -655,16 +657,16 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
       setError(null)
       setPayload({
         ...viewerFields(prepared),
-        scroll: initialScroll,
-        anchor: initialAnchor,
-        settings: settingsRef.current,
         /*
-         * A pending `loadRest` counts. An EPUB's first open carries its rest as
-         * a thunk, not as batches, and reporting `streaming: false` for it made
-         * the viewer treat a saved position past the first paint as
-         * unreachable instead of parking it until the chapters arrive.
+         * The place as saved now, not as it was at mount. This also runs when
+         * the reader swipes back to a book that stayed mounted beside the one
+         * they went to: the page is built again, and the place from when it was
+         * first opened threw away everything read since (AUDIT7 R1).
          */
-        streaming: restRef.current.length > 0 || loadRestRef.current !== null,
+        scroll: getScroll(file.id),
+        anchor: getAnchor(file.id),
+        settings: settingsRef.current,
+        streaming: hasMoreText(prepared),
       })
       setToc(file.id, prepared.toc ?? [])
     }
@@ -733,7 +735,7 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
     // Deliberately not depending on `settings`: a font change must not reload
     // the document.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [file, active, initialScroll, initialAnchor, setToc, retry])
+  }, [file, active, setToc, retry])
 
   useEffect(() => () => forget(file.id), [file.id, forget])
 
@@ -848,7 +850,9 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
         // stalls the call on some Android versions.
         webRef.current.injectJavaScript(`window.__srAppend('${b64}',${last});true;`)
       } catch {
-        // A batch that will not encode must not strand the rest of the book.
+        // A batch that will not encode must not strand the rest of the book,
+        // nor, if it was the last, leave the viewer waiting for the end.
+        if (last && !cancelled) webRef.current?.injectJavaScript('window.__srEnd&&window.__srEnd();true;')
       }
 
       queue.shift()
@@ -884,8 +888,8 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
               rest: [...(source.rest ?? []), ...done.rest],
               totalPages: done.totalPages > 0 ? done.totalPages : source.totalPages,
               loadRest: undefined,
-              // Only the image thunk can still be holding the archive.
-              retainedBytes: source.loadImages ? source.retainedBytes : undefined,
+              // Only the pictures can still need the archive.
+              retainedBytes: source.fetchImages ? source.retainedBytes : undefined,
             }
             if (replacePrepared(file.id, source, finished)) {
               sourceRef.current = finished
@@ -912,11 +916,18 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
           }
         } catch {
           // The first paint is already on screen and readable. A failure here
-          // costs the rest of the book, not the whole open.
+          // costs the rest of the book, not the whole open. The viewer is not
+          // told it has everything, so a saved place further in stays saved.
+          if (!queue.length) return
         }
       }
 
-      if (cancelled || !queue.length) return
+      if (cancelled) return
+      if (!queue.length) {
+        // Assembled, and there was nothing more: the first paint was the book.
+        webRef.current?.injectJavaScript('window.__srEnd&&window.__srEnd();true;')
+        return
+      }
       timer = setTimeout(() => void pump(), 0)
     }
 
@@ -949,7 +960,7 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
   useEffect(() => {
     // Active only, and only against the current payload: see the text drain.
     if (!rendered || !active || !viewerCurrentRef.current) return
-    if (!imagesRef.current.length && !loadImagesRef.current && !streamImagesRef.current) return
+    if (!imagesRef.current.length && !streamImagesRef.current) return
 
     inlineUntouchedRef.current = false
 
@@ -960,19 +971,8 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
     // Cleared up front so a re-render cannot start a second drain.
     imagesRef.current = []
 
-    /*
-     * The EPUB path decompresses its images **here**.
-     *
-     * Parsing registers them by path and size only, so nothing was decompressed
-     * or copied across the worklet boundary during the open, and the prepared
-     * cache is holding markup rather than tens of megabytes of JPEG. Taken and
-     * cleared before awaiting, so a re-render cannot fetch them twice.
-     */
-    const fetchImages = loadImagesRef.current
-    loadImagesRef.current = null
-
-    // A comic's pages: a few fetched whenever the queue runs dry. Taken and
-    // cleared like the fetcher above, so a re-render cannot open a second pass.
+    // A TIFF's pages, drawn as the queue runs dry. Taken and cleared, so a
+    // re-render cannot open a second pass.
     const openStream = streamImagesRef.current
     streamImagesRef.current = null
     let stream = openStream ? openStream() : null
@@ -1016,28 +1016,35 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
       if ((queue.length || stream) && !cancelled) timer = setTimeout(() => void pump(), 0)
     }
 
-    const start = async () => {
-      if (fetchImages) {
-        try {
-          const fetched = await fetchImages()
-          if (cancelled) return
-          queue.push(...fetched)
-        } catch {
-          // Illustrations are not what a reader is here for. A failure leaves
-          // the elements empty, which is what a failed decode already does.
-        }
-      }
-      if (cancelled || (!queue.length && !stream)) return
-      timer = setTimeout(() => void pump(), 0)
-    }
-
-    void start()
+    timer = setTimeout(() => void pump(), 0)
 
     return () => {
       cancelled = true
       if (timer) clearTimeout(timer)
     }
   }, [rendered, active])
+
+  /*
+   * An EPUB's and a comic's pictures, fetched as the page asks (AUDIT7 R2, R5).
+   * Only for the page on screen: a neighbour's requests are ignored, and it is
+   * told to ask again when it is swiped to.
+   */
+  const [pictures] = useState(() =>
+    createPictureFetcher(
+      () => sourceRef.current?.fetchImages,
+      toBase64OffThread,
+      (message) => webRef.current?.postMessage(JSON.stringify(message)),
+    ),
+  )
+
+  useEffect(() => {
+    if (!rendered || !active || !viewerCurrentRef.current) return
+    if (!sourceRef.current?.fetchImages) return
+    inlineUntouchedRef.current = false
+    pictures.resume()
+    webRef.current?.injectJavaScript('window.__srPictures&&window.__srPictures();true;')
+    return () => pictures.pause()
+  }, [rendered, active, pictures])
 
   /*
    * The reading font's faces, sent once per font per page load (TASKS3 L5).
@@ -1091,9 +1098,19 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
     webRef.current.postMessage(JSON.stringify({ type: 'settings', settings }))
   }, [rendered, settings])
 
+  /*
+   * Each jump is delivered once. `rendered` drops and returns whenever the page
+   * is built again, such as on swiping back to a book, and re-sending the last
+   * jump then took the reader back to it from wherever they had read on to
+   * (AUDIT7 R1).
+   */
+  const sentHrefJump = useRef<typeof hrefJump>(undefined)
+  const sentJump = useRef<typeof jump>(undefined)
+
   // Chapter selection from the TOC sheet.
   useEffect(() => {
-    if (!rendered || !hrefJump || !webRef.current) return
+    if (!rendered || !hrefJump || hrefJump === sentHrefJump.current || !webRef.current) return
+    sentHrefJump.current = hrefJump
     webRef.current.postMessage(JSON.stringify({ type: 'seekHref', href: hrefJump.href }))
   }, [rendered, hrefJump])
 
@@ -1154,7 +1171,8 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
   // Serve seek requests from the scrollbar. Nonce'd in the store, so dragging
   // to the same page twice still delivers.
   useEffect(() => {
-    if (!rendered || !jump || !webRef.current) return
+    if (!rendered || !jump || jump === sentJump.current || !webRef.current) return
+    sentJump.current = jump
     webRef.current.postMessage(JSON.stringify({ type: 'seek', page: jump.page }))
   }, [rendered, jump])
 
@@ -1210,7 +1228,6 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
       restRef.current = source.rest ?? []
       imagesRef.current = source.images ?? []
       loadRestRef.current = source.loadRest ?? null
-      loadImagesRef.current = source.loadImages ?? null
       streamImagesRef.current = source.streamImages ?? null
     }
     // The fresh view starts from the same HTML, island and all.
@@ -1253,6 +1270,8 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
         // the viewer has no console anyone reads, so the only way this reaches
         // Metro is through the bridge.
         perf(`longtask  measure() ${msg.ms ?? 0}ms over ${msg.anchors ?? 0} anchors`)
+      } else if (msg.type === 'wantImages') {
+        if (msg.tokens) pictures.want(msg.tokens)
       } else if (msg.type === 'tapResult') {
         if (typeof msg.id === 'number') useReaderTap.getState().answer(msg.id, msg.handled === true)
       } else if (msg.type === 'scale') {
@@ -1275,7 +1294,9 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
          * per file id, and having a neighbour's page count ready is part of why
          * it is mounted at all.
          */
-        if (activeRef.current) {
+        // `held`: a long book is still loading toward the saved place, and this
+        // is only where the page waits meanwhile. Saving it lost the place.
+        if (activeRef.current && !msg.held) {
           if (typeof msg.scrollY === 'number') setScroll(file.id, msg.scrollY)
           if (typeof msg.percent === 'number') setProgress(file.id, msg.percent)
         }

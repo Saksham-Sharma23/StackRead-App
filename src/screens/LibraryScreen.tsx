@@ -24,7 +24,10 @@ import { shareLibraryFile } from '../storage/shareFile'
 import { badgeOf, formatBytes } from '../storage/formats'
 import { TextPromptSheet } from '../components/TextPromptSheet'
 import { offerProblemReport } from '../ui/crashPrompt'
+import { authenticate, canAuthenticate } from '../ui/deviceAuth'
+import { useAppLock } from '../store/appLock'
 import { useBoardTransfers } from './useBoardTransfers'
+import { count } from '../ui/plural'
 import { ContinueShelf } from '../components/ContinueShelf'
 import { usePendingRemoval } from '../store/pendingRemoval'
 import { openTarget, visibleResults } from '../store/searchTarget'
@@ -44,6 +47,7 @@ import { MoveSheetContainer } from '../components/MoveSheet'
 import { CardPreview } from '../components/CardPreview'
 import { useLook, useTheme } from '../ui/theme'
 import { BusyOverlay } from '../components/BusyOverlay'
+import { LibraryUnavailable } from '../components/LibraryUnavailable'
 import { LOOK_CHOICES, useSkin } from '../looks/registry'
 import { CLASSIC_BOARD } from '../looks/classicBoard'
 
@@ -191,10 +195,9 @@ export function LibraryScreen({
   const load = useLibrary((s) => s.load)
   const reload = useLibrary((s) => s.reload)
   const loaded = useLibrary((s) => s.loaded)
+  const openFailed = useLibrary((s) => s.openFailed)
   const addGroup = useLibrary((s) => s.addGroup)
-  const addFiles = useLibrary((s) => s.addFiles)
   const removeGroup = useLibrary((s) => s.removeGroup)
-  const restoreGroup = useLibrary((s) => s.restoreGroup)
   const moveFileToGroup = useLibrary((s) => s.moveFileToGroup)
 
   const queueRemoval = usePendingRemoval((s) => s.queue)
@@ -312,13 +315,10 @@ export function LibraryScreen({
    * (useBoardTransfers.ts, AUDIT5 E5).
    */
   const {
-    importing,
-    busy,
-    bulk,
+    work,
     handleAddFiles,
     handleImportFolder,
     handleImportZip,
-    cancelBulkImport,
     handleExport,
     handleRestore,
   } = useBoardTransfers({ groupCounts, reload })
@@ -353,7 +353,7 @@ export function LibraryScreen({
     const shared = picked.every((f) => f.groupId === picked[0]?.groupId) ? (picked[0]?.groupId ?? '') : ''
     moveManySubjectRef.current = {
       current: picked[0] ? { ...picked[0], groupId: shared } : null,
-      label: `${picked.length} file${picked.length === 1 ? '' : 's'}`,
+      label: count(picked.length, 'file'),
     }
   }
   const moveManySubject = moveManySubjectRef.current
@@ -612,6 +612,7 @@ export function LibraryScreen({
   )
 
 
+  const lockEnabled = useAppLock((s) => s.enabled)
   const settingsActions = useCallback(
     (): SheetAction[] => [
       /*
@@ -630,10 +631,24 @@ export function LibraryScreen({
       },
       { key: 'export', label: 'Back up library…', icon: 'upload', onPress: () => void handleExport() },
       { key: 'restore', label: 'Restore from backup…', icon: 'restore', onPress: () => void handleRestore() },
+      // Absent on a build that cannot ask for the fingerprint.
+      ...(canAuthenticate
+        ? [
+            {
+              key: 'lock',
+              label: 'App lock',
+              icon: 'lock' as const,
+              meta: lockEnabled ? 'On' : 'Off',
+              toggle: lockEnabled,
+              detail: 'Ask for your fingerprint or screen lock to open StackRead.',
+              onPress: () => void toggleAppLock(),
+            },
+          ]
+        : []),
       // Recent handled failures, by email, only when the user sends it (AUDIT5, TASKS2 R7-1).
       { key: 'report', label: 'Send a problem report…', icon: 'info', onPress: offerProblemReport },
     ],
-    [handleExport, handleRestore, storedLook],
+    [handleExport, handleRestore, storedLook, lockEnabled],
   )
 
 
@@ -705,9 +720,8 @@ export function LibraryScreen({
     const entries = [...ids].map((id) => filesById[id]).filter((e): e is FileEntry => Boolean(e))
     useSelection.getState().clear()
     if (!entries.length) return
-    // One batch, one toast, one undo. The files stay in the store, hidden,
-    // so the undo has nothing to rebuild.
-    queueGroupRemoval(entries, `Removed ${entries.length} file${entries.length === 1 ? '' : 's'}`, () => {})
+    // One batch, one toast, one undo.
+    queueGroupRemoval(entries, `Removed ${count(entries.length, 'file')}`)
   }, [queueGroupRemoval])
 
   /*
@@ -742,34 +756,19 @@ export function LibraryScreen({
        * Files already inside their own undo window are skipped.
        *
        * They are hidden and scheduled for deletion by a removal the user made
-       * separately, so including them would put them in this batch's undo
-       * closure — and undoing the *group* would then resurrect a file they had
-       * deleted on purpose, which is not something they asked for and not
-       * something the toast said.
+       * separately, with an Undo of its own. Undoing the *group* must not
+       * resurrect a file they had deleted on purpose.
        */
       const entries = (groupOrder[group.id] ?? [])
         .map((id) => filesById[id])
         .filter((e): e is FileEntry => Boolean(e) && !hiddenIds.has(e.id))
 
-      const order = group.order
-
-      if (entries.length) {
-        queueGroupRemoval(
-          entries,
-          `Removed “${group.title}” and ${entries.length} file(s)`,
-          () => {
-            // Rebuild the row, then put the files back where they were. The
-            // group keeps its id, so the entries' `groupId` still points at it
-            // and membership is restored by re-adding them in order.
-            restoreGroup({ ...group, order })
-            addFiles(entries)
-          },
-        )
-      }
+      // Queued before the row goes: the queue records the row, for undo.
+      if (entries.length) queueGroupRemoval(entries, `Removed “${group.title}” and ${count(entries.length, 'file')}`)
 
       removeGroup(group.id)
     },
-    [addFiles, queueGroupRemoval, removeGroup, restoreGroup],
+    [queueGroupRemoval, removeGroup],
   )
 
   const groupActions = useCallback(
@@ -782,7 +781,7 @@ export function LibraryScreen({
        * are already being removed and `handleDeleteGroup` skips them, so
        * counting them would promise to delete more than this action does.
        */
-      const count = visibleGroupIds(group.id).length
+      const size = visibleGroupIds(group.id).length
       const sorted = [...groups].sort((a, b) => a.order - b.order)
       const position = sorted.findIndex((g) => g.id === group.id)
       const { moveGroup, sortGroup } = useLibrary.getState()
@@ -814,18 +813,18 @@ export function LibraryScreen({
           disabled: position < 0 || position >= sorted.length - 1,
           onPress: () => moveGroup(group.id, 1),
         },
-        { key: 'sortName', icon: 'sort', label: 'Sort by name', disabled: count < 2, onPress: () => sortGroup(group.id, 'name') },
+        { key: 'sortName', icon: 'sort', label: 'Sort by name', disabled: size < 2, onPress: () => sortGroup(group.id, 'name') },
         {
           key: 'sortAdded',
           icon: 'sort',
           label: 'Sort by newest',
-          disabled: count < 2,
+          disabled: size < 2,
           onPress: () => sortGroup(group.id, 'added'),
         },
         {
           key: 'delete',
           icon: 'trash',
-          label: count ? `Delete group and ${count} file(s)` : 'Delete group',
+          label: size ? `Remove group and ${count(size, 'file')}` : 'Remove group',
           destructive: true,
           onPress: () => {
             /*
@@ -841,14 +840,15 @@ export function LibraryScreen({
               return
             }
             Alert.alert(
-              'Delete group?',
-              count
-                ? `“${group.title}” and its ${count} file(s) will be deleted.`
-                : `“${group.title}” will be deleted.`,
+              'Remove group?',
+              // "Remove", not "deleted": Undo still brings it back (AUDIT7 U14).
+              size
+                ? `“${group.title}” and its ${count(size, 'file')} will be removed from StackRead. You can undo this for a few seconds.`
+                : `“${group.title}” will be removed.`,
               [
                 { text: 'Cancel', style: 'cancel' },
                 {
-                  text: 'Delete',
+                  text: 'Remove',
                   style: 'destructive',
                   onPress: () => handleDeleteGroup(group),
                 },
@@ -858,7 +858,9 @@ export function LibraryScreen({
         },
       ]
     },
-    [groups.length, handleAddFiles, handleDeleteGroup],
+    // The groups themselves, not how many (AUDIT7 B1): after a move the count is
+    // the same, and "Move up" stayed offered on the top row.
+    [groups, handleAddFiles, handleDeleteGroup],
   )
 
   /*
@@ -976,6 +978,8 @@ export function LibraryScreen({
     [theme, openNewGroupMenu, slots],
   )
 
+  if (openFailed) return <LibraryUnavailable theme={theme} onRetry={() => void load()} />
+
   if (!loaded) {
     return (
       <View style={[styles.center, { backgroundColor: theme.bg }]}>
@@ -1049,67 +1053,18 @@ export function LibraryScreen({
         bottom of the screen is busy: select mode's bar, an undo toast, or an
         import/backup in progress.
       */}
-      {slots.Fab && !selecting && !toastShowing && bulk === null && !importing && !busy && (
+      {slots.Fab && !selecting && !toastShowing && !work && (
         <slots.Fab theme={theme} bottomInset={insets.bottom} onPress={openAddMenu} />
       )}
 
-      {bulk !== null && folioOn && (
-        /*
-         * Folio: the board stays in view under a light dim, and the progress
-         * is a floating card at the bottom. Same label and Cancel; still takes
-         * the board's touches while it runs.
-         */
-        <View style={[styles.importing, { backgroundColor: 'rgba(18,18,22,0.12)', justifyContent: 'flex-end' }]} onStartShouldSetResponder={() => true}>
-          <View
-            style={[styles.folioFloat, styles.folioImport, { marginBottom: insets.bottom + 20, backgroundColor: theme.surface }]}
-            accessible
-            accessibilityLabel={bulk}
-            accessibilityLiveRegion="polite"
-          >
-            <ActivityIndicator color={theme.accent} />
-            <Text numberOfLines={2} style={[styles.folioImportText, { color: theme.fg }]}>
-              {bulk}
-            </Text>
-            <Pressable
-              onPress={cancelBulkImport}
-              hitSlop={8}
-              style={[styles.folioCancel, { backgroundColor: theme.surfaceAlt }]}
-              accessibilityRole="button"
-              accessibilityLabel="Cancel import"
-            >
-              <Text style={[styles.folioCancelText, { color: theme.fg }]}>Cancel</Text>
-            </Pressable>
-          </View>
-        </View>
-      )}
-
-      {bulk !== null && !folioOn && (
-        <View style={[styles.importing, { backgroundColor: theme.overlay }]}>
-          <ActivityIndicator color="#fff" />
-          <Text style={styles.importingText}>{bulk}</Text>
-          <Pressable
-            onPress={cancelBulkImport}
-            hitSlop={12}
-            style={styles.cancelImport}
-            accessibilityRole="button"
-            accessibilityLabel="Cancel import"
-          >
-            <Text style={styles.cancelImportText}>Cancel</Text>
-          </Pressable>
-        </View>
-      )}
-
-      {(importing || busy) && bulk === null && (
-        /*
-         * Takes every touch ([AUDIT5 A7](../../AUDIT5.md)). It was
-         * `pointerEvents="none"`, so the whole board still worked underneath:
-         * a file added during "Restoring…" was then deleted by the restore,
-         * which keeps only what the backup lists, and a removal during
-         * "Building backup…" deleted bytes the archive was about to read.
-         * BusyOverlay takes the touches now, for here and for App.tsx alike.
-         */
-        <BusyOverlay theme={theme} label={busy ?? 'Importing…'} />
-      )}
+      {/*
+        Takes every touch ([AUDIT5 A7](../../AUDIT5.md)). It was
+        `pointerEvents="none"`, so the whole board still worked underneath:
+        a file added during "Restoring…" was then deleted by the restore,
+        which keeps only what the backup lists, and a removal during
+        "Building backup…" deleted bytes the archive was about to read.
+      */}
+      {work && <BusyOverlay theme={theme} label={work.label} onCancel={work.cancel} />}
 
       {/*
         The PDF cover factory used to be mounted here, on the reasoning that this
@@ -1294,17 +1249,6 @@ export function LibraryScreen({
 const styles = StyleSheet.create({
   root: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  importing: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-  },
-  importingText: { color: '#fff', fontSize: 14 },
   selectBar: {
     position: 'absolute',
     left: 0,
@@ -1320,21 +1264,17 @@ const styles = StyleSheet.create({
   selectCount: { flex: 1, fontSize: 15, fontWeight: '600' },
   selectBtn: { paddingHorizontal: 12, paddingVertical: 8 },
   selectBtnText: { fontSize: 15, fontWeight: '600' },
-  cancelImport: {
-    marginTop: 8,
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.5)',
-  },
-  cancelImportText: { color: '#fff', fontSize: 14, fontWeight: '600' },
-
   // Folio's floating bottom surfaces (design canvas: select many, importing, restoring).
   folioFloat: { borderRadius: 22, boxShadow: '0px 0px 0px 0.5px rgba(0,0,0,0.06), 0px 14px 40px rgba(0,0,0,0.16)' },
   folioSelectBar: { left: 12, right: 12, height: 60, paddingTop: 0, paddingLeft: 20, paddingRight: 8, borderTopWidth: 0 },
-  folioImport: { marginHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 14, paddingLeft: 18, paddingRight: 10 },
-  folioImportText: { flex: 1, fontFamily: 'Geist-SemiBold', fontSize: 14 },
-  folioCancel: { height: 36, paddingHorizontal: 14, borderRadius: 18, justifyContent: 'center' },
-  folioCancelText: { fontFamily: 'Geist-SemiBold', fontSize: 14 },
 })
+
+/** Either way it asks first: turning the lock off is what a stranger would try. */
+async function toggleAppLock(): Promise<void> {
+  const on = !useAppLock.getState().enabled
+  const result = await authenticate(on ? 'Turn on app lock' : 'Turn off app lock')
+  if (result === 'ok' || (!on && result === 'impossible')) useAppLock.getState().setEnabled(on)
+  else if (result === 'impossible') {
+    Alert.alert('Set a screen lock first', 'App lock uses your phone’s fingerprint, face or PIN. Set one up in Android Settings, then turn this on.')
+  }
+}

@@ -1,6 +1,7 @@
 import { strFromU8 } from 'fflate'
 
 import { base64ToBytes, escapeText, type DocImage, type DocResult } from './docXml.ts'
+import { bodyOf } from './markup.ts'
 
 /**
  * MIME messages → HTML: saved web pages (.mhtml/.mht) and e-mail (.eml)
@@ -301,7 +302,7 @@ export function mimeToHtml(bytes: Uint8Array, options: MimeOptions): DocResult {
     if (!page) throw new Error('This web archive has no page in it')
     const base = page.headers.get('content-location') ?? root.headers.get('snapshot-content-location') ?? ''
     const source = textBody(page, options)
-    const body = /<body[^>]*>([\s\S]*)<\/body>/i.exec(source)?.[1] ?? source
+    const body = bodyOf(source, 'last') ?? source
     const title =
       /<title[^>]*>([\s\S]*?)<\/title>/i.exec(source)?.[1]?.trim() || decodeWords(root.headers.get('subject') ?? '', options) || undefined
     return { html: resolveImages(body, lookupFrom(base)), images: images.list, title }
@@ -349,7 +350,7 @@ function renderMessage(
     used.add(body)
     const text = textBody(body, options)
     if (body.type === 'text/html') {
-      const inner = /<body[^>]*>([\s\S]*)<\/body>/i.exec(text)?.[1] ?? text
+      const inner = bodyOf(text, 'last') ?? text
       out += `<div class="sr-mail-body">${resolveImages(inner, lookupFrom(''))}</div>`
     } else {
       out += `<div class="sr-mail-body">${plainToHtml(text)}</div>`

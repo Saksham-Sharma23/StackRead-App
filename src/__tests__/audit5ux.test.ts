@@ -89,7 +89,7 @@ test('D1: rename, share, info, progress, select and reorder are in the file menu
   assert.ok(source('components/FileCard.tsx').includes('badgeOf(file.storedName)'))
   assert.doesNotMatch(source('components/FileCard.tsx'), /badgeOf\(file\.name\)/)
   // Multi-select removes as one undoable batch.
-  assert.ok(board.includes('queueGroupRemoval(entries, `Removed ${entries.length} file'))
+  assert.ok(board.includes("queueGroupRemoval(entries, `Removed ${count(entries.length, 'file')}`"))
 })
 
 /* ------------------------------------------------------ D2, D10 groups */

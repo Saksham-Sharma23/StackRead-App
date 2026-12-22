@@ -7,6 +7,7 @@ import {
   problemReportText,
   type CrashReportRecord,
 } from './crashReport'
+import { count } from './plural'
 import { clearRecentProblems, recentProblems } from './crashLog'
 
 /**
@@ -50,7 +51,7 @@ export function offerProblemReport(): void {
   Alert.alert(
     'Send a problem report',
     problems.length
-      ? `${problems.length} recent problem(s) were recorded. The report lists what failed and where; it contains no file names or contents, and you’ll see it before it’s sent.`
+      ? `${count(problems.length, 'recent problem')} ${problems.length === 1 ? 'was' : 'were'} recorded. The report lists what failed and where; it contains no file names or contents, and you’ll see it before it’s sent.`
       : 'No problems have been recorded. You can still send a report describing what went wrong.',
     [
       { text: 'Cancel', style: 'cancel' },

@@ -180,17 +180,11 @@ function sizeOf(prepared: Prepared): number {
   }
 
   /*
-   * Referenced images cost nothing here, and that is the point.
-   *
-   * The EPUB path now registers images by path and size rather than decompressing
-   * them, so a fully-parsed illustrated book is markup plus a list of names —
-   * kilobytes, where it used to be up to 24MB per entry with three of them
-   * pinned at once ([AUDIT2 §1.2](../../docs/history/AUDIT2.md)). The bytes are fetched by
-   * `loadImages` at delivery time and never enter this cache.
-   *
-   * Stated rather than left implicit because the omission looks like the
-   * accounting bug this function's docstring warns about, and is the opposite
-   * of one.
+   * Pictures behind `fetchImages` cost nothing here, and that is the point: the
+   * document holds their names, and their bytes go from the file to the page
+   * without entering this cache ([AUDIT2 §1.2](../../docs/history/AUDIT2.md)).
+   * Stated because the omission looks like the accounting bug this function's
+   * docstring warns about.
    */
 
   /*
@@ -198,9 +192,9 @@ function sizeOf(prepared: Prepared): number {
    *
    * Uncounted, an EPUB whose archive stayed on the JS side looked like a few
    * hundred kilobytes of first-paint markup while keeping the whole file alive
-   * through `loadRest` / `loadImages` — six of them fit the tail budget
-   * ([AUDIT4 A4](../../docs/history/AUDIT4.md)). Zero when the archive is parked on the
-   * worker, which is the normal case.
+   * through `loadRest` / `fetchImages` — six of them fit the tail budget
+   * ([AUDIT4 A4](../../docs/history/AUDIT4.md)). Zero when it is read from disk, which
+   * is the normal case.
    */
   bytes += prepared.retainedBytes ?? 0
 
