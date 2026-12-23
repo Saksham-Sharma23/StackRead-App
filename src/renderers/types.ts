@@ -62,12 +62,19 @@ export interface RendererProps {
    */
   onScaleChange?: (scale: number) => void
 
-  /**
-   * True while the reader is in immersive mode.
-   *
-   * Renderers own their own safe-area insets — they know whether their content
-   * is a paged document or a scrolling one — so the fullscreen inset collapse
-   * has to happen here rather than in a wrapper, or the two would stack.
-   */
+  /** True while the reader is in immersive mode: its bars are away. */
   fullscreen?: boolean
+
+  /**
+   * How much of the screen's top and bottom the reader's bars cover while they
+   * are up. They lie over the document, which always fills the screen, so a
+   * renderer leaves room for them at the two ends of what it shows and never
+   * moves when they come and go.
+   */
+  bars?: ReaderBars
+}
+
+export interface ReaderBars {
+  top: number
+  bottom: number
 }

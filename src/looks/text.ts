@@ -66,3 +66,17 @@ export function textBar(percent: number, cells = 8): string {
   if (p < 100 && k === cells) k = cells - 1
   return '█'.repeat(k) + '·'.repeat(cells - k)
 }
+
+/** How wide a letter of Folio's serif is, as a share of its type size: 0.61 across the widest long words. */
+const LETTER = 0.62
+
+/**
+ * The type for a title set on a cover: smaller when its longest word would not
+ * fit on a line. At one size for all, "Thermodynamics" was broken as
+ * "Thermod / ynamics".
+ */
+export function coverTitleSize(title: string, width: number): { fontSize: number; lineHeight: number } {
+  const longest = Math.max(1, ...title.split(/[\s-]+/).map((word) => word.length))
+  const fontSize = Math.round(Math.min(17, Math.max(12, width / (longest * LETTER))) * 2) / 2
+  return { fontSize, lineHeight: Math.round(fontSize * 1.24) }
+}

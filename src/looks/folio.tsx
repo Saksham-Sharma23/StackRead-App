@@ -10,7 +10,6 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated'
 import { Image } from 'expo-image'
-import { StatusBar } from 'expo-status-bar'
 
 import { cardLabel } from '../components/cardLabel'
 import { PageScrubber } from '../components/PageScrubber'
@@ -38,7 +37,8 @@ import {
   type ReaderTopProps,
   type Skin,
 } from './skin'
-import { titleOf } from './text'
+import { StatusIcons } from '../ui/StatusIcons'
+import { coverTitleSize, titleOf } from './text'
 import { useCard } from './useCard'
 import { toneOf as tone, type Tone } from './folioTones'
 import { FOLIO_KIT } from './folioKit'
@@ -113,7 +113,7 @@ const s = StyleSheet.create({
   badge: { ...FONTS.metaStrong, fontSize: 12, letterSpacing: 0.4, opacity: 0.8 },
   badgePill: { alignSelf: 'flex-start', paddingHorizontal: 7, paddingVertical: 3, borderRadius: 7, backgroundColor: 'rgba(0,0,0,0.45)' },
   badgeOnImg: { ...FONTS.metaStrong, fontSize: 12, letterSpacing: 0.4, color: '#FFFFFF' },
-  coverTitle: { ...SERIF, fontSize: 17, lineHeight: 21, letterSpacing: -0.2 },
+  coverTitle: { ...SERIF, letterSpacing: -0.2 },
   track: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 3 },
   fill: { height: 3 },
   menuHit: { position: 'absolute', top: -2, right: -2, width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
@@ -131,6 +131,7 @@ const s = StyleSheet.create({
   fab: { height: 50, paddingLeft: 18, paddingRight: 22, borderRadius: 25, flexDirection: 'row', alignItems: 'center', gap: 8 },
   fabText: { ...FONTS.strong, fontSize: 15 },
 
+  rScrim: { position: 'absolute', top: 0, left: 0, right: 0 },
   rTop: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingBottom: 8 },
   pill: { height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   side: { width: 44 },
@@ -144,7 +145,7 @@ const s = StyleSheet.create({
   nextText: { alignItems: 'flex-end', flexShrink: 1 },
   nextLabel: { ...FONTS.medium, fontSize: 11 },
   nextName: { ...FONTS.strong, fontSize: 13, letterSpacing: -0.1 },
-  nextCover: { width: 22, height: 30, borderRadius: 4 },
+  nextCover: { width: 22, height: 30, borderRadius: 4, overflow: 'hidden' },
   lastChip: { alignSelf: 'flex-end', paddingHorizontal: 14, paddingVertical: 9, borderRadius: 16 },
   capsule: { height: 54, borderRadius: 27, flexDirection: 'row', alignItems: 'center', gap: 14, paddingLeft: 20, paddingRight: 18 },
   pageNo: { ...FONTS.strong, fontSize: 13, fontVariant: ['tabular-nums'] },
@@ -271,7 +272,7 @@ function FolioCardImpl({ fileId, theme, onOpen, onMenu }: LookCardProps) {
         ) : (
           <>
             <Text style={[s.badge, { color: tone[1] }]}>{c.format}</Text>
-            <Text numberOfLines={4} style={[s.coverTitle, { color: tone[1] }]}>
+            <Text numberOfLines={4} style={[s.coverTitle, coverTitleSize(c.title, CARD.width - 24), { color: tone[1] }]}>
               {c.title}
             </Text>
           </>
@@ -384,7 +385,16 @@ function ReaderTop(p: ReaderTopProps) {
   return (
     <View pointerEvents="box-none" style={[s.rTop, { paddingTop: p.insetTop + 8 }]}>
       {/* The page's colour decides the bars, so it decides the clock over them too (AUDIT7 U7). */}
-      <StatusBar style={theme.dark ? 'light' : 'dark'} />
+      <StatusIcons light={theme.dark} covered={p.immersive} />
+      {/*
+        And something under it to be read against. A PDF or a picture has its own
+        paper whatever the app's theme, and Folio's bar is only pills: white
+        icons on a white page were a missing clock.
+      */}
+      <View
+        pointerEvents="none"
+        style={[s.rScrim, { height: p.insetTop + 28, experimental_backgroundImage: theme.dark ? SCRIM_DARK : SCRIM_LIGHT }]}
+      />
       <Pressable onPress={p.onBack} hitSlop={4} style={[s.pill, s.side, glass(theme)]} accessibilityRole="button" accessibilityLabel="Back to library">
         <Icon name="back" size={20} color={theme.fg} strokeWidth={2.2} />
       </Pressable>
@@ -396,6 +406,10 @@ function ReaderTop(p: ReaderTopProps) {
     </View>
   )
 }
+
+/* Held under the icons, gone by the pills. */
+const SCRIM_DARK = 'linear-gradient(to bottom, rgba(0,0,0,0.62), rgba(0,0,0,0.5) 50%, rgba(0,0,0,0))'
+const SCRIM_LIGHT = 'linear-gradient(to bottom, rgba(255,255,255,0.72), rgba(255,255,255,0.6) 50%, rgba(255,255,255,0))'
 
 /** Above this many files the dots become "3 / 12": a row of 40 dots is noise. */
 const MAX_DOTS = 7
@@ -424,7 +438,9 @@ function ReaderBottom({ theme: appTheme, insetBottom, files, index, fileId, swip
               {titleOf(next)}
             </Text>
           </View>
-          <View style={[s.nextCover, { backgroundColor: toneOf(theme, next.format)[0], borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border }]} />
+          <View style={[s.nextCover, { backgroundColor: toneOf(theme, next.format)[0], borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border }]}>
+            {next.thumb ? <Image source={{ uri: thumbUri(next.thumb) }} style={s.coverImg} contentFit="cover" recyclingKey={next.id} /> : null}
+          </View>
         </View>
       ) : files.length > 1 ? (
         <View style={[s.lastChip, glass(theme)]}>

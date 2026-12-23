@@ -269,7 +269,7 @@ test('A16: a protected PDF is never pictured, and its password is never stored o
   const pdf = source('renderers/PdfRenderer.tsx')
   const load = pdf.slice(pdf.indexOf('const handleLoadComplete'))
   assert.ok(
-    load.indexOf('setPdfPassword(file.id, usedPassword)') < load.indexOf('if (activeRef.current) captureFirstFrame(size)'),
+    load.indexOf('setPdfPassword(file.id, usedPassword)') < load.indexOf('if (activeRef.current) captureFirstFrame(size, numberOfPages)'),
   )
   assert.match(load, /setPdfPassword\(file\.id, usedPassword\)[\s\S]*?return\s*\n\s*\}\s*\n\s*if \(activeRef\.current\) captureFirstFrame/, 'no cover or preview')
   const resume = pdf.slice(pdf.indexOf('const captureResumeFrame'))

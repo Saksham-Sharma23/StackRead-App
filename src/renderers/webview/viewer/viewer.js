@@ -29,7 +29,7 @@
 
   var el = document.getElementById('paper');
   var mode = 'paper';        // 'paper' | 'items' | 'flow'
-  var pageHeight = 0;        // px between painted separators (cosmetic only)
+  var coverTop = 0;          // px the reader's top bar covers now; 0 while it is hidden
   var itemTops = [];         // page offsets (items mode)
 
   /*
@@ -144,8 +144,6 @@
    */
   var find = null;
 
-  /** A4 proportion, used only to space the painted separators. */
-  var PAGE_ASPECT = 1.414;
   /** Comfortable reading measure. */
   var MAX_PAPER_WIDTH = 704;   // 44rem
 
@@ -179,6 +177,7 @@
       var wide = box.scrollWidth > box.clientWidth + 2;
       box.classList.toggle('sr-overflow', wide);
       markTableEnd(box);
+      placeEdge(box, wide);
       if (wide) any = true;
     }
     if (any && !tableHintShown && !el.classList.contains('sr-fit')) {
@@ -210,6 +209,30 @@
       fitButton.parentNode.removeChild(fitButton);
       fitButton = null;
     }
+  }
+
+  /**
+   * The fade over a wide table's right edge: a strip laid over it, not a mask on
+   * it. Under a mask some phones stop drawing a sheet's pinned row numbers.
+   */
+  var EDGE = 36;
+  function placeEdge(box, wide) {
+    var edge = box.nextElementSibling;
+    if (!edge || edge.className !== 'sr-edge') edge = null;
+    // Inside another table or a fixed page the strip would be placed from there.
+    if (!wide || box.offsetParent !== document.body) {
+      if (edge) edge.parentNode.removeChild(edge);
+      return;
+    }
+    if (!edge) {
+      edge = document.createElement('div');
+      edge.className = 'sr-edge';
+      edge.setAttribute('aria-hidden', 'true');
+      box.parentNode.insertBefore(edge, box.nextSibling);
+    }
+    edge.style.left = (box.offsetLeft + box.clientWidth - EDGE) + 'px';
+    edge.style.top = box.offsetTop + 'px';
+    edge.style.height = box.offsetHeight + 'px';
   }
 
   function markTableEnd(box) {
@@ -430,20 +453,11 @@
     if (mode === 'paper') {
       var width = Math.min(MAX_PAPER_WIDTH, window.innerWidth);
       el.style.maxWidth = width + 'px';
-      pageHeight = Math.round(width * PAGE_ASPECT);
-
-      // Paint a separator line at every page boundary.
-      el.style.backgroundImage =
-        'repeating-linear-gradient(to bottom,' +
-        'transparent 0px,' +
-        'transparent ' + (pageHeight - 2) + 'px,' +
-        // The variable, so a theme change recolours the lines (applyTheme).
-        'var(--sr-border, ' + SR_CONFIG.border + ') ' + (pageHeight - 2) + 'px,' +
-        'var(--sr-border, ' + SR_CONFIG.border + ') ' + pageHeight + 'px)';
-      el.style.backgroundSize = '100% ' + pageHeight + 'px';
-      // At least one whole sheet: a document shorter than a page ended in a
-      // stub of paper over the gutter, the rest of the screen bare.
-      el.style.minHeight = pageHeight + 'px';
+      /*
+       * No page lines. One used to be painted every A4 height, which knows
+       * nothing of the lines of text, so it ran straight through one of them.
+       * The page bar says which page this is; it always counted by content.
+       */
     } else if (mode === 'items') {
       // Real pages: record where each one starts.
       // Every page, including one too large to load, which still has a number.
@@ -538,7 +552,9 @@
    * property forces a layout flush.
    */
   function progress() {
-    if (scrollRange <= 0) return 0;
+    // All of it is on the screen, so all of it has been seen: a one-screen note
+    // said "New" for ever. Not while more of the document is still to come.
+    if (scrollRange <= 0) return shown && streamingDone ? 1 : 0;
     return Math.min(1, Math.max(0, window.scrollY / scrollRange));
   }
 
@@ -750,7 +766,7 @@
 
     dropRestore();
     leaveFind();
-    window.scrollTo(0, y);
+    window.scrollTo(0, Math.max(0, y - coverTop));
     reportPosition(true);
   }
 
@@ -821,7 +837,7 @@
 
     // Not offsetTop, which counts from the nearest table cell or positioned box:
     // a note inside a table scrolled to the top of the book.
-    window.scrollTo(0, node.getBoundingClientRect().top + window.scrollY);
+    window.scrollTo(0, Math.max(0, node.getBoundingClientRect().top + window.scrollY - coverTop));
     reportPosition(true);
   }
 
@@ -1402,6 +1418,8 @@
     var was = moving;
     moving = null;
     measure();
+    // A new width, type size or turn of the phone changes which tables are too wide.
+    setupTables();
     // Not from under a finger: a font can finish loading as they start to read.
     if (was && was.touch === touchId && !restoring()) returnTo(was.spot);
     reportPosition(true);
@@ -1624,6 +1642,8 @@
     if (s.fontSize) root.setProperty('--sr-font-size', s.fontSize + 'px');
     if (s.lineHeight) root.setProperty('--sr-line-height', String(s.lineHeight));
     if (s.margin != null) root.setProperty('--sr-margin', s.margin + 'px');
+    if (s.top != null) root.setProperty('--sr-top', s.top + 'px');
+    if (s.bottom != null) root.setProperty('--sr-bottom', s.bottom + 'px');
     if (s.paper) {
       root.setProperty('--sr-paper', s.paper);
       // The page colour decides how the browser draws its own parts --
@@ -1650,7 +1670,21 @@
   }
 
   /**
-   * The app's theme changed while this page is open (AUDIT6 A1).
+   * How much of the screen the reader's bars cover: none while they are hidden.
+   *
+   * The bars lie over the page and never resize it, so showing them moves no
+   * text. What this moves is only what has to stay in sight: the sheet tabs
+   * under the top bar, the table buttons above the bottom one.
+   */
+  function applyBars(b) {
+    coverTop = b.top || 0;
+    var root = document.documentElement.style;
+    root.setProperty('--sr-cover', coverTop + 'px');
+    root.setProperty('--sr-foot', (b.bottom || 0) + 'px');
+  }
+
+  /**
+   * The page's colours changed while it is open (AUDIT6 A1).
    *
    * The page's own colours are CSS variables, so this restyles in place. The
    * host used to rebuild the page instead, which reloaded the WebView and lost
@@ -1751,6 +1785,8 @@
     textIndexStale = true;
     spot = null;
     measure();
+    // A sheet has no width until it is shown.
+    setupTables();
   }
 
   /** Sheet tab switching, for multi-sheet workbooks. */
@@ -2007,6 +2043,7 @@
       else if (msg.type === 'seekHref') seekToHref(msg.href);
       else if (msg.type === 'settings') applySettings(msg.settings);
       else if (msg.type === 'theme') applyTheme(msg.theme);
+      else if (msg.type === 'bars') applyBars(msg);
       else if (msg.type === 'font') installFont(msg.css);
       else if (msg.type === 'tap') hostTap(msg);
       else if (msg.type === 'image') attachImage(msg.token, msg.mime, msg.data);

@@ -49,7 +49,7 @@ Expo SDK 57.0.18 · RN 0.86.3 (New Architecture, cannot be disabled) · React
 
 | Dependency | Role | Notes |
 |---|---|---|
-| `react-native-reanimated` 4.5.1 | animation | + `react-native-worklets` 0.10.1 |
+| `react-native-reanimated` 4.5.5 | animation | + `react-native-worklets` 0.10.1. Newer than the SDK's 4.5.1 on purpose, and excluded from `expo install`: 4.5.1 could leave the reader invisible (AUDIT7 P1) |
 | `react-native-gesture-handler` ~2.32 | gestures | pager, cards, sheets |
 | `zustand` 5 | state | selectors must return stable refs — §5.1 |
 | `react-native-mmkv` 4 (Nitro) | hot state | synchronous, JSI-backed |
@@ -271,6 +271,12 @@ starves the PDF view's own scroll and pinch.
 Never wrap scrollable content in a `Pressable`; it is a touch sink. Use
 `Gesture.Tap()` composed simultaneously.
 
+**The reader's tap takes the finger's lift from whatever is under it.** A WebView
+or a PDF view never sees a tap end, so nothing of its own that waits for one
+works: links, sheet tabs, double-tap zoom. The document on screen is told about
+the tap instead and answers whether it used it (`store/readerTap`: a WebView
+through the `tap` message, a PDF through the `tap` prop).
+
 ### 5.3 Group isolation is arithmetic, not a rule
 
 `next = Math.max(0, Math.min(count - 1, next))` in the pager; card drags are
@@ -338,6 +344,14 @@ Two tiers, in [pagination.ts](src/renderers/webview/pagination.ts):
    NCX `<pageList>`. Labels can be roman numerals, so `PagePosition` carries a
    `label`, not just a number.
 2. Otherwise `ceil(chars / 1000)` (W3C EPUB 3.3 Locators), `/1800` for DOCX.
+
+### 5.5a The bars lie over the page; the page is never resized for them
+
+Resizing it moved the text under the reader's eyes and drifted the saved place
+(AUDIT7 P4). The page leaves room at its two ends and is told what the bars cover
+now (`bars` message → `--sr-cover`, `--sr-foot`), which moves only what has to
+stay in sight. And **every colour on a page comes from the page** (`pageParts`),
+never from the app's theme, which may be dark while the page is light (P2).
 
 ### 5.6 State is split by update frequency
 
@@ -444,7 +458,7 @@ src/
                      library · libraryDiff · lifecycle · formats
   store/             Zustand stores; scroll is MMKV, not React
   ui/                theme · motion · perf · openTransition
-  __tests__/         Node's own runner — 1,043 tests. `support/` runs shipped modules
+  __tests__/         Node's own runner — 1,053 tests. `support/` runs shipped modules
                      on a stand-in device with real files (openFromDisk.test.ts)
 modules/pdf-text/    Expo module bridging pdfium text + search
 modules/incoming-files/  Expo module: files from "Open with" and "Share"
@@ -507,7 +521,7 @@ lines:
 R0–R6 of [TASKS2.md](TASKS2.md) are complete. [docs/history/AUDIT4.md](docs/history/AUDIT4.md) — crash
 paths, data integrity, security, release — has every A–E finding fixed and
 recorded in its status table; **none of it is yet verified on a device**, and
-its device checklist is the next step. 1,043 tests pass.
+its device checklist is the next step. 1,053 tests pass.
 
 TASKS2 **R7 (ship readiness)**: crash and error reporting is local and
 opt-in. A fatal crash offers to email a report on the next launch — a native
@@ -525,14 +539,16 @@ rewrite `main`'s history without raising the floor in `app.json`.
 **`react-native-pdf` is patched** (`patches/`, applied by `postinstall`): an
 idempotent `drawPdf()`, an exact-position restore (`initialPositionOffset`
 prop, `onPositionChanged` event) that the instant mid-document reopen depends
-on, and **`SharpPages`**, which replaces the viewer's page loader and cache so a
+on, `PageTaps` with the `tap` prop (links and double-tap zoom, §5.2), and
+**`SharpPages`**, which replaces the viewer's page loader and cache so a
 page stays sharp through a zoom: each page whole at its fitted size, plus tiles
 at fixed steps of zoom (×1.5), asked for during the pinch and kept for the way
 back. It sits in `com.github.barteksc.pdfviewer` because the parts it replaces
 are package-private there. It costs about 50 MB more memory while a PDF is open
 on a 1080p phone. Upgrading the library means re-making the patch (keep only
 `android/src`, `fabric` and `index.*`: `patch-package` also picks up build
-output); the native parts need a native rebuild. Pinned by `pdfZoom.test.ts`.
+output, and on Windows the filter must be `--include "^(android.src.|fabric|index\.)"`,
+as it sees backslashes); the native parts need a native rebuild. Pinned by `pdfZoom.test.ts`.
 
 **Folio is the default look.** Apple-style, in light and dark: Appearance →
 Look → Folio, with its own Automatic / Light / Dark (`StoredAppearance.folioMode`,

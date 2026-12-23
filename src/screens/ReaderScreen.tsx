@@ -124,6 +124,12 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
 
   const [sheet, setSheet] = useState<Sheet>('none')
   const [seeking, setSeeking] = useState(false)
+
+  // What the bars cover, for the page to keep clear of. The bottom one is
+  // measured: each look draws its own, and how tall it is depends on the file.
+  const barTop = insets.top + (skin?.readerTopHeight ?? READER_TOP_H)
+  const [barBottom, setBarBottom] = useState(0)
+  const bars = useMemo(() => ({ top: barTop, bottom: barBottom }), [barTop, barBottom])
   const [chromeShown, setChromeShown] = useState(true)
   const chrome = useSharedValue(1)
 
@@ -332,35 +338,39 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
   const tapStateRef = useRef({ tapZones, screenWidth, current, count: files.length, index })
   tapStateRef.current = { tapZones, screenWidth, current, count: files.length, index }
 
-  /** The reader's own answer to a tap: a page turn in a tap zone, else the bars. Reads only refs. */
-  const readerTapAction = useCallback((x?: number) => {
+  /** Which way a tap here turns the page: -1, 1, or 0 for the bars. Reads only refs. */
+  const tapTurn = useCallback((x?: number): -1 | 0 | 1 => {
     const t = tapStateRef.current
-    if (t.tapZones && x !== undefined && t.current) {
-      const dir = x < t.screenWidth / 3 ? -1 : x > (t.screenWidth * 2) / 3 ? 1 : 0
-      if (dir !== 0) {
-        if (t.current.format === 'image') {
-          const next = Math.max(0, Math.min(t.count - 1, t.index + dir))
-          if (next !== t.index) setIndex(next)
-          return
-        }
-        const { current: page, total } = pageRef.current
-        if (total > 0) {
-          const target = Math.max(1, Math.min(total, page + dir))
-          if (target !== page) usePageNav.getState().requestJump(t.current.id, target)
-          return
-        }
-      }
-    }
-    setChromeShown((v) => !v)
+    if (!t.tapZones || x === undefined || !t.current) return 0
+    // A document without pages (a spreadsheet) has nothing to turn.
+    if (t.current.format !== 'image' && pageRef.current.total <= 0) return 0
+    return x < t.screenWidth / 3 ? -1 : x > (t.screenWidth * 2) / 3 ? 1 : 0
   }, [])
 
+  /** The reader's own answer to a tap: a page turn in a tap zone, else the bars. */
+  const readerTapAction = useCallback((x?: number) => {
+    const t = tapStateRef.current
+    const dir = tapTurn(x)
+    if (dir === 0 || !t.current) {
+      setChromeShown((v) => !v)
+      return
+    }
+    if (t.current.format === 'image') {
+      setIndex(Math.max(0, Math.min(t.count - 1, t.index + dir)))
+      return
+    }
+    const { current: page, total } = pageRef.current
+    const target = Math.max(1, Math.min(total, page + dir))
+    if (target !== page) usePageNav.getState().requestJump(t.current.id, target)
+  }, [tapTurn])
+
   const toggleChrome = useCallback((x?: number, y?: number) => {
-    // A WebView page on screen gets the first say: a link, a sheet tab or a
-    // button under the finger is clicked there and the bars stay as they are
+    // The document on screen gets the first say: a link, a sheet tab or a
+    // button under the finger is followed there and the bars stay as they are
     // (store/readerTap). The page is also told the touch was a tap, so it does
     // not become a long press and select a word.
-    useReaderTap.getState().tap(x, y, () => readerTapAction(x))
-  }, [readerTapAction])
+    useReaderTap.getState().tap(x, y, () => readerTapAction(x), tapTurn(x) !== 0)
+  }, [readerTapAction, tapTurn])
 
 
   /*
@@ -564,6 +574,7 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
           onTap={toggleChrome}
           seeking={seeking}
           fullscreen={immersive}
+          bars={bars}
         />
       </View>
 
@@ -572,6 +583,7 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
         <slots.ReaderTop
           theme={theme}
           insetTop={insets.top}
+          immersive={immersive}
           file={current}
           groupId={groupId}
           groupTitle={currentGroupTitle}
@@ -597,7 +609,7 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
         <SearchBar
           fileId={current.id}
           theme={theme}
-          topOffset={insets.top + (skin?.readerTopHeight ?? READER_TOP_H)}
+          topOffset={barTop}
           /*
            * PDF search now runs on the pdfium text engine already in the build,
            * so the only remaining unsupported case is a build whose native
@@ -619,7 +631,11 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
         onSeekingChange={setSeeking}
       />
 
-      <Animated.View pointerEvents={chromeVisible ? 'auto' : 'none'} style={[styles.lookBottom, dotsStyle]}>
+      <Animated.View
+        pointerEvents={chromeVisible ? 'auto' : 'none'}
+        style={[styles.lookBottom, dotsStyle]}
+        onLayout={(e) => setBarBottom(Math.round(e.nativeEvent.layout.height))}
+      >
         <slots.ReaderBottom
           theme={theme}
           insetBottom={insets.bottom}
@@ -709,7 +725,7 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
           visible={sheet === 'menu'}
           items={menuItems}
           theme={theme}
-          top={insets.top + (skin?.readerTopHeight ?? READER_TOP_H)}
+          top={barTop}
           right={10}
           onClose={() => setSheet('none')}
         />

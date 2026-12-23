@@ -11,7 +11,7 @@ import { storage, LAST_FULL_SAVE_KEY, LAST_PRUNE_KEY } from './mmkv'
 import { isOldEnoughToPrune } from './pruneGuard'
 import { canReceive, findExisting } from './incomingName'
 import { DISK_HEADROOM_BYTES, ImportCancelled, ImportLimitError, NO_SPACE, type ImportControl } from './bulkImportRules'
-import { LIBRARY_DIR, ensureLibraryDir, storedFile, thumbFile } from './paths'
+import { LIBRARY_DIR, centredThumbFile, ensureLibraryDir, storedFile, thumbFile } from './paths'
 
 /**
  * Import: pick files, then **copy** them into app-managed storage.
@@ -377,8 +377,7 @@ export function deleteFromLibrary(entry: FileEntry): void {
   }
 
   try {
-    const t = thumbFile(entry.id)
-    if (t.exists) t.delete()
+    for (const t of [thumbFile(entry.id), centredThumbFile(entry.id)]) if (t.exists) t.delete()
   } catch {
     // A missing thumbnail is not an error.
   }

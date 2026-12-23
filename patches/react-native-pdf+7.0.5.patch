@@ -1,3 +1,61 @@
+diff --git a/node_modules/react-native-pdf/android/src/main/java/com/github/barteksc/pdfviewer/PageTaps.java b/node_modules/react-native-pdf/android/src/main/java/com/github/barteksc/pdfviewer/PageTaps.java
+new file mode 100644
+index 0000000..a2e6807
+--- /dev/null
++++ b/node_modules/react-native-pdf/android/src/main/java/com/github/barteksc/pdfviewer/PageTaps.java
+@@ -0,0 +1,52 @@
++package com.github.barteksc.pdfviewer;
++
++import android.graphics.RectF;
++import android.util.SizeF;
++
++import com.github.barteksc.pdfviewer.model.LinkTapEvent;
++
++import io.legere.pdfiumandroid.PdfDocument;
++
++/**
++ * StackRead patch: follows the link under a tap.
++ *
++ * The viewer finds links itself, from its own touch listener, once a finger has
++ * lifted without a second tap. In StackRead it never sees the lift: the reader's
++ * tap gesture claims the touch as the finger leaves, so no link in any PDF could
++ * be opened. The reader says where the tap was instead (PdfView.setTap).
++ *
++ * It lives in this package because the document and the link callbacks are
++ * package-private here. The search is DragPinchManager.checkLinkTapped's own.
++ */
++public final class PageTaps {
++    private PageTaps() {}
++
++    /** Hands the link at (x, y), in the view's pixels, to its handler. False when there is none. */
++    public static boolean openLink(PDFView view, float x, float y) {
++        PdfFile file = view.pdfFile;
++        if (file == null) return false;
++
++        float zoom = view.getZoom();
++        boolean vertical = view.isSwipeVertical();
++        float docX = x - view.getCurrentXOffset();
++        float docY = y - view.getCurrentYOffset();
++        int page = file.getPageAtOffset(vertical ? docY : docX, zoom);
++
++        SizeF size = file.getScaledPageSize(page, zoom);
++        int along = (int) file.getPageOffset(page, zoom);
++        int across = (int) file.getSecondaryPageOffset(page, zoom);
++        int left = vertical ? across : along;
++        int top = vertical ? along : across;
++
++        for (PdfDocument.Link link : file.getPageLinks(page)) {
++            RectF at = file.mapRectToDevice(
++                    page, left, top, (int) size.getWidth(), (int) size.getHeight(), link.getBounds());
++            at.sort();
++            if (at.contains(docX, docY)) {
++                view.callbacks.callLinkHandler(new LinkTapEvent(x, y, docX, docY, at, link));
++                return true;
++            }
++        }
++        return false;
++    }
++}
 diff --git a/node_modules/react-native-pdf/android/src/main/java/com/github/barteksc/pdfviewer/SharpPages.java b/node_modules/react-native-pdf/android/src/main/java/com/github/barteksc/pdfviewer/SharpPages.java
 new file mode 100644
 index 0000000..731bdd2
@@ -394,10 +452,10 @@ index 0000000..731bdd2
 +    }
 +}
 diff --git a/node_modules/react-native-pdf/android/src/main/java/org/wonday/pdf/PdfManager.java b/node_modules/react-native-pdf/android/src/main/java/org/wonday/pdf/PdfManager.java
-index 03c60d5..85688ea 100644
+index 03c60d5..002ef72 100644
 --- a/node_modules/react-native-pdf/android/src/main/java/org/wonday/pdf/PdfManager.java
 +++ b/node_modules/react-native-pdf/android/src/main/java/org/wonday/pdf/PdfManager.java
-@@ -157,6 +157,18 @@ public class PdfManager extends SimpleViewManager<PdfView> implements RNPDFPdfVi
+@@ -157,6 +157,24 @@ public class PdfManager extends SimpleViewManager<PdfView> implements RNPDFPdfVi
          pdfView.setSinglePage(singlePage);
      }
  
@@ -413,11 +471,17 @@ index 03c60d5..85688ea 100644
 +        pdfView.setHighlights(highlights);
 +    }
 +
++    // StackRead patch: see PdfView.setTap.
++    @ReactProp(name = "tap")
++    public void setTap(PdfView pdfView, String tap) {
++        pdfView.setTap(tap);
++    }
++
      // It seems funny, but this method is called through delegate on Paper, but on Fabric we need to
      // use `receiveCommand` method and call this one there
      @Override
 diff --git a/node_modules/react-native-pdf/android/src/main/java/org/wonday/pdf/PdfView.java b/node_modules/react-native-pdf/android/src/main/java/org/wonday/pdf/PdfView.java
-index c3d3245..0d6aed2 100644
+index c3d3245..925d6e4 100644
 --- a/node_modules/react-native-pdf/android/src/main/java/org/wonday/pdf/PdfView.java
 +++ b/node_modules/react-native-pdf/android/src/main/java/org/wonday/pdf/PdfView.java
 @@ -24,6 +24,9 @@ import android.net.Uri;
@@ -430,15 +494,16 @@ index c3d3245..0d6aed2 100644
  import android.graphics.pdf.PdfRenderer;
  
  import io.legere.pdfiumandroid.util.Config;
-@@ -34,6 +37,7 @@ import io.legere.pdfiumandroid.DefaultLogger;
+@@ -34,6 +37,8 @@ import io.legere.pdfiumandroid.DefaultLogger;
  import com.facebook.react.uimanager.ThemedReactContext;
  import com.facebook.react.uimanager.UIManagerHelper;
  import com.github.barteksc.pdfviewer.PDFView;
++import com.github.barteksc.pdfviewer.PageTaps;
 +import com.github.barteksc.pdfviewer.SharpPages;
  import com.github.barteksc.pdfviewer.listener.OnPageChangeListener;
  import com.github.barteksc.pdfviewer.listener.OnLoadCompleteListener;
  import com.github.barteksc.pdfviewer.listener.OnErrorListener;
-@@ -99,6 +103,109 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
+@@ -99,6 +104,109 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
      private float restoreXOffset = 0;
      private float restoreYOffset = 0;
  
@@ -548,7 +613,7 @@ index c3d3245..0d6aed2 100644
      // used to store the parameters for `super.onSizeChanged`
      private int oldW = 0;
      private int oldH = 0;
-@@ -178,6 +285,15 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
+@@ -178,6 +286,15 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
                  this.moveTo(xOffset, yOffset);
                  this.loadPages();
              });
@@ -564,7 +629,7 @@ index c3d3245..0d6aed2 100644
          }
  
          WritableMap event = Arguments.createMap();
-@@ -240,6 +356,29 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
+@@ -240,6 +357,29 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
          Constants.Pinch.MINIMUM_ZOOM = this.minScale;
          Constants.Pinch.MAXIMUM_ZOOM = this.maxScale;
  
@@ -594,7 +659,7 @@ index c3d3245..0d6aed2 100644
      }
  
      @Override
-@@ -320,6 +459,7 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
+@@ -320,6 +460,7 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
      // restores it after the re-attach reload.
      @Override
      protected void onDetachedFromWindow() {
@@ -602,7 +667,7 @@ index c3d3245..0d6aed2 100644
          if (!this.isRecycled() && this.path != null) {
              this.restorePath = this.path;
              this.restoreZoom = this.getZoom();
-@@ -339,10 +479,37 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
+@@ -339,10 +480,37 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
          return pageCount;
      }
  
@@ -640,7 +705,7 @@ index c3d3245..0d6aed2 100644
  
              // set scale
              this.setMinZoom(this.minScale);
-@@ -373,6 +540,7 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
+@@ -373,6 +541,7 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
                  .onLoad(this)
                  .onError(this)
                  .onDraw(this)
@@ -648,7 +713,74 @@ index c3d3245..0d6aed2 100644
                  .onPageScroll(this)
                  .spacing(this.spacing)
                  .password(this.password)
-@@ -423,6 +591,10 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
+@@ -414,6 +583,66 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
+         }
+     }
+ 
++    // StackRead patch: how close together, in time and in place, two taps are one double tap.
++    private static final long DOUBLE_TAP_MS = 350;
++    private static final float DOUBLE_TAP_DP = 48f;
++    private static final float DOUBLE_TAP_ZOOM = 2.5f;
++    private long lastTapAt = 0;
++    private float lastTapX = 0;
++    private float lastTapY = 0;
++
++    /**
++     * StackRead patch: a tap the reader recognised, "id|x|y|zoom" in dp from the view's corner.
++     *
++     * The viewer's own double-tap zoom and link taps both wait for the finger to lift, and the
++     * reader's tap gesture takes that lift from it, so neither ever worked. This does both from
++     * the reader's word for it: a second tap in the same spot zooms in there, or back out; any
++     * other tap opens the link under it. `zoom` is 0 for a tap that turns the page, where two quick
++     * taps are two pages and not a zoom. Answers "tapped|id|1" when a link took the tap and
++     * "tapped|id|0" when the reader should act on it itself.
++     */
++    public void setTap(String tap) {
++        if (tap == null || tap.isEmpty() || this.isRecycled()) return;
++        String[] parts = tap.split("\\|");
++        // Without a document there is nothing to zoom or follow, and no answer to give.
++        if (parts.length != 4 || this.getPageCount() == 0) return;
++        float density = getResources().getDisplayMetrics().density;
++        float x, y;
++        try {
++            x = Float.parseFloat(parts[1]) * density;
++            y = Float.parseFloat(parts[2]) * density;
++        } catch (NumberFormatException e) {
++            return;
++        }
++
++        long now = android.os.SystemClock.uptimeMillis();
++        boolean second = parts[3].equals("1")
++                && now - this.lastTapAt < DOUBLE_TAP_MS
++                && Math.hypot(x - this.lastTapX, y - this.lastTapY) < DOUBLE_TAP_DP * density;
++        // A third tap starts again, rather than making a second pair with this one.
++        this.lastTapAt = second ? 0 : now;
++        this.lastTapX = x;
++        this.lastTapY = y;
++
++        boolean opened = false;
++        if (second) {
++            if (this.enableDoubleTapZoom) {
++                boolean fitted = this.getZoom() < this.minScale * 1.05f;
++                this.zoomWithAnimation(x, y, fitted ? Math.min(DOUBLE_TAP_ZOOM, this.maxScale) : this.minScale);
++            }
++        } else {
++            opened = PageTaps.openLink(this, x, y);
++        }
++
++        WritableMap event = Arguments.createMap();
++        event.putString("message", "tapped|" + parts[0] + "|" + (opened ? 1 : 0));
++        ThemedReactContext context = (ThemedReactContext) getContext();
++        EventDispatcher dispatcher = UIManagerHelper.getEventDispatcherForReactTag(context, getId());
++        if (dispatcher != null) {
++            dispatcher.dispatchEvent(new TopChangeEvent(UIManagerHelper.getSurfaceId(this), getId(), event));
++        }
++    }
++
+     public void setEnableDoubleTapZoom(boolean enableDoubleTapZoom) {
+         this.enableDoubleTapZoom = enableDoubleTapZoom;
+     }
+@@ -423,6 +652,10 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
      }
  
      // page start from 1
@@ -660,10 +792,10 @@ index c3d3245..0d6aed2 100644
          this.page = Math.max(page, 1);
          this.handlePage(this.page - 1);
 diff --git a/node_modules/react-native-pdf/fabric/RNPDFPdfNativeComponent.js b/node_modules/react-native-pdf/fabric/RNPDFPdfNativeComponent.js
-index 43fea3b..1946278 100644
+index 43fea3b..2fece9f 100644
 --- a/node_modules/react-native-pdf/fabric/RNPDFPdfNativeComponent.js
 +++ b/node_modules/react-native-pdf/fabric/RNPDFPdfNativeComponent.js
-@@ -15,6 +15,10 @@
+@@ -15,6 +15,12 @@
     ...ViewProps,
     path: ?string,
     page: ?Int32,
@@ -671,14 +803,16 @@ index 43fea3b..1946278 100644
 +   initialPositionOffset: ?Double,
 +   // StackRead patch: search matches to draw over the pages, as JSON (see PdfView.setHighlights).
 +   highlights: ?string,
++   // StackRead patch: a tap the reader recognised, "id|x|y|zoom" (see PdfView.setTap).
++   tap: ?string,
     scale: ?Float,
     minScale: ?Float,
     maxScale: ?Float,
 diff --git a/node_modules/react-native-pdf/index.d.ts b/node_modules/react-native-pdf/index.d.ts
-index d8192b2..92c8f2b 100644
+index d8192b2..39e96fa 100644
 --- a/node_modules/react-native-pdf/index.d.ts
 +++ b/node_modules/react-native-pdf/index.d.ts
-@@ -47,6 +47,12 @@ export interface PdfProps {
+@@ -47,6 +47,16 @@ export interface PdfProps {
      progressContainerStyle?: ReactNative.StyleProp<ReactNative.ViewStyle>,
      source: Source | number,
      page?: number,
@@ -686,26 +820,33 @@ index d8192b2..92c8f2b 100644
 +    initialPositionOffset?: number,
 +    /** StackRead patch: search matches to draw, JSON `[{page, current, rects: [[l,t,r,b], ...]}]`, fractions of the page. */
 +    highlights?: string,
++    /** StackRead patch: a tap the reader recognised, "id|x|y|zoom" in dp: opens a link there, or, with zoom 1, zooms on a second one. */
++    tap?: string,
++    /** StackRead patch: the answer to a `tap`: whether a link in the document took it. */
++    onTapped?: (id: number, handled: boolean) => void,
 +    /** StackRead patch: the scroll position, reported once scrolling has settled. */
 +    onPositionChanged?: (page: number, positionOffset: number, zoom: number) => void,
      scale?: number,
      minScale?: number,
      maxScale?: number,
 diff --git a/node_modules/react-native-pdf/index.js b/node_modules/react-native-pdf/index.js
-index 916faa5..eb42c71 100644
+index 916faa5..459fb92 100644
 --- a/node_modules/react-native-pdf/index.js
 +++ b/node_modules/react-native-pdf/index.js
-@@ -428,6 +428,9 @@ export default class Pdf extends Component {
+@@ -428,6 +428,12 @@ export default class Pdf extends Component {
                  },
                  tableContents
                  );
 +            } else if (message[0] === 'positionChanged') {
 +                // StackRead patch: the settled scroll position, see PdfView.reportPosition.
 +                this.props.onPositionChanged && this.props.onPositionChanged(Number(message[1]), Number(message[2]), Number(message[3]));
++            } else if (message[0] === 'tapped') {
++                // StackRead patch: whether a link took the tap, see PdfView.setTap.
++                this.props.onTapped && this.props.onTapped(Number(message[1]), message[2] === '1');
              } else if (message[0] === 'pageChanged') {
                  this.props.onPageChanged && this.props.onPageChanged(Number(message[1]), Number(message[2]));
              } else if (message[0] === 'error') {
-@@ -437,7 +440,9 @@ export default class Pdf extends Component {
+@@ -437,7 +443,9 @@ export default class Pdf extends Component {
              } else if (message[0] === 'scaleChanged') {
                  this.props.onScaleChanged && this.props.onScaleChanged(Number(message[1]));
              } else if (message[0] === 'linkPressed') {

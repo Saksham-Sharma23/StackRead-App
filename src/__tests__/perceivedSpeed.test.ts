@@ -63,17 +63,21 @@ function progressHarness() {
     'deps',
     `
     var scrollRange = 0;
+    var shown = true;
+    var streamingDone = false;
     var window = deps.window;
     var document = deps.document;
     ${src}
     return {
       progress: progress,
       setRange: function (v) { scrollRange = v; },
+      finish: function () { streamingDone = true; },
     };
     `,
   ) as (deps: Record<string, unknown>) => {
     progress: () => number
     setRange: (v: number) => void
+    finish: () => void
   }
 
   const api = factory({
@@ -144,8 +148,8 @@ test('progress() clamps rather than reporting past the ends', () => {
   assert.equal(progress(), 1)
 })
 
-test('a document shorter than the screen reports 0 rather than dividing by zero', () => {
-  const { progress, setRange, state } = progressHarness()
+test('a document shorter than the screen is all read, once all of it is there', () => {
+  const { progress, setRange, state, finish } = progressHarness()
 
   // `measure()` computes scrollHeight - innerHeight, which is <= 0 here.
   setRange(0)
@@ -154,6 +158,10 @@ test('a document shorter than the screen reports 0 rather than dividing by zero'
 
   setRange(-400)
   assert.equal(progress(), 0, 'a negative range must not produce a negative percentage')
+
+  // Its card said "New" however often it was read (a phone, 2026-12-23).
+  finish()
+  assert.equal(progress(), 1)
 })
 
 test('measure() is what refreshes the cached range', () => {

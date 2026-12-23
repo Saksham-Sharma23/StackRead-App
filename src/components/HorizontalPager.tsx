@@ -15,7 +15,7 @@ import * as Haptics from 'expo-haptics'
 
 import type { FileEntry } from '../types'
 import { FileRenderer } from '../renderers/FileRenderer'
-import { isWebViewFormat } from '../renderers/types'
+import { isWebViewFormat, type ReaderBars } from '../renderers/types'
 import { Spring } from '../ui/motion'
 
 /**
@@ -52,8 +52,9 @@ interface Props {
   onTap?: (x: number, y: number) => void
   /** True while the scrollbar is being dragged, so paging must stand down. */
   seeking?: boolean
-  /** Passed to renderers, which own their own safe-area insets. */
+  /** Passed to renderers: whether the bars are away, and what they cover when they are not. */
   fullscreen?: boolean
+  bars?: ReaderBars
   /**
    * Written with the live swipe position, as a float file index.
    *
@@ -77,6 +78,7 @@ export function HorizontalPager({
   onTap,
   seeking,
   fullscreen,
+  bars,
   progress,
 }: Props) {
   const { width } = useWindowDimensions()
@@ -414,6 +416,7 @@ export function HorizontalPager({
                     file={file}
                     active={i === index}
                     fullscreen={fullscreen}
+                    bars={bars}
                     onScaleChange={i === index ? handleScaleChange : undefined}
                   />
                 ) : null}

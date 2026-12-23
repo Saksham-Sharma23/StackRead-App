@@ -13,6 +13,7 @@ import { fileUri } from '../storage/paths'
 import { Spring } from '../ui/motion'
 import { getPan, getZoom, setPan, setProgress, setZoom } from '../store/scroll'
 import { usePageNav } from '../store/pageNav'
+import { useReaderTap } from '../store/readerTap'
 import type { RendererProps } from './types'
 
 const MAX_SCALE = 5
@@ -194,6 +195,9 @@ export function ImageRenderer({ file, active, onScaleChange }: RendererProps) {
       runOnJS(persistView)(scale.value, tx.value, ty.value)
     })
 
+  /** The first of the two taps has already shown or hidden the bars: put them back. */
+  const keepBars = useCallback(() => useReaderTap.getState().doubled(), [])
+
   /*
    * A movement limit is what lets a zoomed image pan. The pan below waits for
    * this to fail (`Gesture.Exclusive`), and on Android a Tap's distance limit
@@ -227,6 +231,7 @@ export function ImageRenderer({ file, active, onScaleChange }: RendererProps) {
       ty.value = withSpring(nextY, Spring.smooth)
       savedScale.value = next
       runOnJS(persistView)(next, nextX, nextY)
+      runOnJS(keepBars)()
     })
 
   // Pinch and pan run together; the double-tap only wins if no drag started.

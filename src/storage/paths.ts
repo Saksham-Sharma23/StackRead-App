@@ -63,6 +63,11 @@ export function thumbFile(fileId: string): File {
   return new File(LIBRARY_DIR, `${fileId}.thumb.jpg`)
 }
 
+/** The cover of a PDF shorter than the screen (`firstPageBand`): see `coverIsMiscut`. */
+export function centredThumbFile(fileId: string): File {
+  return new File(LIBRARY_DIR, `${fileId}.centred.thumb.jpg`)
+}
+
 /*
  * There is deliberately no `isInsideLibrary()` containment check here.
  *

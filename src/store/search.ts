@@ -45,6 +45,8 @@ export interface SearchStatus {
   away?: boolean
   /** It could not be searched, which is not the same as finding nothing. */
   failed?: boolean
+  /** There is nothing in it to search: a scan, pictures of pages. */
+  textless?: boolean
 }
 
 /**
@@ -54,6 +56,7 @@ export interface SearchStatus {
 export function searchLabel(status: SearchStatus): string {
   if (status.failed) return 'failed'
   if (status.current === 0 && status.pending) return 'Searching…'
+  if (status.textless) return 'no text'
   if (status.total === 0) return 'none'
   return `${status.current}/${status.total}${status.truncated || status.pending ? '+' : ''}`
 }
@@ -127,7 +130,8 @@ export const useSearch = create<SearchState>((set, get) => ({
         Boolean(prev.truncated) === Boolean(status.truncated) &&
         Boolean(prev.pending) === Boolean(status.pending) &&
         Boolean(prev.away) === Boolean(status.away) &&
-        Boolean(prev.failed) === Boolean(status.failed)
+        Boolean(prev.failed) === Boolean(status.failed) &&
+        Boolean(prev.textless) === Boolean(status.textless)
       ) {
         return {}
       }

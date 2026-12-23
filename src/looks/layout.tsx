@@ -4,7 +4,6 @@ import { ScrubArea, usePageScrub } from '../components/PageScrubber'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import Animated, { useAnimatedStyle, useSharedValue, withDelay, withSequence, withTiming } from 'react-native-reanimated'
 import { Image } from 'expo-image'
-import { StatusBar } from 'expo-status-bar'
 
 import { thumbUri } from '../storage/paths'
 import { usePageNav } from '../store/pageNav'
@@ -26,6 +25,7 @@ import {
   type ReaderTopProps,
   type Skin,
 } from './skin'
+import { StatusIcons } from '../ui/StatusIcons'
 import { positionLabel, titleOf } from './text'
 import { useCard } from './useCard'
 import { makeKit } from './makeKit'
@@ -339,7 +339,7 @@ export function makeLayout(spec: LookSpec): Skin {
     return (
       <View style={[styles.rTop, { paddingTop: p.insetTop, height: p.insetTop + READER_TOP_H, backgroundColor: theme.bg, borderBottomColor: theme.border }]}>
         {/* From the theme the bar is drawn in, so the two always agree (AUDIT7 U7). */}
-        <StatusBar style={theme.dark ? 'light' : 'dark'} />
+        <StatusIcons light={theme.dark} covered={p.immersive} />
         <Pressable onPress={p.onBack} hitSlop={TOOL_SLOP} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Back to library">
           <Icon name="back" color={theme.fg} />
         </Pressable>

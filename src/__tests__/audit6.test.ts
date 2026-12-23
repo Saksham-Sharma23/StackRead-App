@@ -117,20 +117,18 @@ test('A1: the viewer page takes its colours from variables, set once in :root', 
   assert.equal(count('#a10004'), 1, 'accent')
   assert.equal(count('#a10006'), 1, 'surfaceAlt')
   assert.equal(count('#a10008'), 1, 'gutter')
-  // fg and surface also seed the page ink and paper; border also the config line.
+  // fg and surface also seed the page ink and paper.
   assert.equal(count('#a10002'), 2, 'fg')
   assert.equal(count('#a10007'), 2, 'surface')
-  assert.equal(count('#a10005'), 2, 'border')
+  assert.equal(count('#a10005'), 1, 'border')
   assert.ok(html.includes('--sr-dim: #a10003;'))
   // And the viewer applies a theme message to those variables.
   assert.ok(html.includes("msg.type === 'theme'") && html.includes('function applyTheme(t)'))
-  // The page separators follow the variable too.
-  assert.ok(html.includes("'var(--sr-border, ' + SR_CONFIG.border + ') '"))
 })
 
 test('A1: the renderer never rebuilds the page for a theme change; it sends one', () => {
   const r = source('renderers/WebViewRenderer.tsx')
-  const memo = r.slice(r.indexOf('const html = useMemo('), r.indexOf('const pageTheme'))
+  const memo = r.slice(r.indexOf('const html = useMemo('), r.indexOf('const sentTheme'))
   assert.ok(memo.includes('mountTheme'))
   assert.match(memo, /\[mountTheme, initialScroll, inlinedPayload\]/)
   assert.ok(!/\[theme,/.test(memo), 'a theme dependency rebuilds `source` and reloads the WebView')

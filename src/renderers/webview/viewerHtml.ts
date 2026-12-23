@@ -82,7 +82,7 @@ function makeNonce(): string {
  * interpolated into it arrives as one object instead. JSON, with `<` escaped,
  * so no value can close the script element it sits in.
  */
-function scriptConfig(config: { debug: boolean; initialScroll: number; border: string }): string {
+function scriptConfig(config: { debug: boolean; initialScroll: number }): string {
   return JSON.stringify(config).replace(/</g, '\\u003c')
 }
 
@@ -183,6 +183,14 @@ ${
     --sr-alt: ${theme.surfaceAlt};
     --sr-surface: ${theme.surface};
     --sr-gutter: ${theme.gutter};
+    /* The reader's bars lie over the page, never beside it, so showing them
+       moves nothing. top and bottom are the room the page leaves for them at
+       its two ends (settings); cover and foot are what they hide right now
+       (applyBars), 0 while they are away. */
+    --sr-top: 34px;
+    --sr-bottom: 60px;
+    --sr-cover: 0px;
+    --sr-foot: 0px;
   }
   * { box-sizing: border-box; }
   html, body {
@@ -205,22 +213,23 @@ ${
      reflowable book report its real print page number. */
   .sr-pb { display: block; height: 0; overflow: hidden; }
 
-  /* ---- paper mode: A4-proportioned sheets on a grey gutter ---- */
+  /* ---- paper mode: one sheet, on a gutter where the screen is wider ---- */
   #paper {
     margin: 0 auto;
+    /* To the foot of the screen, however little it holds: a short page used to
+       stop part way down and leave the gutter under it. */
+    min-height: 100vh;
     background: var(--sr-paper);
     box-shadow: 0 1px 6px rgba(0,0,0,0.28);
-    /* Page separators are painted, not DOM nodes, so they cost nothing to
-       scroll past and never interfere with text selection. */
-    background-repeat: repeat-y;
   }
-  #paper.paper-mode {
-    padding: 34px var(--sr-margin) 60px;
-  }
+  #paper.paper-mode { padding: var(--sr-top) var(--sr-margin) var(--sr-bottom); }
+
+  /* The room at the top is already there; a heading's own space on top of it is too much. */
+  #paper.paper-mode > :first-child, .sr-chapter:first-child > :first-child { margin-top: 0; }
 
   /* ---- flow / items modes fill the screen instead ---- */
-  #paper.flow-mode  { background: var(--sr-bg); box-shadow: none; padding: 14px 14px 60px; max-width: none; }
-  #paper.items-mode { background: var(--sr-gutter); box-shadow: none; padding: 0 0 60px; max-width: none; }
+  #paper.flow-mode  { background: var(--sr-bg); box-shadow: none; padding: var(--sr-top) 14px var(--sr-bottom); max-width: none; }
+  #paper.items-mode { background: var(--sr-gutter); box-shadow: none; padding: 0 0 var(--sr-bottom); max-width: none; }
 
   h1, h2, h3, h4 { line-height: 1.28; margin: 1.6em 0 .6em; font-weight: 650; }
   h1 { font-size: 1.7em; } h2 { font-size: 1.4em; } h3 { font-size: 1.18em; }
@@ -236,10 +245,12 @@ ${
     padding: .15em .38em; border-radius: 4px;
     font: .88em/1.5 ui-monospace, Menlo, Consolas, monospace;
   }
+  /* Wrapped. A sideways drag turns the file, so a line running off the edge of a
+     code block could not be reached at all. */
   pre {
     background: var(--sr-code, var(--sr-alt));
     padding: 12px 14px; border-radius: 9px;
-    overflow-x: auto;
+    white-space: pre-wrap; overflow-wrap: anywhere;
   }
   pre code { background: none; padding: 0; }
   img { max-width: 100%; height: auto; }
@@ -278,24 +289,30 @@ ${
   /* Wide tables (AUDIT5 D7). An overflowing table fades out at its right edge,
      so it reads as cut off and scrollable rather than simply ending; the fade
      goes once it is scrolled to the end. */
-  .sr-scroll-x.sr-overflow {
-    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
-    mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+  .sr-edge {
+    position: absolute; z-index: 5; width: 36px; pointer-events: none;
+    background: linear-gradient(to right, transparent, var(--sr-paper));
   }
-  .sr-scroll-x.sr-overflow.sr-at-end { -webkit-mask-image: none; mask-image: none; }
+  .sr-scroll-x.sr-at-end + .sr-edge { display: none; }
   /* Fit columns: the whole sheet at the page's width, cells wrapping. */
   #paper.sr-fit table { width: 100%; min-width: 0; table-layout: fixed; font-size: 12px; }
   #paper.sr-fit th, #paper.sr-fit td { white-space: normal; overflow-wrap: anywhere; padding: 5px 6px; }
+  /* Drawn the other way round from the page, so they show on any of them, and
+     above the reader's own bars whenever those are up. */
   .sr-table-hint, .sr-fit-toggle {
     position: fixed; z-index: 20; border-radius: 18px;
-    background: rgba(20, 20, 26, 0.88); color: #fff; font-size: 13px;
+    background: var(--sr-ink); color: var(--sr-paper); font-size: 13px;
+    transition: bottom 200ms ease-out, opacity 400ms;
   }
   .sr-table-hint {
-    left: 50%; bottom: 84px; transform: translateX(-50%);
-    padding: 8px 14px; max-width: 86vw; text-align: center;
-    transition: opacity 400ms; pointer-events: none;
+    left: 50%; bottom: calc(var(--sr-foot) + 72px); transform: translateX(-50%);
+    padding: 8px 14px; width: max-content; max-width: 86vw; text-align: center;
+    pointer-events: none;
   }
-  .sr-fit-toggle { right: 14px; bottom: 84px; padding: 8px 14px; border: 0; font-weight: 600; }
+  .sr-fit-toggle {
+    right: 14px; bottom: calc(var(--sr-foot) + 20px); min-height: 40px;
+    padding: 8px 16px; border: 0; font-weight: 600;
+  }
   /* A Markdown table is prose, not a grid: its cells wrap and the table fits
      the page when it can, scrolling only past min-content (markdown.ts). */
   table.sr-md { width: auto; min-width: 0; font-size: 0.9em; }
@@ -343,7 +360,7 @@ ${
 
   /* ---- sheet tabs ---- */
   .sr-tabs {
-    position: sticky; top: 0; z-index: 3;
+    position: sticky; top: var(--sr-cover); z-index: 6; transition: top 200ms ease-out;
     display: flex; gap: 6px; overflow-x: auto;
     padding: 8px 2px; margin-bottom: 4px;
     background: var(--sr-bg);
@@ -356,7 +373,7 @@ ${
     background: var(--sr-alt); color: var(--sr-dim);
     font-size: 13px; font-weight: 500;
   }
-  .sr-tab.active { background: var(--sr-accent); border-color: var(--sr-accent); color: #fff; }
+  .sr-tab.active { background: var(--sr-accent); border-color: var(--sr-accent); color: var(--sr-bg); }
   .sr-sheet { display: none; }
   .sr-sheet.active { display: block; }
   /* A book keeps its own typefaces (bookCss.ts) until the reader picks one in
@@ -514,7 +531,7 @@ ${
         )}</script>`
   }
 <script nonce="${nonce}">
-var SR_CONFIG = ${scriptConfig({ debug, initialScroll, border: theme.border })};
+var SR_CONFIG = ${scriptConfig({ debug, initialScroll })};
 ${VIEWER_SCRIPT}
 </script>
 </body>

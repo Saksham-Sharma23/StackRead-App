@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { noteError } from '../ui/crashLog'
-import { StyleSheet } from 'react-native'
+import { StyleSheet, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated'
 import { WebView, type WebViewMessageEvent } from 'react-native-webview'
 
 import { getScroll, setScroll, setProgress, getAnchor, setAnchor } from '../store/scroll'
@@ -10,13 +9,13 @@ import { usePageNav } from '../store/pageNav'
 import { useSearch } from '../store/search'
 import { useReaderSettings, type ReaderSettings } from '../store/readerSettings'
 import { useLook, useTheme, type Theme } from '../ui/theme'
+import { READER_TOP_H } from '../looks/skin'
 import { useAppearance } from '../store/appearance'
 import { useReaderTap } from '../store/readerTap'
-import { pageColors, readingFontFamily } from '../looks/readingFonts'
+import { pageColors, pageParts, readingFontFamily } from '../looks/readingFonts'
 import { loadReadingFontCss } from '../looks/readingFontLoader'
-import { Spring } from '../ui/motion'
 import { LoadingCover } from '../components/LoadingCover'
-import { buildViewerHtml, type ViewerTheme } from './webview/viewerHtml'
+import { buildViewerHtml, isDarkColor, type ViewerTheme } from './webview/viewerHtml'
 import type { Prepared, PreparedImage } from './webview/prepare'
 import { prepareAndCache } from './webview/prepareOnce'
 import { strToU8 } from 'fflate'
@@ -28,7 +27,7 @@ import { readPrepared, readPreparedAsync, writePrepared } from './webview/diskCa
 import { LIBRARY_DIR } from '../storage/paths'
 import { File } from 'expo-file-system'
 import { PERF, now, perf } from '../ui/perf'
-import type { RendererProps } from './types'
+import type { ReaderBars, RendererProps } from './types'
 import { offerExternalLink } from './externalLink'
 import { ErrorView } from '../components/ErrorView'
 import { PdfPasswordPrompt } from '../components/PdfPasswordPrompt'
@@ -87,7 +86,7 @@ type Payload = {
  * The reading fonts are the same in every look; Classic's pages are its own
  * (`pageColors`).
  */
-function viewerSettings(s: ReaderSettings, theme: Theme, classic: boolean, fontFamily: string) {
+function viewerSettings(s: ReaderSettings, theme: Theme, classic: boolean, fontFamily: string, room: ReaderBars) {
   const p = pageColors(s.theme, classic, theme)
   return {
     fontSize: s.fontSize,
@@ -98,22 +97,19 @@ function viewerSettings(s: ReaderSettings, theme: Theme, classic: boolean, fontF
     fontFamily,
     link: p.link,
     code: p.code,
+    top: room.top,
+    bottom: room.bottom,
   }
 }
 
-/** The colours the viewer page takes from the app theme. */
-function viewerTheme(theme: Theme): ViewerTheme {
-  return {
-    bg: theme.bg,
-    fg: theme.fg,
-    fgDim: theme.fgDim,
-    accent: theme.accent,
-    border: theme.border,
-    surfaceAlt: theme.surfaceAlt,
-    surface: theme.surface,
-    gutter: theme.gutter,
-  }
-}
+/**
+ * Room left under the end of a document: the bottom bar's own line, so the last
+ * words can be read above it. Not the whole stack of the group's dots and the
+ * next file's name, which would end every document in an empty third of a screen.
+ */
+const END_ROOM = 80
+/** Between the top bar and the first line. */
+const START_GAP = 10
 
 function sameViewerTheme(a: ViewerTheme, b: ViewerTheme): boolean {
   return (Object.keys(a) as (keyof ViewerTheme)[]).every((k) => a[k] === b[k])
@@ -219,7 +215,7 @@ function allowOnlyBundledContent(req: { url: string }): boolean {
   return req.url === 'about:blank' || req.url.startsWith('data:')
 }
 
-export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: RendererProps) {
+export function WebViewRenderer({ file, active, fullscreen, bars, onScaleChange }: RendererProps) {
   const theme = useTheme()
   const classic = useLook() === 'classic'
   const insets = useSafeAreaInsets()
@@ -240,6 +236,9 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
   const lineHeight = useReaderSettings((s) => s.lineHeight)
   const margin = useReaderSettings((s) => s.margin)
   const readerTheme = useReaderSettings((s) => s.theme)
+  // Two numbers, not an object: the settings below are sent again whenever they change.
+  const roomTop = (bars?.top ?? insets.top + READER_TOP_H) + START_GAP
+  const roomBottom = insets.bottom + END_ROOM
 
   /*
    * The reading font (TASKS3 L5).
@@ -293,7 +292,10 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
       ...viewerFields(cached),
       scroll: getScroll(file.id),
       anchor: getAnchor(file.id),
-      settings: viewerSettings({ fontSize, lineHeight, margin, theme: readerTheme }, theme, classic, lookFont),
+      settings: viewerSettings({ fontSize, lineHeight, margin, theme: readerTheme }, theme, classic, lookFont, {
+        top: roomTop,
+        bottom: roomBottom,
+      }),
       // The same rule as `apply()` below. Left out, the viewer took the first
       // sections of a cached book for the whole of it, and gave up on a saved
       // place further in instead of waiting for it (AUDIT7 R1).
@@ -412,23 +414,24 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
 
 
   const settings = useMemo(
-    () => viewerSettings({ fontSize, lineHeight, margin, theme: readerTheme }, theme, classic, lookFont),
-    [fontSize, lineHeight, margin, readerTheme, theme, classic, lookFont],
+    () =>
+      viewerSettings({ fontSize, lineHeight, margin, theme: readerTheme }, theme, classic, lookFont, {
+        top: roomTop,
+        bottom: roomBottom,
+      }),
+    [fontSize, lineHeight, margin, readerTheme, theme, classic, lookFont, roomTop, roomBottom],
   )
 
-  // Animated so entering fullscreen expands the page rather than snapping it.
-  const inset = useSharedValue(1)
-
-  useEffect(() => {
-    inset.value = withSpring(fullscreen ? 0 : 1, Spring.smooth)
-  }, [fullscreen, inset])
-
-  const insetStyle = useAnimatedStyle(() => ({
-    marginTop: insets.top * inset.value,
-    marginBottom: insets.bottom * inset.value,
-  }))
-
-  const webViewStyle = useMemo(() => ({ backgroundColor: theme.bg }), [theme.bg])
+  /*
+   * The page's own colours, all of them: see `pageParts`. Behind the WebView and
+   * under the loading cover too, so a light page does not open out of a black one.
+   */
+  const pageTheme: ViewerTheme = useMemo(() => pageParts(readerTheme, classic, theme), [readerTheme, classic, theme])
+  const coverTheme = useMemo(
+    () => ({ ...theme, ...pageTheme, dark: isDarkColor(pageTheme.bg) }),
+    [theme, pageTheme],
+  )
+  const webViewStyle = useMemo(() => ({ backgroundColor: pageTheme.bg }), [pageTheme.bg])
 
   const initialScroll = useRef(getScroll(file.id)).current
 
@@ -443,7 +446,7 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
    * phone to dark mode, or changing look from the reader's ⋯ menu, did it.
    * Later themes travel as a `theme` message instead (the effect below).
    */
-  const mountTheme = useRef(viewerTheme(theme)).current
+  const mountTheme = useRef(pageTheme).current
   const html = useMemo(
     () =>
       buildViewerHtml(
@@ -467,11 +470,10 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
   )
 
   /*
-   * A theme change restyles the page in place: its colours are CSS variables
-   * (`applyTheme` in viewer.js). Sent once the page has booted, and only for a
+   * A theme or page colour change restyles the page in place: its colours are
+   * CSS variables (`applyTheme` in viewer.js). Sent once the page has booted, and only for a
    * theme other than the one the page was built with.
    */
-  const pageTheme = useMemo(() => viewerTheme(theme), [theme])
   const sentTheme = useRef(mountTheme)
   useEffect(() => {
     // A fresh WebView (a restart or a retry) is built from `html`, so it starts
@@ -484,6 +486,19 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
     webRef.current.postMessage(JSON.stringify({ type: 'theme', theme: pageTheme }))
     sentTheme.current = pageTheme
   }, [booted, pageTheme])
+
+  /*
+   * What the reader's bars cover now. The page is never resized for them: it
+   * was, by the height of the status bar, so every tap that showed the bars
+   * pushed the text down under the reader's eyes, and each resize laid a long
+   * book out again. A page that has just started has 0 for both.
+   */
+  const barTop = fullscreen ? 0 : (bars?.top ?? 0)
+  const barBottom = fullscreen ? 0 : (bars?.bottom ?? 0)
+  useEffect(() => {
+    if (!booted || !webRef.current) return
+    webRef.current.postMessage(JSON.stringify({ type: 'bars', top: barTop, bottom: barBottom }))
+  }, [booted, barTop, barBottom])
 
   /*
    * Latest settings without making them a load dependency.
@@ -1079,12 +1094,12 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
   const tapCount = useReaderTap((s) => s.n)
   useEffect(() => {
     if (!tapCount || !active || !rendered || !webRef.current) return
-    // Where it landed, in the page's own coordinates: the pager's, less the
-    // inset the page sits below. The page clicks whatever there acts on a
-    // click and answers with 'tapResult' (store/readerTap).
+    // Where it landed: the page fills the pager, so its coordinates are the
+    // pager's. The page clicks whatever there acts on a click and answers with
+    // 'tapResult' (store/readerTap).
     const { x, y } = useReaderTap.getState()
-    webRef.current.postMessage(JSON.stringify({ type: 'tap', id: tapCount, x, y: y - insets.top * inset.value }))
-  }, [tapCount, active, rendered, insets.top, inset])
+    webRef.current.postMessage(JSON.stringify({ type: 'tap', id: tapCount, x, y }))
+  }, [tapCount, active, rendered])
 
   // The page on screen answers taps; a neighbour off screen does not.
   useEffect(() => {
@@ -1363,7 +1378,7 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
   }
 
   return (
-    <Animated.View style={[styles.fill, { backgroundColor: theme.bg }, insetStyle]}>
+    <View style={[styles.fill, { backgroundColor: pageTheme.bg }]}>
       <WebView
         key={webKey}
         ref={webRef}
@@ -1400,8 +1415,8 @@ export function WebViewRenderer({ file, active, fullscreen, onScaleChange }: Ren
         the DOM and measured, so uncovering at `payload` shows a blank white
         page — the one frame this whole component exists to avoid.
       */}
-      {!rendered && active && <LoadingCover theme={theme} thumbhash={file.thumbhash} />}
-    </Animated.View>
+      {!rendered && active && <LoadingCover theme={coverTheme} thumbhash={file.thumbhash} />}
+    </View>
   )
 }
 

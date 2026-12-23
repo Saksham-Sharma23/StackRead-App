@@ -3,7 +3,8 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator'
 
 import type { FileEntry } from '../types'
 import { usableTitle } from '../looks/text'
-import { LIBRARY_DIR, fileUri, thumbFile } from './paths'
+import type { PageBand } from '../renderers/pdfPosition'
+import { LIBRARY_DIR, centredThumbFile, fileUri, thumbFile } from './paths'
 import { storage, thumbBusyKey, thumbFailKey } from './mmkv'
 import { extractCover, type CoverFormat } from './covers'
 import { thumbHashFor } from './thumbhash'
@@ -306,6 +307,16 @@ export async function ensureThumbnail(entry: FileEntry): Promise<ThumbResult | n
 }
 
 /**
+ * Whether a cover was cut from the wrong place: a document shorter than the
+ * screen, covered by a version that took the top of the frame for the top of the
+ * page. Told by its file name, so each is made again once, and the new name is
+ * also what stops the board showing the old picture from its cache.
+ */
+export function coverIsMiscut(entry: FileEntry, page: PageBand): boolean {
+  return page.top > 0 && entry.thumb === thumbFile(entry.id).name
+}
+
+/**
  * Records an already-rendered page image as a file's card thumbnail.
  *
  * Called by `PdfRenderer` with a `react-native-view-shot` capture of page one.
@@ -328,23 +339,23 @@ export async function captureFirstPage(
   entry: FileEntry,
   renderedUri: string,
   /**
-   * The share of the capture's height that is page 1, from the top.
+   * Where page 1 is in the capture, as shares of its height (`firstPageBand`).
    *
    * The reader and the cover factory now capture a full-window frame — the
    * same frame the instant-open preview shows (`storage/pdfPreview`) — in
-   * which page 1 is fit to width at the top and the gutter, or page 2, fills
-   * the rest. The card wants the page alone, so it is cropped to this before
-   * the downscale. 1 means "use the whole image".
+   * which page 1 is fit to width and the gutter, or page 2, fills the rest. The card wants the page alone, so it is cropped to this before
+   * the downscale. The default is the whole image.
    */
-  pageFraction = 1,
+  page: PageBand = { top: 0, height: 1 },
 ): Promise<ThumbResult | null> {
-  if (entry.thumb) return { thumb: entry.thumb, thumbhash: entry.thumbhash }
-  if (attempted.has(entry.id)) return null
-  if (failedBefore(entry.id)) return null
+  const redo = coverIsMiscut(entry, page)
+  if (entry.thumb && !redo) return { thumb: entry.thumb, thumbhash: entry.thumbhash }
+  if (!redo && attempted.has(entry.id)) return null
+  if (!redo && failedBefore(entry.id)) return null
   attempted.add(entry.id)
 
-  const target = thumbFile(entry.id)
-  const basename = `${entry.id}.thumb.jpg`
+  const target = page.top > 0 ? centredThumbFile(entry.id) : thumbFile(entry.id)
+  const basename = target.name
   if (target.exists) {
     return { thumb: basename, thumbhash: (await thumbHashFor(target.uri)) ?? undefined }
   }
@@ -352,12 +363,13 @@ export async function captureFirstPage(
   await acquire()
   try {
     const ctx = ImageManipulator.manipulate(renderedUri)
-    if (pageFraction > 0 && pageFraction < 0.999) {
+    if (page.height > 0 && page.height < 0.999) {
       // The crop is in pixels, and the capture's pixel size depends on the
       // device's density — so it is measured rather than computed.
       const probe = await ImageManipulator.manipulate(renderedUri).renderAsync()
-      const height = Math.max(1, Math.round(probe.height * pageFraction))
-      ctx.crop({ originX: 0, originY: 0, width: probe.width, height })
+      const originY = Math.min(probe.height - 1, Math.round(probe.height * page.top))
+      const height = Math.max(1, Math.min(probe.height - originY, Math.round(probe.height * page.height)))
+      ctx.crop({ originX: 0, originY, width: probe.width, height })
     }
     ctx.resize({ width: THUMB_WIDTH })
     const rendered = await ctx.renderAsync()

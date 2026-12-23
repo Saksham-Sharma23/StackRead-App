@@ -1,4 +1,4 @@
-import type { ReadingFont } from './appearance.ts'
+import { luminance, type ReadingFont } from './appearance.ts'
 import { READING_PALETTES, type ReadingPalette, type ReadingThemeName } from './palettes.ts'
 
 /**
@@ -115,6 +115,75 @@ export function pageColors(key: PageThemeKey, classic: boolean, app: { dark: boo
     if (own) return own
   }
   return lookPageColors(key, app.dark)
+}
+
+/** Everything else a page draws besides its paper and ink. */
+export interface PageParts {
+  bg: string
+  fg: string
+  fgDim: string
+  accent: string
+  border: string
+  surfaceAlt: string
+  surface: string
+  gutter: string
+}
+
+const channels = (hex: string) => {
+  const h = hex.length === 4 ? hex.replace(/[0-9a-f]/gi, '$&$&') : hex
+  return [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16))
+}
+
+/** `a` moved toward `b` by `t`, 0..1. */
+function mix(a: string, b: string, t: number): string {
+  const to = channels(b)
+  return `#${channels(a)
+    .map((c, i) => Math.round(c + (to[i] - c) * t).toString(16).padStart(2, '0'))
+    .join('')}`
+}
+
+/** The ink, as pale as it can be on this page and still be read. */
+function faint(ink: string, page: string): string {
+  for (let t = 0.35; t > 0; t -= 0.05) {
+    const c = mix(ink, page, t)
+    if (contrast(c, page) >= 4.5) return c
+  }
+  return ink
+}
+
+/**
+ * A page's table cells, rules, code blocks and faint text, made from the page's
+ * own two colours.
+ *
+ * They used to be the app theme's. A Paper page in a dark app then drew its
+ * tables with the app's near-black cells and the page's near-black ink: a
+ * spreadsheet that could not be read at all, found on a phone. Only Classic's
+ * Auto page is the app's own surface, so only it takes the app's colours.
+ */
+export function pageParts(key: PageThemeKey, classic: boolean, app: PageParts & { dark: boolean }): PageParts {
+  if (classic && key === 'system') {
+    const { bg, fg, fgDim, accent, border, surfaceAlt, surface, gutter } = app
+    return { bg, fg, fgDim, accent, border, surfaceAlt, surface, gutter }
+  }
+  const p = pageColors(key, classic, app)
+  const dark = luminance(p.page) < 0.2
+  return {
+    bg: p.page,
+    surface: p.page,
+    fg: p.ink,
+    fgDim: 'ink2' in p && contrast(p.ink2 as string, p.page) >= 4.5 ? (p.ink2 as string) : faint(p.ink, p.page),
+    // Classic's pages name no link colour; the app's will do where it can be read.
+    accent: p.link || (contrast(app.accent, p.page) >= 4.5 ? app.accent : p.ink),
+    border: mix(p.page, p.ink, 0.2),
+    surfaceAlt: p.code || mix(p.page, p.ink, 0.07),
+    gutter: dark ? mix(p.page, '#000000', 0.45) : mix(p.page, p.ink, 0.1),
+  }
+}
+
+/** WCAG contrast of two hex colours. */
+function contrast(a: string, b: string): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
 }
 
 /** The order the Display sheet shows page themes in, with their names. */

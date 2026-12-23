@@ -1,5 +1,4 @@
 import { StyleSheet, View } from 'react-native'
-import { StatusBar } from 'expo-status-bar'
 
 import { Dropdown } from '../components/Dropdown'
 import { PageDots } from '../components/PageDots'
@@ -7,6 +6,7 @@ import { PageScrubber } from '../components/PageScrubber'
 import { ToolButton } from '../components/ToolButton'
 import { usePageNav } from '../store/pageNav'
 import type { ReaderBottomProps, ReaderTopProps, Skin } from './skin'
+import { StatusIcons } from '../ui/StatusIcons'
 import { titleOf } from './text'
 
 /**
@@ -28,10 +28,10 @@ export type ReaderSlots = Pick<Skin, 'ReaderTop' | 'ReaderBottom'>
 /** Classic's bars are near-black over any page, in light and dark alike. */
 const INK = '#fff'
 
-function ClassicReaderTop({ insetTop, file, groupTitle, onBack, onFile, onGroup, onMenu }: ReaderTopProps) {
+function ClassicReaderTop({ insetTop, immersive, file, groupTitle, onBack, onFile, onGroup, onMenu }: ReaderTopProps) {
   return (
     <View style={[styles.topBar, { paddingTop: insetTop + 8 }]}>
-      <StatusBar style="light" />
+      <StatusIcons light covered={immersive} />
       <ToolButton
         glyph="‹"
         icon="back"

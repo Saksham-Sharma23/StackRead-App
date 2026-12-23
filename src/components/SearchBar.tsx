@@ -94,7 +94,14 @@ export function SearchBar({ fileId, theme, topOffset, unsupportedReason }: Props
   const searched = Boolean(status && status.query === query && query.length > 0)
 
   const countLabel = unsupportedReason || !status || !searched ? '' : searchLabel(status)
-  const failed = searched && status?.failed === true
+  // Why there is nothing to step through, when that is not simply "no matches".
+  const why = !searched
+    ? ''
+    : status?.failed
+      ? 'This file could not be searched.'
+      : status?.textless
+        ? 'This file is pictures of pages, with no text to search.'
+        : ''
   // Offered whatever the box says now: clearing it does not take them back.
   const away = status?.away === true
 
@@ -146,10 +153,10 @@ export function SearchBar({ fileId, theme, topOffset, unsupportedReason }: Props
         A match can be hundreds of pages from what they were reading, and
         nothing on the page led back (AUDIT7 R6).
       */}
-      {(away || failed) && (
+      {(away || why !== '') && (
         <View style={styles.row}>
           <Text style={[styles.note, { color: theme.fgDim }, fonts.body]}>
-            {failed ? 'This file could not be searched.' : ''}
+            {why}
           </Text>
           {away && (
             <Pressable

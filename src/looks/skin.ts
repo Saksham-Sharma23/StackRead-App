@@ -67,6 +67,8 @@ export interface EmptyBoardProps {
 export interface ReaderTopProps {
   theme: Theme
   insetTop: number
+  /** The document has the whole screen and the status bar is hidden, for `StatusIcons`. */
+  immersive: boolean
   file: FileEntry
   groupId: string
   groupTitle: string

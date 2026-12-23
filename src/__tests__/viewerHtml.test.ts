@@ -816,6 +816,6 @@ test('the generated viewer script is current with viewer.js', () => {
   )
   // And the page inlines it after its config line, with nothing interpolated into it.
   const html = read('../renderers/webview/viewerHtml.ts')
-  assert.ok(html.includes('var SR_CONFIG = ${scriptConfig({ debug, initialScroll, border: theme.border })};\n${VIEWER_SCRIPT}'))
+  assert.ok(html.includes('var SR_CONFIG = ${scriptConfig({ debug, initialScroll })};\n${VIEWER_SCRIPT}'))
   assert.doesNotMatch(script, /<\/script/i, 'the script is inlined in a script element')
 })

@@ -13,7 +13,7 @@ import Pdf, { type PdfRef } from 'react-native-pdf'
 
 import { LoadingCover } from '../components/LoadingCover'
 import { fileUri } from '../storage/paths'
-import { captureFirstPage } from '../storage/thumbs'
+import { captureFirstPage, coverIsMiscut } from '../storage/thumbs'
 import {
   discardCapture,
   existingPreview,
@@ -22,9 +22,10 @@ import {
   saveResumePreview,
 } from '../storage/pdfPreview'
 import { getScroll, setScroll, setProgress, getPdfPosition, setPdfPosition } from '../store/scroll'
-import { restorablePdfOffset, samePdfPosition, type PdfPosition } from './pdfPosition'
+import { PDF_PAGE_GAP, firstPageBand, restorablePdfOffset, samePdfPosition, type PdfPosition } from './pdfPosition'
 import { useLibrary } from '../store/library'
 import { usePageNav } from '../store/pageNav'
+import { useReaderTap } from '../store/readerTap'
 import { useSearch } from '../store/search'
 import { usePdfSearch } from './usePdfSearch'
 import { heldBySearch, type SearchHold } from './searchHold'
@@ -364,11 +365,12 @@ export function PdfRenderer({ file, active, onScaleChange }: RendererProps) {
   const captured = useRef(false)
 
   const captureFirstFrame = useCallback(
-    (pageSize: { width: number; height: number }) => {
+    (pageSize: { width: number; height: number }, pages: number) => {
       // `initialOffset` set means the open landed somewhere inside page 1, not at its top.
       if (captured.current || initialPage !== 1 || initialOffset !== null) return
       const needPreview = !existingPreview(file.id, frameAtMount.width, frameAtMount.height)
-      if (!needPreview && file.thumb) return
+      const needCover = !file.thumb || coverIsMiscut(file, firstPageBand(viewSize.current, pageSize, pages))
+      if (!needPreview && !needCover) return
       captured.current = true
 
       /*
@@ -394,19 +396,15 @@ export function PdfRenderer({ file, active, onScaleChange }: RendererProps) {
           const shot = await captureRef(pdfViewRef, { format: 'jpg', quality: 0.85, result: 'tmpfile' })
           if (moved.current) return
 
-          // How much of the frame is page 1, so the cover can be cropped to it.
-          const view = viewSize.current
-          const pageFraction =
-            view.width > 0 && view.height > 0 && pageSize.width > 0
-              ? Math.min(1, (view.width * (pageSize.height / pageSize.width)) / view.height)
-              : 1
-
-          if (!file.thumb) {
-            const result = await captureFirstPage(file, shot, pageFraction)
+          if (needCover) {
+            // Cropped to page 1, wherever in the frame it is.
+            const page = firstPageBand(viewSize.current, pageSize, pages)
+            const result = await captureFirstPage(file, shot, page)
             if (result) useLibrary.getState().setThumb(file.id, result.thumb, result.thumbhash)
           }
           // Last: `savePreview` takes ownership of the capture and deletes it.
-          if (needPreview) savePreview(file.id, frameAtMount.width, frameAtMount.height, shot)
+          // Kept even when only the cover was wanted: it is the same frame.
+          savePreview(file.id, frameAtMount.width, frameAtMount.height, shot)
         } catch {
           // A preview and a cover are niceties; never let them reach the reader.
         }
@@ -509,6 +507,33 @@ export function PdfRenderer({ file, active, onScaleChange }: RendererProps) {
     if (activeLinkRef.current) offerExternalLink(url)
   }, [])
 
+  /*
+   * Links, and double-tap zoom. The view has both, but waits for the finger to
+   * lift, and the reader's tap gesture takes the lift from it: neither had ever
+   * worked. So the page on screen has the first say on a tap (store/readerTap):
+   * the patched view is told where it landed, follows a link there, or zooms on
+   * the second tap in one spot, and says whether a link took it. When none did,
+   * the reader does what it does with any tap; twice for a double tap, which
+   * leaves the bars as they were.
+   *
+   * Only taps from now on, never the last one before this file was on screen.
+   */
+  const [tap, setTap] = useState('')
+  useEffect(() => {
+    if (!active || !ready) return
+    useReaderTap.getState().setAnswerer(file.id)
+    const stop = useReaderTap.subscribe((now, before) => {
+      if (now.n !== before.n) setTap(`${now.n}|${now.x}|${now.y}|${now.last?.turns ? 0 : 1}`)
+    })
+    return () => {
+      stop()
+      useReaderTap.getState().clearAnswerer(file.id)
+    }
+  }, [active, ready, file.id])
+  const handleTapped = useCallback((id: number, handled: boolean) => {
+    useReaderTap.getState().answer(id, handled)
+  }, [])
+
   const handleError = useCallback(
     (e: unknown) => {
       // A document that failed to load is not loading; nothing to wait for.
@@ -565,7 +590,7 @@ export function PdfRenderer({ file, active, onScaleChange }: RendererProps) {
          */
         return
       }
-      if (activeRef.current) captureFirstFrame(size)
+      if (activeRef.current) captureFirstFrame(size, numberOfPages)
     },
     [file.id, initialPage, report, captureFirstFrame, markSettled],
   )
@@ -624,6 +649,8 @@ export function PdfRenderer({ file, active, onScaleChange }: RendererProps) {
            * and DOIs could not be followed. Same prompt as the WebView's.
            */
           onPressLink={handlePressLink}
+          tap={tap}
+          onTapped={handleTapped}
           minScale={1}
           maxScale={5}
           // Continuous vertical scroll through the whole document, the way Drive
@@ -636,7 +663,7 @@ export function PdfRenderer({ file, active, onScaleChange }: RendererProps) {
           fitPolicy={0}
           // A gap against the gutter colour is what makes each page read as a
           // separate sheet, the way Drive shows a document.
-          spacing={14}
+          spacing={PDF_PAGE_GAP}
           trustAllCerts={false}
           renderActivityIndicator={renderNothing}
           style={pdfStyle}

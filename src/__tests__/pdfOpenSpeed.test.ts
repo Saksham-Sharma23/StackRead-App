@@ -74,6 +74,7 @@ test('the native view reloads only when the document or its load settings change
    */
   const files = [...patch.matchAll(/^diff --git a\/node_modules\/react-native-pdf\/(\S+)/gm)].map((m) => m[1]).sort()
   assert.deepEqual(files, [
+    'android/src/main/java/com/github/barteksc/pdfviewer/PageTaps.java',
     'android/src/main/java/com/github/barteksc/pdfviewer/SharpPages.java',
     'android/src/main/java/org/wonday/pdf/PdfManager.java',
     'android/src/main/java/org/wonday/pdf/PdfView.java',

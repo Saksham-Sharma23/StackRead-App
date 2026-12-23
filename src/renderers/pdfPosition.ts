@@ -72,3 +72,33 @@ export function restorablePdfOffset(
   // Zero is the top of the document, where page 1 already lands.
   return position.offset > 0 && position.offset <= 1 ? position.offset : null
 }
+
+/** The gap the PDF view leaves between pages, in dp. */
+export const PDF_PAGE_GAP = 14
+
+/** Where page 1 is in a frame of the document's top, as shares of the frame's height. */
+export interface PageBand {
+  top: number
+  height: number
+}
+
+/**
+ * Page 1 fills the width from the top, except in a document shorter than the
+ * frame: the view centres that one, with the gutter above and below. A cover cut
+ * from the top of the frame then began with a black band and lost the bottom of
+ * the page (a one-page bill, 2026-12-23). The other pages are taken to be the
+ * size of the first, which is all the view reports.
+ */
+export function firstPageBand(
+  frame: { width: number; height: number },
+  page: { width: number; height: number },
+  pages: number,
+): PageBand {
+  if (!(frame.width > 0 && frame.height > 0 && page.width > 0 && page.height > 0)) return { top: 0, height: 1 }
+  const length = frame.width * (page.height / page.width)
+  const whole = length * pages + PDF_PAGE_GAP * (pages - 1)
+  return {
+    top: Math.max(0, (frame.height - whole) / 2 / frame.height),
+    height: Math.min(1, length / frame.height),
+  }
+}

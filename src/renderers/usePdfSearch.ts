@@ -5,7 +5,7 @@ import { fileUri } from '../storage/paths'
 import { useSearch } from '../store/search'
 import { noteError } from '../ui/crashLog'
 import { usePageNav } from '../store/pageNav'
-import { isAvailable, search } from '../../modules/pdf-text/src'
+import { extractText, isAvailable, pageText, search } from '../../modules/pdf-text/src'
 import { getPdfPassword } from '../store/pdfPasswords'
 import type { SearchHit } from '../search/types'
 import type { SearchHold } from './searchHold'
@@ -49,6 +49,16 @@ export function firstHitFrom(hits: readonly SearchHit[], page: number): number {
   return Math.max(0, at)
 }
 
+/**
+ * Whether a PDF has any text at all. A scan is pictures of pages: every search of
+ * it finds nothing, and "none" alone says the word is not there when nobody
+ * looked. Page 1 answers for nearly every document that has text.
+ */
+export async function pdfHasText(uri: string, password?: string): Promise<boolean> {
+  if ((await pageText(uri, 1, password)).trim() !== '') return true
+  return (await extractText(uri, password)).text.trim() !== ''
+}
+
 const NO_MATCHES: PdfMatches = { hits: [], current: -1 }
 
 export function usePdfSearch(
@@ -72,6 +82,8 @@ export function usePdfSearch(
    */
   const activeQuery = useRef('')
   const truncated = useRef(false)
+  /** Whether this file has text to search, once a search that found nothing has asked. */
+  const hasText = useRef<boolean | null>(null)
   /** The page being read when the search began, and whether a match has left it. */
   const start = useRef(1)
   const away = useRef(false)
@@ -150,6 +162,12 @@ export function usePdfSearch(
         // A protected PDF is searched with the password that opened it (AUDIT5 A16).
         const result = await search(fileUri(file.storedName), file.id, { text: query }, getPdfPassword(file.id))
         if (cancelled || mine !== generation.current) return
+        if (result.hits.length > 0) hasText.current = true
+        else if (hasText.current === null) {
+          const found = await pdfHasText(fileUri(file.storedName), getPdfPassword(file.id)).catch(() => true)
+          if (cancelled || mine !== generation.current) return
+          hasText.current = found
+        }
 
         // From where they were, not from page 1 (AUDIT7 R6).
         const at = firstHitFrom(result.hits, start.current)
@@ -171,6 +189,7 @@ export function usePdfSearch(
           current: result.hits.length ? at + 1 : 0,
           truncated: result.truncated,
           away: away.current,
+          textless: hasText.current === false,
         })
       } catch (e) {
         /*

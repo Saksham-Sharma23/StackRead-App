@@ -1,6 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
-import { StatusBar } from 'expo-status-bar'
 import * as SplashScreen from 'expo-splash-screen'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
@@ -9,6 +8,7 @@ import { ReducedMotionConfig, ReduceMotion } from 'react-native-reanimated'
 import type { FileEntry } from './src/types'
 import { LibraryScreen } from './src/screens/LibraryScreen'
 import { ReaderTransition } from './src/components/ReaderTransition'
+import { StatusIcons } from './src/ui/StatusIcons'
 import { ThemeVeil } from './src/ui/ThemeVeil'
 import { useLastRead } from './src/store/lastRead'
 import type { OpenRect } from './src/ui/openTransition'
@@ -329,7 +329,7 @@ function Root() {
         The board's. A reader bar sets its own while it is up, to suit its own
         background, and so does the Appearance screen: the last one mounted wins.
       */}
-      <StatusBar style={theme.dark ? 'light' : 'dark'} />
+      <StatusIcons light={theme.dark} covered={reading !== null} />
       {/*
         The board is unmounted while a file is open, and comes back the moment
         the reader starts to close — not when it finishes.

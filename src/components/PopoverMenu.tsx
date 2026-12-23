@@ -93,7 +93,7 @@ function Item({ item, theme, first, onClose }: { item: MenuItem; theme: Theme; f
       ) : (
         <Text style={[styles.glyph, { color: theme.fg }]}>{item.glyph}</Text>
       )}
-      <Text numberOfLines={1} style={[styles.label, { color: theme.fg }, fonts.body]}>
+      <Text numberOfLines={2} style={[styles.label, { color: theme.fg }, fonts.body]}>
         {item.label}
       </Text>
       {item.toggle !== undefined ? <Toggle on={item.toggle} theme={theme} /> : null}
@@ -103,7 +103,7 @@ function Item({ item, theme, first, onClose }: { item: MenuItem; theme: Theme; f
 
 export function PopoverMenu({ visible, items, theme, top, right, onClose }: Props) {
   const reduced = useReducedMotion()
-  const { height } = useWindowDimensions()
+  const { width, height } = useWindowDimensions()
   const { kit } = useKit()
   const surface = kit.menu(theme)
   const float = kit.float(theme)
@@ -180,7 +180,7 @@ export function PopoverMenu({ visible, items, theme, top, right, onClose }: Prop
         style={[
           styles.card,
           float,
-          { top, right, maxHeight: height - top - EDGE, backgroundColor: surface.glass ? undefined : surface.fill },
+          { top, right, width: Math.min(WIDTH, width - 2 * right), maxHeight: height - top - EDGE, backgroundColor: surface.glass ? undefined : surface.fill },
           reduced ? undefined : card,
         ]}
       >
@@ -207,6 +207,8 @@ export function PopoverMenu({ visible, items, theme, top, right, onClose }: Prop
   )
 }
 
+/** Fits "Tap edges to turn pages" beside its switch; 280 cut it short. */
+const WIDTH = 320
 /** Kept clear below the menu. */
 const EDGE = 24
 
@@ -214,11 +216,10 @@ const styles = StyleSheet.create({
   list: { flexGrow: 0 },
   card: {
     position: 'absolute',
-    width: 280,
     overflow: 'hidden',
     transformOrigin: 'top right',
   },
-  item: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 48, paddingHorizontal: 16 },
+  item: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 48, paddingVertical: 4, paddingHorizontal: 16 },
   /* A fixed-width column so the labels align even though the glyphs do not
      share a width — "Aa" is far wider than the magnifier. */
   glyph: { width: 20, fontSize: 15, fontWeight: '600', textAlign: 'center' },

@@ -14,6 +14,7 @@ import {
 import { acquirePdfium, type PdfiumLease } from '../storage/pdfiumLease'
 import { savePreview } from '../storage/pdfPreview'
 import { useTheme } from '../ui/theme'
+import { PDF_PAGE_GAP, firstPageBand } from '../renderers/pdfPosition'
 import { useLibrary } from '../store/library'
 
 /**
@@ -319,7 +320,7 @@ export function PdfCoverFactory({ fileIds, enabled, visibleGroups }: Props) {
     }
   }, [target, finish])
 
-  const handleLoaded = useCallback((_pages: number, _path: string, pageSize: { width: number; height: number }) => {
+  const handleLoaded = useCallback((pages: number, _path: string, pageSize: { width: number; height: number }) => {
     const file = target
     if (!file) return
     if (timerRef.current) clearTimeout(timerRef.current)
@@ -348,12 +349,9 @@ export function PdfCoverFactory({ fileIds, enabled, visibleGroups }: Props) {
         })
 
         // Page 1's share of the frame, so the card is the page, not the gutter.
-        const pageFraction =
-          pageSize.width > 0
-            ? Math.min(1, (stage.width * (pageSize.height / pageSize.width)) / stage.height)
-            : 1
+        const page = firstPageBand(stage, pageSize, pages)
 
-        const result = await captureFirstPage(file, shot, pageFraction)
+        const result = await captureFirstPage(file, shot, page)
         if (result) {
           useLibrary.getState().setThumb(file.id, result.thumb, result.thumbhash)
           outcome = 'done'
@@ -406,7 +404,7 @@ export function PdfCoverFactory({ fileIds, enabled, visibleGroups }: Props) {
           enablePaging={false}
           enableAnnotationRendering
           fitPolicy={0}
-          spacing={14}
+          spacing={PDF_PAGE_GAP}
           // No spinner and no interaction: nothing here is ever seen.
           renderActivityIndicator={renderNothing}
           onLoadComplete={handleLoaded}

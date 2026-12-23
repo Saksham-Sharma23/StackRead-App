@@ -735,3 +735,34 @@ Classic; none shows Folio.
 **Ready to call reliable when:** the two journeys in A4 pass on two phones, a
 2 GB library backs up and restores with every byte checked, and the timing
 targets in §4 are met on a release build.
+
+---
+
+## 11. On a real phone, 2026-12-23
+
+v3.3.0 on an Android 16 phone (vivo, 1080 × 2400), Folio dark, page set to
+Paper, margins 0, over a group of 14 files, one of each kind. All fixed in the
+code; **not yet confirmed on the phone**, which needs a new build. Pinned by
+`phoneRun.test.ts` unless another test is named.
+
+| | What was seen | Cause | Fix |
+|---|---|---|---|
+| P1 | The ⋯ menu could leave an empty navy screen instead of the document | Reanimated 4.5.1 counts a view inside a `GestureDetector` once when it mounts and twice when it goes. Leaving a board of about 13 cards stopped its clean-up timer; the next view started it again, and it dropped the reader's opacity before React had been given it. Any animated part could be hit | Reanimated 4.5.5, kept from `expo install --fix` by `expo.install.exclude`. The test runs the installed collector through the journey |
+| P2 | Spreadsheets and table headers could not be read | A light page took its cells and rules from the dark app theme | `pageParts`: every page colour comes from the page. Held to 4.5:1 for every page in every theme |
+| P3 | A dark line cut through a line of text; a short note ended half way down | A page line painted every A4 height, whatever was there | No page lines; the page reaches the foot of the screen |
+| P4 | Showing the bars pushed the text down, and the place drifted | The page was resized by the height of the status bar | The page fills the window and is only told what the bars cover (`bars` message, `applyBars`) |
+| P5 | Fit columns, its hint and the bars were drawn over each other | Fixed distances from the bottom | Placed above whatever the bars cover |
+| P6 | A sheet's row numbers vanished while scrolling | A sticky column under a CSS mask | The fade is a strip over the table (`.sr-edge`) |
+| P7 | Long lines of code could not be reached | A sideways drag turns the file | Code wraps |
+| P8 | A one-screen document stayed "New" | Its scroll range is 0, and so was its progress | Read once it is shown in full (`perceivedSpeed.test.ts`) |
+| P9 | No link and no double-tap zoom worked in any PDF | The PDF view waits for the finger to lift, and the reader's tap gesture takes the lift | The view is told where the tap was: `tap` prop, `PdfView.setTap`, `PageTaps` in the patch |
+| P10 | Double-tapping a picture left the bars showing | The first tap had already toggled them | `readerTap.doubled()` puts them back |
+| P11 | The clock was black on black after reading a white page | The phone recolours the icons and looks again only when the app asks for a different colour | `ui/StatusIcons`. Folio's reader bar also has a shade under the icons |
+| P12 | A one-page PDF's cover began with a black band | The view centres a short document; the cover was cut from the top | `firstPageBand`. A cover already cut wrongly is made again when its file is next opened |
+| P13 | "Tap edges to turn p…" | The menu was 280 wide | 320, and labels may take two lines |
+| P14 | "Thermod / ynamics" on a cover | One type size for every title | `coverTitleSize`, by the longest word |
+| P15 | "Swipe for next" showed an empty picture | It never used the cover | It does |
+| P16 | Find said "none" in a scanned PDF | It has no text to search | It says so |
+
+Not tried on the phone: rotation, Chapters in a book, and Appearance from the
+reader.

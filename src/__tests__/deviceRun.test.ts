@@ -19,7 +19,7 @@ function source(path: string): string {
 /* -------------------------------------------- taps inside a WebView page */
 
 function resetTap() {
-  useReaderTap.setState({ n: 0, x: -1, y: -1, answerer: null, pending: null })
+  useReaderTap.setState({ n: 0, x: -1, y: -1, answerer: null, pending: null, last: null })
 }
 
 test('a tap with no WebView page on screen acts at once', () => {
@@ -132,8 +132,9 @@ test('Word Title and Subtitle become headings; an empty text file says so', () =
   assert.ok(prepare.includes("content: 'This file is empty.'"))
 })
 
-test('a short document fills a whole sheet in paper mode', () => {
-  assert.ok(source('renderers/webview/viewer/viewer.js').includes("el.style.minHeight = pageHeight + 'px';"))
+test('a short document fills the screen with its page', () => {
+  // By CSS now, to the foot of the screen: a sheet's worth still stopped short on a tall phone.
+  assert.match(source('renderers/webview/viewerHtml.ts'), /#paper \{[^}]*min-height: 100vh;/)
 })
 
 test('the password field is not called a PDF password on a Word or Excel file', () => {
