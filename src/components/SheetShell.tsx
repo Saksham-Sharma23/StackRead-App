@@ -153,7 +153,14 @@ export function SheetShell({ visible, theme, onClose, children }: Props) {
             reduced ? undefined : sheet,
           ]}
         >
-          {surface.glass ? <Glass style={StyleSheet.absoluteFill} dark={theme.dark} tint={surface.glass} /> : null}
+          {surface.glass ? (
+            <Glass
+              style={StyleSheet.absoluteFill}
+              dark={theme.dark}
+              tint={surface.glass}
+              edge={{ borderTopLeftRadius: kit.sheetRadius, borderTopRightRadius: kit.sheetRadius }}
+            />
+          ) : null}
           <View style={[styles.grabber, { backgroundColor: theme.fgFaint }]} />
           {children}
         </Animated.View>

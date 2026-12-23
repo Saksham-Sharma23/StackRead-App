@@ -84,7 +84,7 @@ export function PdfTextSheet({
         <Text style={[styles.title, { color: theme.fg }, kit.sheetTitle]}>Text on this page</Text>
         <View style={styles.pager}>
           <StepButton theme={theme} icon="back" glyph="‹" label="Previous page" disabled={!canPrev} onPress={() => setShown((p) => p - 1)} />
-          <Text style={[styles.count, { color: theme.fgDim }, fonts.meta]}>
+          <Text style={[styles.count, { color: kit.onSheet(theme) }, fonts.meta]}>
             {total > 0 ? `${shown} / ${total}` : `${shown}`}
           </Text>
           <StepButton theme={theme} icon="right" glyph="›" label="Next page" disabled={!canNext} onPress={() => setShown((p) => p + 1)} />
@@ -92,11 +92,11 @@ export function PdfTextSheet({
       </View>
 
       {failed ? (
-        <Text style={[styles.note, { color: theme.fgDim }, fonts.body]}>The text on this page couldn’t be read.</Text>
+        <Text style={[styles.note, { color: kit.onSheet(theme) }, fonts.body]}>The text on this page couldn’t be read.</Text>
       ) : text === null ? (
-        <ActivityIndicator style={styles.loading} color={theme.accent} />
+        <ActivityIndicator style={styles.loading} color={kit.onSheet(theme)} />
       ) : text === '' ? (
-        <Text style={[styles.note, { color: theme.fgDim }, fonts.body]}>
+        <Text style={[styles.note, { color: kit.onSheet(theme) }, fonts.body]}>
           This page has no text to select — it’s probably a scanned image.
         </Text>
       ) : (

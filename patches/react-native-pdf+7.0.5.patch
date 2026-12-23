@@ -1,3 +1,398 @@
+diff --git a/node_modules/react-native-pdf/android/src/main/java/com/github/barteksc/pdfviewer/SharpPages.java b/node_modules/react-native-pdf/android/src/main/java/com/github/barteksc/pdfviewer/SharpPages.java
+new file mode 100644
+index 0000000..731bdd2
+--- /dev/null
++++ b/node_modules/react-native-pdf/android/src/main/java/com/github/barteksc/pdfviewer/SharpPages.java
+@@ -0,0 +1,389 @@
++package com.github.barteksc.pdfviewer;
++
++import android.graphics.Bitmap;
++import android.graphics.RectF;
++import android.util.SizeF;
++
++import com.github.barteksc.pdfviewer.model.PagePart;
++
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.HashSet;
++import java.util.Iterator;
++import java.util.LinkedHashMap;
++import java.util.List;
++import java.util.Map;
++import java.util.Set;
++
++/**
++ * StackRead patch: pages that stay sharp while they are zoomed.
++ *
++ * The library drew nothing new until a pinch ended, and threw away what it had
++ * drawn for one zoom when the next needed the room. So zooming in stretched the
++ * old picture until the fingers lifted, and zooming out fell back to a copy of
++ * the page at a third of its size: blurry, then sharp, every time.
++ *
++ * This takes the place of its page loader and its cache, and keeps two things:
++ *
++ *  - The whole page, once, at the size it has when it fits the screen. Zoomed
++ *    out there is nothing else to draw, and it is what shows under anything that
++ *    is not ready.
++ *  - Tiles for closer views, at fixed steps of zoom rather than at whatever zoom
++ *    the fingers stopped on. The step used is always at least the zoom on screen,
++ *    so a step's tiles are asked for while the one before is still sharp, and
++ *    zooming back to a step finds its tiles already there.
++ *
++ * It lives in the library's package because the cache, the document and the
++ * drawing thread are package-private there. Everything here runs on the UI thread
++ * except the drawing itself, which is still the library's RenderingHandler.
++ */
++public final class SharpPages extends CacheManager {
++
++    /** How much closer each step of tiles is than the one before. */
++    private static final float STEP = 1.5f;
++
++    /** A picture may be stretched this much before it counts as too small: not visible. */
++    private static final float SLACK = 1.05f;
++
++    /** 1.5 to the 7th is 17: past any zoom the view allows. Three bits of a tile's id. */
++    private static final int LAST_LEVEL = 7;
++
++    /**
++     * The side of a tile, in pixels. The library's 256 meant four times as many
++     * tiles, and pdfium walks the whole page again for each.
++     */
++    private static final int TILE = 512;
++
++    /** Whole pages kept: those on screen, their neighbours, and a few just left. */
++    private static final int PAGES = 8;
++
++    /** The largest whole page, in pixels: 8 MB, on a screen big enough to need it. */
++    private static final int WHOLE_PIXELS = 4000000;
++
++    /** Stands for a whole page where a tile's id would be. */
++    private static final int WHOLE = -1;
++
++    private static final RectF WHOLE_BOUNDS = new RectF(0, 0, 1, 1);
++
++    private final PDFView view;
++
++    // Both least recently wanted first, which is the order they are given up in.
++    private final LinkedHashMap<Integer, PagePart> pages = new LinkedHashMap<>();
++    private final LinkedHashMap<Long, PagePart> tiles = new LinkedHashMap<>();
++    private int pageLimit = PAGES;
++    private int tileLimit = 0;
++
++    /** What the drawing thread has been asked for and has not delivered. */
++    private final Set<Long> asked = new HashSet<>();
++    private RenderingHandler askedOf = null;
++
++    /** The page width the tiles were cut for: it changes when the phone is turned. */
++    private float cutFor = 0;
++
++    private static final class Want {
++        long key;
++        int page;
++        int id;
++        RectF bounds;
++        float width;
++        float height;
++        float distance;
++    }
++
++    private SharpPages(PDFView view) {
++        this.view = view;
++    }
++
++    public static SharpPages install(PDFView view) {
++        SharpPages sharp = new SharpPages(view);
++        view.cacheManager = sharp;
++        return sharp;
++    }
++
++    /** The first step at least as close as this zoom. */
++    private static int levelFor(float zoom) {
++        int level = 0;
++        for (float reach = SLACK; reach < zoom && level < LAST_LEVEL; reach *= STEP) level++;
++        return level;
++    }
++
++    private static int count(float length, int level, int most) {
++        double needed = Math.ceil(length * Math.pow(STEP, level) / TILE);
++        return (int) Math.max(1, Math.min(most, needed));
++    }
++
++    private static int columns(SizeF page, int level) {
++        return count(page.getWidth(), level, 0xFFF);
++    }
++
++    private static int rows(SizeF page, int level) {
++        return count(page.getHeight(), level, 0xFFFF);
++    }
++
++    /** A tile's id is an int because an int is all the library hands back with a drawn part. */
++    private static int tileId(int level, int column, int row) {
++        return (level << 28) | (column << 16) | row;
++    }
++
++    private static int levelOf(int id) {
++        return id >> 28;
++    }
++
++    private static long key(int page, int id) {
++        return ((long) page << 32) | (id & 0xFFFFFFFFL);
++    }
++
++    private static RectF boundsOf(SizeF page, int id) {
++        float columns = columns(page, levelOf(id));
++        float rows = rows(page, levelOf(id));
++        int column = (id >> 16) & 0xFFF;
++        int row = id & 0xFFFF;
++        return new RectF(column / columns, row / rows, (column + 1) / columns, (row + 1) / rows);
++    }
++
++    /** How large to draw a whole page: as large as it fits the screen, unless it is very long. */
++    private float wholeScale(SizeF page) {
++        float room = Math.min((float) view.getWidth() * view.getHeight(), WHOLE_PIXELS);
++        return (float) Math.min(1, Math.sqrt(room / (page.getWidth() * page.getHeight())));
++    }
++
++    /**
++     * Asks for what is missing on screen: the whole pages, then the tiles from
++     * the focus outwards, then the pages either side. Called on every frame of a
++     * scroll and of a zoom, so the queue is left alone unless it lacks something.
++     */
++    public void load(float focusX, float focusY) {
++        PdfFile file = view.pdfFile;
++        RenderingHandler handler = view.renderingHandler;
++        int width = view.getWidth();
++        int height = view.getHeight();
++        if (file == null || handler == null || width <= 0 || height <= 0 || file.getPagesCount() == 0) return;
++
++        if (handler != askedOf) {
++            asked.clear();
++            askedOf = handler;
++        }
++        if (file.getMaxPageWidth() != cutFor) {
++            // Turned. The whole pages stay until larger ones are ready.
++            cutFor = file.getMaxPageWidth();
++            drop(tiles, 0);
++            asked.clear();
++        }
++
++        float zoom = view.getZoom();
++        int level = levelFor(zoom);
++        boolean vertical = view.isSwipeVertical();
++        float left = -view.getCurrentXOffset();
++        float top = -view.getCurrentYOffset();
++        float start = vertical ? top : left;
++        float length = vertical ? height : width;
++        int first = file.getPageAtOffset(start, zoom);
++        int last = file.getPageAtOffset(start + length, zoom);
++        int before = file.getPageAtOffset(start - length, zoom);
++        int after = file.getPageAtOffset(start + 2 * length, zoom);
++
++        List<Want> wants = new ArrayList<>();
++        for (int page = first; page <= last; page++) wantPage(file, page, wants);
++
++        List<Want> missing = new ArrayList<>();
++        int onScreen = 0;
++        for (int page = first; page <= last; page++) {
++            SizeF size = file.getPageSize(page);
++            if (size.getWidth() <= 0 || size.getHeight() <= 0) continue;
++            // The whole page is already as sharp as a tile would be.
++            if (level == 0 && wholeScale(size) * SLACK >= 1) continue;
++
++            int columns = columns(size, level);
++            int rows = rows(size, level);
++            float tileWidth = size.getWidth() * zoom / columns;
++            float tileHeight = size.getHeight() * zoom / rows;
++            float along = file.getPageOffset(page, zoom);
++            float across = file.getSecondaryPageOffset(page, zoom);
++            // The screen's corner, measured from the page's. A little is asked for
++            // past the screen, so a slow pan finds the next tile already there.
++            float x = left - (vertical ? across : along);
++            float y = top - (vertical ? along : across);
++            float margin = TILE / 4f;
++            int firstColumn = Math.max(0, (int) Math.floor((x - margin) / tileWidth));
++            int lastColumn = Math.min(columns - 1, (int) Math.floor((x + width + margin) / tileWidth));
++            int firstRow = Math.max(0, (int) Math.floor((y - margin) / tileHeight));
++            int lastRow = Math.min(rows - 1, (int) Math.floor((y + height + margin) / tileHeight));
++
++            for (int row = firstRow; row <= lastRow; row++) {
++                for (int column = firstColumn; column <= lastColumn; column++) {
++                    onScreen++;
++                    int id = tileId(level, column, row);
++                    long key = key(page, id);
++                    PagePart have = tiles.remove(key);
++                    if (have != null) {
++                        tiles.put(key, have);
++                        continue;
++                    }
++                    Want want = new Want();
++                    want.key = key;
++                    want.page = page;
++                    want.id = id;
++                    want.bounds = boundsOf(size, id);
++                    want.width = TILE;
++                    want.height = TILE;
++                    float dx = (column + 0.5f) * tileWidth - x - focusX;
++                    float dy = (row + 0.5f) * tileHeight - y - focusY;
++                    want.distance = dx * dx + dy * dy;
++                    missing.add(want);
++                }
++            }
++        }
++        Collections.sort(missing, (a, b) -> Float.compare(a.distance, b.distance));
++        wants.addAll(missing);
++        for (int page = last + 1; page <= after; page++) wantPage(file, page, wants);
++        for (int page = first - 1; page >= before; page--) wantPage(file, page, wants);
++
++        // Never fewer than are wanted at once, or drawing one would give up another.
++        pageLimit = Math.max(PAGES, after - before + 2);
++        // About two screens of tiles, counting the parts that hang over the edges.
++        int screenful = (int) Math.ceil((double) width * height * STEP * STEP / (TILE * TILE));
++        tileLimit = Math.max(4 * screenful, onScreen + 8);
++
++        if (needsAsking(wants)) {
++            handler.removeMessages(RenderingHandler.MSG_RENDER_TASK);
++            asked.clear();
++            for (Want want : wants) {
++                asked.add(want.key);
++                handler.addRenderingTask(want.page, want.width, want.height, want.bounds,
++                        want.id == WHOLE, want.id, view.isBestQuality(), view.isAnnotationRendering());
++            }
++        }
++        view.redraw();
++    }
++
++    /**
++     * Something new is wanted, or a page that has gone by is in the way. Tiles
++     * that have gone by do not count: they were asked for last, being furthest out.
++     */
++    private boolean needsAsking(List<Want> wants) {
++        if (wants.isEmpty()) return !asked.isEmpty();
++        Set<Long> wanted = new HashSet<>();
++        for (Want want : wants) {
++            if (!asked.contains(want.key)) return true;
++            wanted.add(want.key);
++        }
++        for (long key : asked) {
++            if ((int) key == WHOLE && !wanted.contains(key)) return true;
++        }
++        return false;
++    }
++
++    private void wantPage(PdfFile file, int page, List<Want> wants) {
++        SizeF size = file.getPageSize(page);
++        if (size.getWidth() <= 0 || size.getHeight() <= 0) return;
++        float scale = wholeScale(size);
++        float width = Math.max(1, size.getWidth() * scale);
++        PagePart have = pages.remove(page);
++        if (have != null) {
++            pages.put(page, have);
++            if (have.getRenderedBitmap().getWidth() * SLACK >= width) return;
++        }
++        Want want = new Want();
++        want.key = key(page, WHOLE);
++        want.page = page;
++        want.id = WHOLE;
++        want.bounds = WHOLE_BOUNDS;
++        want.width = width;
++        want.height = Math.max(1, size.getHeight() * scale);
++        wants.add(want);
++    }
++
++    /** A whole page has been drawn. The larger one wins: a smaller is from before a turn. */
++    @Override
++    public void cacheThumbnail(PagePart part) {
++        asked.remove(key(part.getPage(), WHOLE));
++        PagePart have = pages.get(part.getPage());
++        if (view.pdfFile == null
++                || (have != null && have.getRenderedBitmap().getWidth() >= part.getRenderedBitmap().getWidth())) {
++            part.getRenderedBitmap().recycle();
++            return;
++        }
++        if (have != null) {
++            pages.remove(part.getPage());
++            have.getRenderedBitmap().recycle();
++        }
++        pages.put(part.getPage(), part);
++        drop(pages, pageLimit);
++    }
++
++    /** A tile has been drawn. */
++    @Override
++    public void cachePart(PagePart part) {
++        long key = key(part.getPage(), part.getCacheOrder());
++        asked.remove(key);
++        PdfFile file = view.pdfFile;
++        // One cut for the page as it was before a turn has another tile's place now.
++        if (file == null || tiles.containsKey(key)
++                || !boundsOf(file.getPageSize(part.getPage()), part.getCacheOrder()).equals(part.getPageRelativeBounds())) {
++            part.getRenderedBitmap().recycle();
++            return;
++        }
++        tiles.put(key, part);
++        drop(tiles, tileLimit);
++    }
++
++    private static <K> void drop(LinkedHashMap<K, PagePart> parts, int limit) {
++        Iterator<Map.Entry<K, PagePart>> oldest = parts.entrySet().iterator();
++        while (parts.size() > limit && oldest.hasNext()) {
++            Bitmap bitmap = oldest.next().getValue().getRenderedBitmap();
++            oldest.remove();
++            bitmap.recycle();
++        }
++    }
++
++    /**
++     * Everything to draw, worst first, so the best is on top wherever it exists:
++     * the whole page, then steps too far out, then steps too close from the
++     * closest down, then the right one.
++     *
++     * Whole pages come as parts, not as thumbnails, because the view calls
++     * onDrawAll (the search highlights) only for pages that have a part.
++     */
++    @Override
++    public List<PagePart> getPageParts() {
++        List<PagePart> parts = new ArrayList<>(pages.values());
++        PdfFile file = view.pdfFile;
++        if (file == null) return parts;
++        final int level = levelFor(view.getZoom());
++        List<PagePart> over = new ArrayList<>();
++        for (PagePart tile : tiles.values()) {
++            // Shrunk to a fit, a close tile is rougher than the page under it.
++            if (level == 0 && isSharp(file, tile.getPage())) continue;
++            over.add(tile);
++        }
++        Collections.sort(over, (a, b) -> rank(a, level) - rank(b, level));
++        parts.addAll(over);
++        return parts;
++    }
++
++    private static int rank(PagePart tile, int level) {
++        int own = levelOf(tile.getCacheOrder());
++        if (own == level) return 3 * LAST_LEVEL;
++        return own < level ? own : 2 * LAST_LEVEL - own;
++    }
++
++    private boolean isSharp(PdfFile file, int page) {
++        PagePart have = pages.get(page);
++        return have != null && have.getRenderedBitmap().getWidth() * SLACK >= file.getPageSize(page).getWidth();
++    }
++
++    @Override
++    public List<PagePart> getThumbnails() {
++        return Collections.emptyList();
++    }
++
++    @Override
++    public void recycle() {
++        super.recycle();
++        drop(tiles, 0);
++        drop(pages, 0);
++        asked.clear();
++        askedOf = null;
++        cutFor = 0;
++    }
++}
 diff --git a/node_modules/react-native-pdf/android/src/main/java/org/wonday/pdf/PdfManager.java b/node_modules/react-native-pdf/android/src/main/java/org/wonday/pdf/PdfManager.java
 index 03c60d5..85688ea 100644
 --- a/node_modules/react-native-pdf/android/src/main/java/org/wonday/pdf/PdfManager.java
@@ -22,19 +417,28 @@ index 03c60d5..85688ea 100644
      // use `receiveCommand` method and call this one there
      @Override
 diff --git a/node_modules/react-native-pdf/android/src/main/java/org/wonday/pdf/PdfView.java b/node_modules/react-native-pdf/android/src/main/java/org/wonday/pdf/PdfView.java
-index c3d3245..eb40878 100644
+index c3d3245..0d6aed2 100644
 --- a/node_modules/react-native-pdf/android/src/main/java/org/wonday/pdf/PdfView.java
 +++ b/node_modules/react-native-pdf/android/src/main/java/org/wonday/pdf/PdfView.java
-@@ -24,6 +24,8 @@ import android.net.Uri;
+@@ -24,6 +24,9 @@ import android.net.Uri;
  import android.util.AttributeSet;
  import android.view.MotionEvent;
  import android.graphics.Canvas;
 +import android.graphics.Paint;
++import android.graphics.PointF;
 +import android.graphics.RectF;
  import android.graphics.pdf.PdfRenderer;
  
  import io.legere.pdfiumandroid.util.Config;
-@@ -99,6 +101,93 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
+@@ -34,6 +37,7 @@ import io.legere.pdfiumandroid.DefaultLogger;
+ import com.facebook.react.uimanager.ThemedReactContext;
+ import com.facebook.react.uimanager.UIManagerHelper;
+ import com.github.barteksc.pdfviewer.PDFView;
++import com.github.barteksc.pdfviewer.SharpPages;
+ import com.github.barteksc.pdfviewer.listener.OnPageChangeListener;
+ import com.github.barteksc.pdfviewer.listener.OnLoadCompleteListener;
+ import com.github.barteksc.pdfviewer.listener.OnErrorListener;
+@@ -99,6 +103,109 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
      private float restoreXOffset = 0;
      private float restoreYOffset = 0;
  
@@ -121,6 +525,22 @@ index c3d3245..eb40878 100644
 +        invalidate();
 +    }
 +
++    /** StackRead patch: pages stay sharp through a zoom, and back. See SharpPages. */
++    private final SharpPages sharpPages = SharpPages.install(this);
++
++    /** The base class calls this wherever the pages on screen may have changed. */
++    @Override
++    public void loadPages() {
++        sharpPages.load(getWidth() / 2f, getHeight() / 2f);
++    }
++
++    /** Every step of a pinch and of a double-tap zoom; the base class waited for its end. */
++    @Override
++    public void zoomCenteredTo(float zoom, PointF pivot) {
++        super.zoomCenteredTo(zoom, pivot);
++        sharpPages.load(pivot.x, pivot.y);
++    }
++
 +    /** StackRead patch: how long scrolling must be still before its position is reported. */
 +    private static final long POSITION_SETTLE_MS = 250;
 +    private final Runnable positionReporter = this::reportPosition;
@@ -128,7 +548,7 @@ index c3d3245..eb40878 100644
      // used to store the parameters for `super.onSizeChanged`
      private int oldW = 0;
      private int oldH = 0;
-@@ -178,6 +267,15 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
+@@ -178,6 +285,15 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
                  this.moveTo(xOffset, yOffset);
                  this.loadPages();
              });
@@ -144,7 +564,7 @@ index c3d3245..eb40878 100644
          }
  
          WritableMap event = Arguments.createMap();
-@@ -240,6 +338,29 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
+@@ -240,6 +356,29 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
          Constants.Pinch.MINIMUM_ZOOM = this.minScale;
          Constants.Pinch.MAXIMUM_ZOOM = this.maxScale;
  
@@ -174,7 +594,7 @@ index c3d3245..eb40878 100644
      }
  
      @Override
-@@ -320,6 +441,7 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
+@@ -320,6 +459,7 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
      // restores it after the re-attach reload.
      @Override
      protected void onDetachedFromWindow() {
@@ -182,7 +602,7 @@ index c3d3245..eb40878 100644
          if (!this.isRecycled() && this.path != null) {
              this.restorePath = this.path;
              this.restoreZoom = this.getZoom();
-@@ -339,10 +461,37 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
+@@ -339,10 +479,37 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
          return pageCount;
      }
  
@@ -220,7 +640,7 @@ index c3d3245..eb40878 100644
  
              // set scale
              this.setMinZoom(this.minScale);
-@@ -373,6 +522,7 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
+@@ -373,6 +540,7 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
                  .onLoad(this)
                  .onError(this)
                  .onDraw(this)
@@ -228,7 +648,7 @@ index c3d3245..eb40878 100644
                  .onPageScroll(this)
                  .spacing(this.spacing)
                  .password(this.password)
-@@ -423,6 +573,10 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
+@@ -423,6 +591,10 @@ public class PdfView extends PDFView implements OnPageChangeListener,OnLoadCompl
      }
  
      // page start from 1

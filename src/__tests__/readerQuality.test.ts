@@ -35,7 +35,7 @@ test('Classic dark is declared dark — it was compared against a hex no theme u
 
 test('every app and reading palette is classified by its own luminance', () => {
   // The dark ones by design; anything else in these lists is light.
-  const dark = new Set(['Midnight', 'Forest', 'Ember', 'Terminal', 'OLED', 'Dusk', 'Night'])
+  const dark = new Set(['Midnight', 'Terminal', 'OLED', 'Dusk', 'Night'])
   for (const [name, p] of Object.entries(PALETTES)) {
     assert.equal(isDarkColor(p.bg), dark.has(name), `app theme ${name} (${p.bg})`)
   }

@@ -78,7 +78,12 @@ export function TextPromptSheet({
             error ? { borderColor: theme.danger } : null,
           ]}
         />
-        {error && <Text style={[styles.error, { color: theme.danger }, fonts.body]}>{error}</Text>}
+        {error && (
+          // On a panel: red straight on glass cannot be read over every cover.
+          <View style={[kit.panel(theme), styles.error]}>
+            <Text style={[styles.errorText, { color: theme.danger }, fonts.body]}>{error}</Text>
+          </View>
+        )}
         <View style={styles.row}>
           <KitButton theme={theme} label="Cancel" onPress={onClose} style={styles.button} />
           <KitButton theme={theme} label={submitLabel} primary disabled={!canSubmit} onPress={submit} style={styles.button} />
@@ -91,7 +96,8 @@ export function TextPromptSheet({
 const styles = StyleSheet.create({
   body: { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 12, gap: 10 },
   input: { borderWidth: 1.5, paddingHorizontal: 14, paddingVertical: 11, fontSize: 16 },
-  error: { fontSize: 13 },
+  error: { paddingHorizontal: 14, paddingVertical: 8 },
+  errorText: { fontSize: 13 },
   row: { flexDirection: 'row', gap: 10, marginTop: 4 },
   button: { flex: 1 },
 })

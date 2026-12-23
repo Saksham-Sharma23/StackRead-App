@@ -58,7 +58,7 @@ function Header({ title, theme, right }: { title: string; theme: Theme; right?: 
       <Text numberOfLines={1} style={[styles.title, { color: theme.fg }, kit.sheetTitle]} accessibilityRole="header">
         {title}
       </Text>
-      {typeof right === 'string' ? <Text style={[styles.meta, { color: theme.fgDim }, fonts.meta]}>{right}</Text> : right}
+      {typeof right === 'string' ? <Text style={[styles.meta, { color: kit.onSheet(theme) }, fonts.meta]}>{right}</Text> : right}
     </View>
   )
 }
@@ -152,7 +152,7 @@ export function JumpSheet({ visible, theme, files, index, groupId, groupTitle, o
       <Header title="Jump to file" theme={theme} right={`${files.length} file${files.length === 1 ? '' : 's'}`} />
       <View style={styles.groupLine}>
         {ext(theme) && <View style={[styles.dot, { backgroundColor: groupTint(theme, groupId) }]} />}
-        <Text numberOfLines={1} style={[styles.groupName, { color: theme.fgDim }, fonts.body]}>
+        <Text numberOfLines={1} style={[styles.groupName, { color: kit.onSheet(theme) }, fonts.body]}>
           {groupTitle}
         </Text>
       </View>
@@ -276,7 +276,7 @@ function Stepper({ name, theme }: { name: Stepped; theme: Theme }) {
   const step = (by: 1 | -1) => set(name, stepValue(value, by, range))
   return (
     <View style={styles.block}>
-      <Text style={[styles.section, { color: theme.fgDim }, fonts.medium]}>{title}</Text>
+      <Text style={[styles.section, { color: kit.onSheet(theme) }, fonts.medium]}>{title}</Text>
       <View style={[styles.stepper, kit.panel(theme)]}>
         {/* Off at the end of the range: a button that does nothing looks broken (AUDIT7 U4). */}
         <StepButton theme={theme} icon="minus" glyph="−" label={less} disabled={value <= range.min} onPress={() => step(-1)} />
@@ -318,14 +318,17 @@ export function DisplaySheet({ visible, theme, onClose }: { visible: boolean; th
             accessibilityLabel="Reset display settings"
             style={styles.reset}
           >
-            <Text style={[styles.resetText, { color: theme.accent }, fonts.medium]}>Reset</Text>
+            {/* On a panel, as all coloured text is: the sheet itself may be glass. */}
+            <View style={[kit.panel(theme), styles.resetChip]}>
+              <Text style={[styles.resetText, { color: theme.accent }, fonts.medium]}>Reset</Text>
+            </View>
           </Pressable>
         }
       />
       {/* Scrolls when it must: with large system text, or the phone on its side, it is taller than the screen. */}
       <ScrollView style={styles.list} contentContainerStyle={styles.display} bounces={false}>
         <View style={styles.block}>
-          <Text style={[styles.section, { color: theme.fgDim }, fonts.medium]}>Font</Text>
+          <Text style={[styles.section, { color: kit.onSheet(theme) }, fonts.medium]}>Font</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.fontRow}>
             {READING_FONT_CHOICES.map((c) => {
               const selected = c.font === readingFont
@@ -355,8 +358,8 @@ export function DisplaySheet({ visible, theme, onClose }: { visible: boolean; th
         </View>
 
         <View style={styles.block}>
-          <Text style={[styles.section, { color: theme.fgDim }, fonts.medium]}>Page</Text>
-          <View style={styles.pages}>
+          <Text style={[styles.section, { color: kit.onSheet(theme) }, fonts.medium]}>Page</Text>
+          <View style={[kit.panel(theme), styles.pages]}>
             {PAGE_CHOICES.map(({ key, label }) => {
               const selected = key === page
               const palette = key === 'system' ? null : pageColors(key, classic, theme)
@@ -393,7 +396,7 @@ export function DisplaySheet({ visible, theme, onClose }: { visible: boolean; th
             })}
           </View>
         </View>
-        <Text style={[styles.note, { color: theme.fgDim }, fonts.body]}>
+        <Text style={[styles.note, { color: kit.onSheet(theme) }, fonts.body]}>
           Fonts and page colours apply to text documents; PDFs keep their own.
         </Text>
       </ScrollView>
@@ -421,6 +424,7 @@ const styles = StyleSheet.create({
   chip: { width: 12, height: 12, borderRadius: 3 },
 
   reset: { minHeight: 48, minWidth: 48, alignItems: 'flex-end', justifyContent: 'center' },
+  resetChip: { paddingHorizontal: 14, paddingVertical: 6 },
   resetText: { fontSize: 15 },
   display: { paddingHorizontal: 14, gap: 14, paddingBottom: 8 },
   block: { flex: 1, gap: 6 },
@@ -433,7 +437,7 @@ const styles = StyleSheet.create({
   stepMid: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
   stepValue: { fontSize: 15, fontVariant: ['tabular-nums'] },
   twoCol: { flexDirection: 'row', gap: 10 },
-  pages: { flexDirection: 'row' },
+  pages: { flexDirection: 'row', paddingVertical: 10, paddingHorizontal: 4 },
   page: { flex: 1, minHeight: 60, alignItems: 'center', justifyContent: 'center', gap: 6 },
   pageDot: { width: 38, height: 38, borderRadius: 19, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
   pageA: { fontSize: 14, fontWeight: '600' },

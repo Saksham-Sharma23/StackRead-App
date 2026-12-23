@@ -76,7 +76,7 @@ test('page themes map to the redesign palettes; Auto follows the app', () => {
   assert.deepEqual(Object.keys(LOOK_PAGE).sort(), PAGE_CHOICES.filter((c) => c.key !== 'system').map((c) => c.key).sort())
 })
 
-test('every font face the looks name is bundled and listed in the expo-font plugin', () => {
+test('the font faces the looks name are bundled and listed in the expo-font plugin, and no others', () => {
   const app = JSON.parse(readFileSync(resolve(ROOT, 'app.json'), 'utf8'))
   const plugin = app.expo.plugins.find((p: unknown) => Array.isArray(p) && p[0] === 'expo-font')
   assert.ok(plugin, 'expo-font plugin present in app.json')
@@ -91,11 +91,13 @@ test('every font face the looks name is bundled and listed in the expo-font plug
     named.add(s.regular)
     named.add(s.bold)
   }
-  assert.ok(named.size > 20, 'the scan really found the looks\' fonts')
+  assert.ok(named.size > 10, 'the scan really found the looks\' fonts')
   for (const name of named) {
     assert.ok(existsSync(resolve(ROOT, 'assets/fonts', `${name}.ttf`)), `assets/fonts/${name}.ttf exists`)
     assert.ok(listed.has(name), `${name} is in the expo-font plugin list`)
   }
+  // A font nothing draws with is dead weight in the download: a removed look takes its own with it.
+  assert.deepEqual([...listed].filter((name) => !named.has(name)), [])
 })
 
 test('the viewer keeps its own font, link and code colours unless a look sets them', () => {

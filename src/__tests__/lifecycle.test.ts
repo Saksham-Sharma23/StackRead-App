@@ -444,8 +444,8 @@ test('restoring an archive written before positions existed still works', () => 
  *
  * The component cannot be rendered under Node, so these check the invariants
  * that make the window safe rather than that it draws: the window must be a
- * prefix (so a card's index still addresses the full list), and the drag bounds
- * must stay the true group size.
+ * prefix (so a card's index still addresses the full list), and a drag must stay
+ * among the cards that are drawn.
  */
 
 test('a windowed row mounts a prefix, so card indices still address the full list', () => {
@@ -468,15 +468,11 @@ test('a windowed row mounts a prefix, so card indices still address the full lis
   )
 })
 
-test('drag bounds use the true group size, not the window', () => {
+test('a drag is bounded by the cards drawn, so none is dropped out of sight', () => {
   const src = source('components/GroupRow.tsx')
-
-  // `count` is what clamps a drag to [0, count-1]. Passing the window size
-  // would make the last cards of a long row undraggable past the window edge.
-  assert.ok(
-    /count=\{files\.length\}/.test(src),
-    'a drag must be bounded by the whole group, not by what is mounted',
-  )
+  // Past the last one drawn it would land behind the "+N more" tile. (This
+  // used to ask for the whole group's size, and passed on the header's count.)
+  assert.match(src, /<DraggableCard[\s\S]*?count=\{visible\.length\}/)
 })
 
 test('the window resets when the row changes identity', () => {

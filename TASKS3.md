@@ -11,6 +11,14 @@ preview) — 626 tests pass. Needs a native rebuild (L1: SVG module and 28
 embedded font faces), then the on-device checks under L2 and L6–L8. L9
 (billing) not started.**
 
+**Modern (L3, L4) and Shelf (L7) were removed on 2026-12-23** at the user's
+request, with the fonts only they used and the colour themes Sepia, Forest and
+Ember. The looks are now Folio, Classic, Notebook and Terminal; the themes are
+Daylight, Paper, Midnight, OLED and Terminal. A saved choice or backup naming a
+removed look loads as Folio, and a removed theme as the nearest one kept
+(`sanitizeAppearance`). The shared layout Modern introduced stays: Notebook and
+Terminal are drawn with it. The sections below are the record of the work.
+
 **The paywall is off** (decided 2026-11-02): every look is open to everyone in
 every build while the looks are being made. `PAYWALL_ENABLED` in
 [store/pro.ts](src/store/pro.ts) turns the lock on in L9; the resolution logic
@@ -49,11 +57,11 @@ and its tests already exist.
 L0  foundation — appearance + pro state, palettes, resolution    DONE · no visible change
 L1  assets — icon set, fonts                                      BUILT · native rebuild
 L2  Appearance screen + locks + dev Pro switch                    first visible step
-L3  Modern — board                                                 BUILT
+L3  Modern — board                                                 REMOVED (its layout stays)
 L4  Modern — reader chrome, sheets, search                         BUILT (sheets shared by all looks)
 L5  reading — two new page themes, five reading fonts, Display     BUILT
 L6  Notebook look                                                 BUILT
-L7  Shelf look                                                    BUILT
+L7  Shelf look                                                    REMOVED
 L8  Terminal look                                                 BUILT
 L9  Pro for real — Play Billing via RevenueCat (ROADMAP §6)        native rebuild
 ```
@@ -161,7 +169,7 @@ back the moment it is off.
 
 - ☑ **L3-1 Seams** — done with L6–L8: Modern is one more `Skin` in
   `looks/registry.ts`.
-- ☑ **L3-2 Components** — [looks/modern.tsx](src/looks/modern.tsx): logo top
+- ☑ **L3-2 Components** — `looks/modern.tsx`: logo top
   bar with a count line, group header with colour chip, card (position number,
   clean title, three lines of snippet or the cover, format mark, size or
   "Read", progress line in the group colour), dashed add tile and New group,
@@ -259,13 +267,10 @@ empty board, reader bars, sheets, search — built by `makeLayout()` in
 
 | Look | Fonts (title / body / numbers) | Corner | Home theme |
 |---|---|---|---|
-| Modern | Geist / Geist / Geist Mono | 14 | Daylight ↔ Midnight |
 | Notebook | Fraunces / Literata / IBM Plex Mono | 3 | Paper |
-| Shelf | Instrument Serif (×1.18) / DM Sans / DM Sans | 12 | Ember |
 | Terminal | JetBrains Mono (×0.9) throughout | 2 | Terminal |
 
-[notebook.tsx](src/looks/notebook.tsx), [shelf.tsx](src/looks/shelf.tsx),
-[terminal.tsx](src/looks/terminal.tsx) and [modern.tsx](src/looks/modern.tsx)
+[notebook.tsx](src/looks/notebook.tsx) and [terminal.tsx](src/looks/terminal.tsx)
 are each a twenty-line spec. The earlier per-look layouts (ruled paper and
 index cards, book covers on planks, terminal cards and status line) were
 removed, as were the five fonts only they used. Ember's group colours were

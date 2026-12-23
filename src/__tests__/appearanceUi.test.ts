@@ -13,43 +13,41 @@ const source = (path: string) => readFileSync(new URL(`../${path}`, import.meta.
 /** Source without comments, so prose that names a pattern cannot satisfy or trip a check. */
 const code = (path: string) => source(path).replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
 
-const MODERN = { home: 'Midnight' as const, follow: ['Daylight', 'Midnight'] as const }
+const TERMINAL = { home: 'Terminal' as const }
 const NOTEBOOK = { home: 'Paper' as const }
 
 /* --------------------------------------------------------- Appearance */
 
 test('a look tile previews exactly what choosing it would give', () => {
-  const stored: StoredAppearance = { ...DEFAULT_APPEARANCE, look: 'notebook', theme: 'Sepia', followSystem: false }
+  const stored: StoredAppearance = { ...DEFAULT_APPEARANCE, look: 'notebook', theme: 'OLED', followSystem: false }
 
   // The look in use: its stored theme.
-  assert.equal(previewTheme('notebook', stored, false, NOTEBOOK), 'Sepia')
-  // Another look: what chooseLook would set — Modern follows the phone…
-  assert.equal(previewTheme('modern', stored, false, MODERN), 'Daylight')
-  assert.equal(previewTheme('modern', stored, true, MODERN), 'Midnight')
-  // …a single-theme look opens in its home theme.
-  assert.equal(previewTheme('notebook', { ...stored, look: 'modern' }, true, NOTEBOOK), 'Paper')
+  assert.equal(previewTheme('notebook', stored, false, NOTEBOOK), 'OLED')
+  // Another look: what chooseLook would set, its home theme whatever the phone is.
+  assert.equal(previewTheme('terminal', stored, false, TERMINAL), 'Terminal')
+  assert.equal(previewTheme('terminal', stored, true, TERMINAL), 'Terminal')
   // Classic and Folio draw their own colours.
   assert.equal(previewTheme('classic', stored, true, {}), null)
   assert.equal(previewTheme('folio', stored, true, {}), null)
 })
 
 test('the look in use follows the phone when the user asked it to', () => {
-  const stored: StoredAppearance = { ...DEFAULT_APPEARANCE, look: 'shelf', followSystem: true, lightTheme: 'Paper', darkTheme: 'Ember' }
-  assert.equal(previewTheme('shelf', stored, false, { home: 'Ember' }), 'Paper')
-  assert.equal(previewTheme('shelf', stored, true, { home: 'Ember' }), 'Ember')
+  const stored: StoredAppearance = { ...DEFAULT_APPEARANCE, look: 'terminal', followSystem: true, lightTheme: 'Paper', darkTheme: 'OLED' }
+  assert.equal(previewTheme('terminal', stored, false, TERMINAL), 'Paper')
+  assert.equal(previewTheme('terminal', stored, true, TERMINAL), 'OLED')
 })
 
 test('only a Pro look without Pro is locked', () => {
   assert.equal(isLookLocked('classic', false), false)
   assert.equal(isLookLocked('folio', false), false)
-  assert.equal(isLookLocked('modern', false), true)
-  assert.equal(isLookLocked('modern', true), false)
+  assert.equal(isLookLocked('notebook', false), true)
+  assert.equal(isLookLocked('notebook', true), false)
 })
 
 test('the screen offers looks, every colour theme, the follow toggle and the reading fonts', () => {
   const screen = code('screens/AppearanceScreen.tsx')
   assert.match(screen, /LOOK_CHOICES\.map\(\(choice\) => \(\s*\n\s*<LookTile/)
-  assert.match(screen, /THEME_NAMES\.map\(\(name\) =>/, 'all eight app themes as swatches')
+  assert.match(screen, /THEME_NAMES\.map\(\(name\) =>/, 'every app theme as a swatch')
   assert.match(screen, /on=\{stored\.followSystem\}/)
   assert.match(screen, /<ModeRow [^>]*mode=\{mode\}/, 'light or dark for Folio and Classic')
   assert.doesNotMatch(screen, /<Note\b/, 'no look is offered an explanation in place of a choice (AUDIT7 U5)')
@@ -117,11 +115,12 @@ test('every Classic icon keeps its text glyph as the stand-in', () => {
 test('hold and release previews; hold and drag still reorders', () => {
   const card = code('components/DraggableCard.tsx')
   assert.match(card, /const HOLD_SLOP = 8/)
-  assert.match(card, /if \(Math\.abs\(x - downX\.value\) > HOLD_SLOP\) state\.activate\(\)/, 'a drag starts past the slop')
-  assert.match(card, /\.onStart\(\(\) => \{\s*\n\s*moved\.value = 1/, 'a started drag is remembered')
-  assert.match(card, /if \(lifted\.value > 0 && moved\.value === 0\) \{\s*\n\s*lifted\.value = withSpring\(0/, 'a hold always puts the card back down')
+  assert.match(card, /\.activateAfterLongPress\(HOLD_MS\)/, 'moving before the lift is still a row scroll')
+  assert.doesNotMatch(card, /Gesture\.LongPress\(\)/, 'one gesture: two raced, and a brisk drag lost its lift half-way')
+  assert.match(card, /if \(Math\.abs\(gone\) <= HOLD_SLOP\) return\s*\n\s*moved\.value = 1/, 'a drag starts past the slop')
+  assert.match(card, /\.onEnd\(\(e, released\) => \{\s*\n\s*lifted\.value = withSpring\(0/, 'however it ends, the card is put back down')
   assert.match(card, /if \(released\) onPreview\?\.\(fileId\)/, 'only a released hold previews — a cancelled touch does not')
-  assert.match(card, /if \(lifted\.value === 0\) \{\s*\n\s*state\.fail\(\)/, 'moving before the lift is still a row scroll')
+  assert.match(card, /if \(!released\) strip\.slots\.value = moveSlot\(strip\.slots\.value, fileId, index\)/, 'a drag taken away goes back')
 })
 
 test('the preview shows the cover, the facts and the opening lines, and leads to Open', () => {

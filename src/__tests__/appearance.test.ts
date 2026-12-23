@@ -53,34 +53,56 @@ test('Classic can be pinned light or dark, like Folio (AUDIT7 U5)', () => {
  * (AUDIT7 U6): every look wrote the same four fields.
  */
 test('each look keeps its own colours while others are tried', () => {
-  const mine = { theme: 'Ember', followSystem: false, lightTheme: 'Sepia', darkTheme: 'Forest' } as const
-  const modern = { follow: ['Daylight', 'Midnight'] } as const
-  let s = chose({ look: 'shelf', ...mine })
+  const mine = { theme: 'OLED', followSystem: false, lightTheme: 'Paper', darkTheme: 'OLED' } as const
+  let s = chose({ look: 'terminal', ...mine })
 
-  s = switchLook(s, 'modern', modern)
-  assert.deepEqual(resolveAppearance(s, true, true), { look: 'modern', theme: 'Midnight' }, 'first time: its own pair')
-  s = { ...s, darkTheme: 'OLED' }
-  s = switchLook(s, 'folio', {})
   s = switchLook(s, 'notebook', { home: 'Paper' })
-  assert.deepEqual(resolveAppearance(s, true, true), { look: 'notebook', theme: 'Paper' })
+  assert.deepEqual(resolveAppearance(s, true, true), { look: 'notebook', theme: 'Paper' }, 'first time: its own theme')
+  s = { ...s, followSystem: true, darkTheme: 'Midnight' }
+  s = switchLook(s, 'folio', {})
 
   // A tile shows what choosing it gives.
-  assert.equal(previewTheme('shelf', s, true, { home: 'Forest' }), 'Ember')
-  assert.equal(previewTheme('modern', s, true, modern), 'OLED')
+  assert.equal(previewTheme('terminal', s, true, { home: 'Terminal' }), 'OLED')
+  assert.equal(previewTheme('notebook', s, true, { home: 'Paper' }), 'Midnight')
   assert.equal(previewTheme('folio', s, true, {}), null)
 
   // And survives being saved and read back.
   s = sanitizeAppearance(JSON.parse(JSON.stringify(s)))
-  const back = switchLook(s, 'shelf', { home: 'Forest' })
-  assert.deepEqual(resolveAppearance(back, true, false), { look: 'shelf', theme: 'Ember' })
-  assert.equal(back.darkTheme, 'Forest')
-  assert.equal(switchLook(back, 'shelf', { home: 'Forest' }), back, 'choosing the look in use changes nothing')
+  const back = switchLook(s, 'terminal', { home: 'Terminal' })
+  assert.deepEqual(resolveAppearance(back, true, false), { look: 'terminal', theme: 'OLED' })
+  assert.equal(back.lightTheme, 'Paper')
+  assert.equal(switchLook(back, 'terminal', { home: 'Terminal' }), back, 'choosing the look in use changes nothing')
+})
+
+/*
+ * Modern and Shelf, and three colour themes, were removed in December 2026.
+ * They are still in people's settings and backups.
+ */
+test('a saved look that was removed loads as Folio, and its colours are forgotten', () => {
+  for (const look of ['modern', 'shelf']) {
+    const s = sanitizeAppearance({ look, readingFont: 'literata', remembered: { [look]: { theme: 'Midnight' } } })
+    assert.equal(s.look, 'folio')
+    assert.equal(s.readingFont, 'literata', 'the rest of the choice stands')
+    assert.deepEqual(s.remembered, {})
+  }
+})
+
+test('a saved colour theme that was removed becomes the nearest one kept', () => {
+  const s = sanitizeAppearance({
+    look: 'notebook', theme: 'Sepia', lightTheme: 'Sepia', darkTheme: 'Forest', remembered: { terminal: { theme: 'Ember' } },
+  })
+  assert.equal(s.theme, 'Paper', 'a light board stays light')
+  assert.equal(s.lightTheme, 'Paper')
+  assert.equal(s.darkTheme, 'Midnight')
+  assert.equal(s.remembered.terminal?.theme, 'Midnight')
+  // A name that only looks like one, from the object's own prototype.
+  assert.equal(sanitizeAppearance({ theme: 'constructor' }).theme, DEFAULT_APPEARANCE.theme)
 })
 
 test('a damaged memory of a look’s colours is dropped, not trusted', () => {
-  const s = sanitizeAppearance({ remembered: { shelf: { theme: 'nope' }, modern: 7, folio: { theme: 'Ember' } } })
-  assert.equal(s.remembered.shelf?.theme, DEFAULT_APPEARANCE.theme)
-  assert.equal(s.remembered.modern, undefined)
+  const s = sanitizeAppearance({ remembered: { terminal: { theme: 'nope' }, notebook: 7, folio: { theme: 'Paper' } } })
+  assert.equal(s.remembered.terminal?.theme, DEFAULT_APPEARANCE.theme)
+  assert.equal(s.remembered.notebook, undefined)
   assert.ok(!('folio' in s.remembered))
   assert.deepEqual(sanitizeAppearance({ remembered: 'x' }).remembered, {})
 })
@@ -103,24 +125,24 @@ test('losing Pro does not change what was stored', () => {
 })
 
 test('with Pro, follow-system picks the light or dark theme', () => {
-  const stored = chose({ look: 'modern', followSystem: true, lightTheme: 'Sepia', darkTheme: 'Forest' })
-  assert.deepEqual(resolveAppearance(stored, true, false), { look: 'modern', theme: 'Sepia' })
-  assert.deepEqual(resolveAppearance(stored, true, true), { look: 'modern', theme: 'Forest' })
+  const stored = chose({ look: 'notebook', followSystem: true, lightTheme: 'Paper', darkTheme: 'OLED' })
+  assert.deepEqual(resolveAppearance(stored, true, false), { look: 'notebook', theme: 'Paper' })
+  assert.deepEqual(resolveAppearance(stored, true, true), { look: 'notebook', theme: 'OLED' })
 })
 
 test('with Pro and follow-system off, the fixed theme wins', () => {
-  const stored = chose({ look: 'shelf', followSystem: false, theme: 'Ember', darkTheme: 'Midnight' })
-  assert.deepEqual(resolveAppearance(stored, true, true), { look: 'shelf', theme: 'Ember' })
+  const stored = chose({ look: 'terminal', followSystem: false, theme: 'Terminal', darkTheme: 'Midnight' })
+  assert.deepEqual(resolveAppearance(stored, true, true), { look: 'terminal', theme: 'Terminal' })
 })
 
 test('sanitize keeps valid fields and replaces only the invalid ones', () => {
   assert.deepEqual(sanitizeAppearance(null), DEFAULT_APPEARANCE)
   assert.deepEqual(sanitizeAppearance('nonsense'), DEFAULT_APPEARANCE)
-  const s = sanitizeAppearance({ look: 'gothic', theme: 'Paper', followSystem: 'yes', darkTheme: 'Forest', readingFont: 'comic' })
+  const s = sanitizeAppearance({ look: 'gothic', theme: 'Paper', followSystem: 'yes', darkTheme: 'OLED', readingFont: 'comic' })
   assert.equal(s.look, 'folio')
   assert.equal(s.theme, 'Paper')
   assert.equal(s.followSystem, DEFAULT_APPEARANCE.followSystem)
-  assert.equal(s.darkTheme, 'Forest')
+  assert.equal(s.darkTheme, 'OLED')
   assert.equal(s.readingFont, 'default')
 })
 

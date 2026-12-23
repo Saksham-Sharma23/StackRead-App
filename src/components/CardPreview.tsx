@@ -12,7 +12,7 @@ import { trimToWord } from '../storage/snippet'
 import { useFileEntry } from '../store/selectors'
 import { useLibrary } from '../store/library'
 import type { Theme } from '../ui/theme'
-import { Glass } from '../ui/Glass'
+import { blurAvailable, Glass } from '../ui/Glass'
 import { titleOf } from '../looks/text'
 import { Duration, Ease } from '../ui/motion'
 import { useKit } from '../looks/kit'
@@ -48,9 +48,10 @@ export function CardPreview({
   onOpen: (file: FileEntry) => void
   onMenu: (file: FileEntry) => void
 }) {
-  // In a glass look the board stays visible, frosted, behind the preview.
+  // In a glass look the board stays visible, frosted, behind the preview. With
+  // no blur it is dimmed instead: glass falls back to an opaque sheet.
   const { kit } = useKit()
-  const glass = kit.sheet(theme).glass !== null
+  const glass = blurAvailable && kit.sheet(theme).glass !== null
   return (
     <Modal visible={fileId !== null} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
       <Pressable
@@ -61,9 +62,8 @@ export function CardPreview({
         {glass ? (
           <Glass
             style={StyleSheet.absoluteFill}
-            intensity={70}
             dark={theme.dark}
-            tint={theme.dark ? 'rgba(0,0,0,0.42)' : 'rgba(240,240,244,0.42)'}
+            tint={theme.dark ? 'rgba(0,0,0,0.38)' : 'rgba(236,236,242,0.34)'}
           />
         ) : null}
       </Pressable>

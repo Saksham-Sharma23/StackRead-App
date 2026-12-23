@@ -15,7 +15,11 @@ import { FOLIO_PALETTES, PALETTES, THEME_NAMES, type Palette, type ThemeName } f
  * No React or React Native here, so the tests run it directly.
  */
 
-export const LOOKS = ['folio', 'classic', 'modern', 'notebook', 'shelf', 'terminal'] as const
+/**
+ * Modern and Shelf were looks until December 2026. A saved choice or a backup
+ * that names one loads as the default, like any look this build does not know.
+ */
+export const LOOKS = ['folio', 'classic', 'notebook', 'terminal'] as const
 export type Look = (typeof LOOKS)[number]
 
 /**
@@ -45,7 +49,7 @@ export interface LookColours {
 }
 
 /** The looks whose colours are chosen from the palettes. */
-export const PALETTE_LOOKS = ['modern', 'notebook', 'shelf', 'terminal'] as const
+export const PALETTE_LOOKS = ['notebook', 'terminal'] as const
 export type PaletteLook = (typeof PALETTE_LOOKS)[number]
 const isPaletteLook = (look: Look): look is PaletteLook => (PALETTE_LOOKS as readonly Look[]).includes(look)
 
@@ -106,22 +110,21 @@ export function resolveAppearance(stored: StoredAppearance, isPro: boolean, syst
   return { look: stored.look, theme }
 }
 
-/** The colours a look is designed around: its light and dark pair (Modern), or its one theme. */
+/** The theme a palette look is designed around. */
 export interface LookHome {
   home?: ThemeName
-  follow?: readonly [ThemeName, ThemeName]
 }
 
 /** What a palette look would draw with if chosen: the colours it was left in, or its own. */
-function coloursFor(look: PaletteLook, stored: StoredAppearance, { home, follow }: LookHome): LookColours {
+function coloursFor(look: PaletteLook, stored: StoredAppearance, { home }: LookHome): LookColours {
   const { theme, lightTheme, darkTheme, followSystem } = stored
   if (look === stored.look) return { theme, lightTheme, darkTheme, followSystem }
   return (
     stored.remembered[look] ?? {
       theme: home ?? DEFAULT_APPEARANCE.theme,
-      followSystem: follow !== undefined,
-      lightTheme: follow?.[0] ?? DEFAULT_APPEARANCE.lightTheme,
-      darkTheme: follow?.[1] ?? DEFAULT_APPEARANCE.darkTheme,
+      followSystem: false,
+      lightTheme: DEFAULT_APPEARANCE.lightTheme,
+      darkTheme: DEFAULT_APPEARANCE.darkTheme,
     }
   )
 }
@@ -162,6 +165,12 @@ export function isLookLocked(look: Look, isPro: boolean): boolean {
 }
 
 /**
+ * Colour themes that were dropped, and the nearest one kept. The default would
+ * turn someone's light Sepia board dark.
+ */
+const RETIRED_THEMES: Record<string, ThemeName> = { Sepia: 'Paper', Forest: 'Midnight', Ember: 'Midnight' }
+
+/**
  * Reads whatever was saved and keeps only valid values, field by field.
  *
  * Storage outlives code: a value written by a newer build, or a look that was
@@ -176,11 +185,13 @@ export function sanitizeAppearance(raw: unknown): StoredAppearance {
   const r = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   const pick = <T extends string>(v: unknown, allowed: readonly T[], fallback: T): T =>
     typeof v === 'string' && (allowed as readonly string[]).includes(v) ? (v as T) : fallback
+  const themeOf = (v: unknown, fallback: ThemeName) =>
+    pick(typeof v === 'string' && Object.hasOwn(RETIRED_THEMES, v) ? RETIRED_THEMES[v] : v, THEME_NAMES, fallback)
   const colours = (from: Record<string, unknown>): LookColours => ({
-    theme: pick(from.theme, THEME_NAMES, DEFAULT_APPEARANCE.theme),
+    theme: themeOf(from.theme, DEFAULT_APPEARANCE.theme),
     followSystem: typeof from.followSystem === 'boolean' ? from.followSystem : DEFAULT_APPEARANCE.followSystem,
-    lightTheme: pick(from.lightTheme, THEME_NAMES, DEFAULT_APPEARANCE.lightTheme),
-    darkTheme: pick(from.darkTheme, THEME_NAMES, DEFAULT_APPEARANCE.darkTheme),
+    lightTheme: themeOf(from.lightTheme, DEFAULT_APPEARANCE.lightTheme),
+    darkTheme: themeOf(from.darkTheme, DEFAULT_APPEARANCE.darkTheme),
   })
   const kept = r.remembered && typeof r.remembered === 'object' ? (r.remembered as Record<string, unknown>) : {}
   const remembered: StoredAppearance['remembered'] = {}

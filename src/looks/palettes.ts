@@ -37,7 +37,7 @@ export interface Palette {
   groups: readonly [string, string, string, string, string]
 }
 
-export const THEME_NAMES = ['Midnight', 'Daylight', 'Paper', 'Sepia', 'Forest', 'Ember', 'Terminal', 'OLED'] as const
+export const THEME_NAMES = ['Daylight', 'Paper', 'Midnight', 'OLED', 'Terminal'] as const
 export type ThemeName = (typeof THEME_NAMES)[number]
 
 // Same order as the Figma sheet's role list, so the two can be compared by eye.
@@ -46,12 +46,6 @@ const RAW: Record<ThemeName, string> = {
   Midnight: '0B1020 121A2F 1A2440 26304F EEF1F8 A2ABC3 838CA5 8AB0FF 0B1020 FF6B5E 1C2742 5A3346 8AB0FF F2B66D 7DD3B0 E98FB6 B7A0FF',
   Daylight: 'F5F5F1 FFFFFF ECECE7 DFDED8 16171B 505258 696A6F 2A57DE FFFFFF B93024 E6E9EF F0C7C4 2A57DE D07A1E 23926A C2457E 6E4FD6',
   Paper: 'F3EEE2 FFFDF6 E9E2D1 D9CFBA 29251F 574F43 6A6359 2D4C8C FFFFFF AE3426 CFDCEB E6A6A2 F0CF5A A3D1BC EFAEA8 AFC6EA CDB7E4',
-  Sepia: 'EEE3CC F7EED9 E4D5B7 D3BF9B 3A2E21 594833 6A5A45 9A4719 FFF8EC A33120 DECDAA D9A08A 9A4719 56713D 2F5D7C 8C3D5E B48A2C',
-  Forest: '0E1613 15201B 1D2B24 293930 E5EEE8 A1B4A8 809489 93D5A2 0E1613 F2775F 17241E 4A3530 93D5A2 E8C46B 82BBD8 E2917C C5A9E2',
-  // Ember's group colours were dark book-cloth for Shelf's old covers; with one
-  // layout for every look they mark chips and progress lines on a dark board,
-  // so they are lifted to read there (brick, steel, sage, ochre, plum).
-  Ember: '15110D 1F1914 2A221B 3A3027 F2E8DA BBA992 998874 E2A653 15110D F06B4F 2A221B 4E2E25 C7604F 6C93C2 7FAF86 D0A24A A985C2',
   Terminal: '0A0C09 10130E 171B14 2A3225 D5E2C4 92A282 78876C A8E361 0A0C09 FF6E5A 141911 3A2A22 A8E361 FFB454 6CC5EA F27DAA C7A3FF',
   OLED: '000000 0C0C0E 161619 242428 F2F2F2 A5A5AC 808086 F4C75B 000000 FF6159 111114 3B2222 F4C75B 8AB0FF 7DD3B0 E98FB6 B7A0FF',
 }
@@ -91,8 +85,7 @@ export const FOLIO_PALETTES: { light: Palette; dark: Palette } = {
  * are deep and need light text.
  */
 export const ON_GROUP: Record<ThemeName, string> = {
-  Midnight: '#0b1020', Daylight: '#ffffff', Paper: '#1b1a17', Sepia: '#fff8ec',
-  Forest: '#0e1613', Ember: '#f4ecdf', Terminal: '#0a0c09', OLED: '#000000',
+  Midnight: '#0b1020', Daylight: '#ffffff', Paper: '#1b1a17', Terminal: '#0a0c09', OLED: '#000000',
 }
 
 // ------------------------------------------------------------------ reading

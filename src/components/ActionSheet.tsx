@@ -121,7 +121,7 @@ export function ActionSheet({ visible, title, subtitle, actions, theme, onClose 
             {title}
           </Text>
           {subtitle ? (
-            <Text numberOfLines={2} style={[styles.subtitle, { color: theme.fgDim }, fonts.body]}>
+            <Text numberOfLines={2} style={[styles.subtitle, { color: kit.onSheet(theme) }, fonts.body]}>
               {subtitle}
             </Text>
           ) : null}

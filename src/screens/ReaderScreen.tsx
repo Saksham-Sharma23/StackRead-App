@@ -10,6 +10,7 @@ import { flushLibrarySave } from '../storage/library'
 import { prefetchAround, cancelPrefetch } from '../renderers/webview/prefetch'
 import { HorizontalPager } from '../components/HorizontalPager'
 import { ScrollPageIndicator } from '../components/ScrollPageIndicator'
+import { ReaderGlass } from '../components/ReaderGlass'
 import { TocSheet } from '../components/TocSheet'
 import { PdfTextSheet } from '../components/PdfTextSheet'
 import { fileUri } from '../storage/paths'
@@ -631,85 +632,88 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
         />
       </Animated.View>
 
-      <JumpSheet
-        visible={sheet === 'file'}
-        theme={theme}
-        files={files}
-        index={index}
-        groupId={groupId}
-        groupTitle={currentGroupTitle}
-        onPick={setIndex}
-        onClose={() => setSheet('none')}
-      />
-      <GroupSheet
-        visible={sheet === 'group'}
-        theme={theme}
-        groups={groups}
-        counts={groupCounts}
-        currentId={groupId}
-        onPick={switchGroup}
-        onClose={() => setSheet('none')}
-      />
-
-      {current.format === 'pdf' && (
-        <PdfTextSheet
-          visible={sheet === 'text'}
-          uri={fileUri(current.storedName)}
-          password={getPdfPassword(current.id)}
-          page={currentPage}
-          total={pageTotal}
+      {/* Everything that opens over the page, so its glass has the page to show (Folio). */}
+      <ReaderGlass open={sheet !== 'none'} theme={theme}>
+        <JumpSheet
+          visible={sheet === 'file'}
           theme={theme}
+          files={files}
+          index={index}
+          groupId={groupId}
+          groupTitle={currentGroupTitle}
+          onPick={setIndex}
           onClose={() => setSheet('none')}
         />
-      )}
+        <GroupSheet
+          visible={sheet === 'group'}
+          theme={theme}
+          groups={groups}
+          counts={groupCounts}
+          currentId={groupId}
+          onPick={switchGroup}
+          onClose={() => setSheet('none')}
+        />
 
-      <TocSheet
-        visible={sheet === 'toc'}
-        entries={toc}
-        theme={theme}
-        onSelect={(href) => requestHref(current.id, href)}
-        onClose={() => setSheet('none')}
-      />
+        {current.format === 'pdf' && (
+          <PdfTextSheet
+            visible={sheet === 'text'}
+            uri={fileUri(current.storedName)}
+            password={getPdfPassword(current.id)}
+            page={currentPage}
+            total={pageTotal}
+            theme={theme}
+            onClose={() => setSheet('none')}
+          />
+        )}
 
-      <TextPromptSheet
-        visible={sheet === 'goto'}
-        theme={theme}
-        title={`Go to page (1–${pageTotal})`}
-        initial={String(currentPage)}
-        keyboardType="number-pad"
-        submitLabel="Go"
-        validate={(value) => {
-          const n = Number(value)
-          return Number.isInteger(n) && n >= 1 && n <= pageTotal ? null : `Enter a page from 1 to ${pageTotal}`
-        }}
-        onSubmit={(value) => {
-          if (current) usePageNav.getState().requestJump(current.id, Number(value))
-        }}
-        onClose={() => setSheet('none')}
-      />
+        <TocSheet
+          visible={sheet === 'toc'}
+          entries={toc}
+          theme={theme}
+          onSelect={(href) => requestHref(current.id, href)}
+          onClose={() => setSheet('none')}
+        />
 
-      <DisplaySheet visible={sheet === 'display'} theme={theme} onClose={() => setSheet('none')} />
+        <TextPromptSheet
+          visible={sheet === 'goto'}
+          theme={theme}
+          title={`Go to page (1–${pageTotal})`}
+          initial={String(currentPage)}
+          keyboardType="number-pad"
+          submitLabel="Go"
+          validate={(value) => {
+            const n = Number(value)
+            return Number.isInteger(n) && n >= 1 && n <= pageTotal ? null : `Enter a page from 1 to ${pageTotal}`
+          }}
+          onSubmit={(value) => {
+            if (current) usePageNav.getState().requestJump(current.id, Number(value))
+          }}
+          onClose={() => setSheet('none')}
+        />
 
-      {/*
-        Anchored under the `⋯` button rather than presented as a sheet: these are
-        secondary tools, and a full-width sheet for three of them reads as more
-        consequential than they are.
+        <DisplaySheet visible={sheet === 'display'} theme={theme} onClose={() => setSheet('none')} />
 
-        `right` matches the bar's own `paddingHorizontal`, so the card's edge
-        lines up with the button's, and `top` clears the bar via the height
-        the bar itself is built from.
-      */}
-      {/* The same Appearance screen as the board's ⋯ sheet, over the document. */}
-      <AppearanceScreen visible={sheet === 'look'} onClose={() => setSheet('none')} />
+        {/*
+          Anchored under the `⋯` button rather than presented as a sheet: these are
+          secondary tools, and a full-width sheet for three of them reads as more
+          consequential than they are.
 
-      <PopoverMenu
-        visible={sheet === 'menu'}
-        items={menuItems}
-        theme={theme}
-        top={insets.top + (skin?.readerTopHeight ?? READER_TOP_H)}
-        right={10}
-        onClose={() => setSheet('none')}
-      />
+          `right` matches the bar's own `paddingHorizontal`, so the card's edge
+          lines up with the button's, and `top` clears the bar via the height
+          the bar itself is built from.
+        */}
+        {/* The same Appearance screen as the board's ⋯ sheet, over the document. */}
+        <AppearanceScreen visible={sheet === 'look'} onClose={() => setSheet('none')} />
+
+        <PopoverMenu
+          visible={sheet === 'menu'}
+          items={menuItems}
+          theme={theme}
+          top={insets.top + (skin?.readerTopHeight ?? READER_TOP_H)}
+          right={10}
+          onClose={() => setSheet('none')}
+        />
+      </ReaderGlass>
     </View>
   )
 }

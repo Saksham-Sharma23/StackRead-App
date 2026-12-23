@@ -30,7 +30,7 @@ days.
 
 | Finding | Severity | Area | Summary | Effort | State |
 |---|---|---|---|---|---|
-| F1 | **Critical** | Folio | Glass blurs the live reader (WebView / PDF view) — the likely cause of the open crash | S | **Fixed** — reader is tint only; confirm on device |
+| F1 | **Critical** | Folio | Glass blurs the live reader (WebView / PDF view) — the likely cause of the open crash | S | **Fixed** — the reader has no live blur (since 2026-12-23 its glass is a still picture of the page); confirm on device |
 | F2 | **High** | Folio | The busy overlay's blur sits inside its own blur target (Importing / Backup / Restoring) | S | **Fixed** |
 | F3 | Medium | Folio | Eight formats lost their cover tints; the type no longer catches it | S | **Fixed** |
 | F4 | Low | Folio / perf | The blur target wraps the whole app in every look, Classic included | S | **Fixed for the reader**; the board stays wrapped |

@@ -1,0 +1,7 @@
+{
+  "name": "screen-picture",
+  "version": "1.0.0",
+  "description": "A small in-memory picture of the app window, for the glass over a document",
+  "main": "src/index.ts",
+  "private": true
+}

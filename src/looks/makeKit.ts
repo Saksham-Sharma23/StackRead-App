@@ -27,6 +27,7 @@ export function makeKit({ fonts, corner }: { fonts: LookFonts; corner: number })
     sheetTitle: { ...fonts.title, fontSize: 18 },
     sheet: (t) => ({ fill: t.dark ? t.surface : t.bg, glass: null }),
     sheetRadius: square ? corner * 2 : 22,
+    onSheet: (t) => t.fgDim,
     dim: (t) => t.overlay,
     menu: (t) => ({ fill: panelColor(t), glass: null }),
     panel: (t) => ({ backgroundColor: panelColor(t), borderRadius: corner, overflow: 'hidden' }),

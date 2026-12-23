@@ -48,9 +48,9 @@ test('a pinned mode wins over the phone; Automatic follows it', () => {
 })
 
 test('the mode is kept apart from the palette looks’ themes', () => {
-  // Pinning Folio dark must not touch what Modern or Shelf would draw.
-  const stored = chose({ look: 'shelf', followSystem: false, theme: 'Ember', folioMode: 'dark' })
-  assert.deepEqual(resolveAppearance(stored, true, false), { look: 'shelf', theme: 'Ember' })
+  // Pinning Folio dark must not touch what Notebook or Terminal would draw.
+  const stored = chose({ look: 'terminal', followSystem: false, theme: 'Midnight', folioMode: 'dark' })
+  assert.deepEqual(resolveAppearance(stored, true, false), { look: 'terminal', theme: 'Midnight' })
 })
 
 test('an old Folio switch that was on loads as the Folio look', () => {
@@ -136,7 +136,7 @@ test('Android’s own dialogs take Folio’s accent, not AppCompat’s teal', as
 test('glass without blur is opaque, so page text cannot read through a sheet', async () => {
   const { readFileSync } = await import('node:fs')
   const glass = readFileSync('src/ui/Glass.tsx', 'utf8')
-  assert.match(glass, /backgroundColor: solidTint\(tint\)/, 'the no-blur branch uses the solid tint')
+  assert.match(glass, /backgroundColor: solidTint\(tint\)/, 'with nothing to blur the tint is solid')
   // The helper, rebuilt from source: Glass.tsx imports react-native and cannot load here.
   const body = /export function solidTint[\s\S]*?\n\}/.exec(glass)?.[0]
   assert.ok(body)

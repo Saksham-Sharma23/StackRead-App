@@ -136,6 +136,12 @@ export interface LookKit {
   /** The bottom sheet, its top corners, and what dims the screen behind it. */
   sheet: (theme: Theme) => Surface
   sheetRadius: number
+  /**
+   * Quieter text straight on a sheet: a subtitle, a caption, a count. Not
+   * `fgDim`, which is chosen for a page and cannot be read on glass with a dark
+   * cover behind it. Coloured text never goes there: it sits on a `panel`.
+   */
+  onSheet: (theme: Theme) => string
   dim: (theme: Theme) => string
   /** The reader's ⋯ menu. */
   menu: (theme: Theme) => Surface

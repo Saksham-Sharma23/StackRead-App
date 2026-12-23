@@ -97,6 +97,61 @@ for (const { name, kit, theme } of cases) {
   })
 }
 
+/*
+ * Glass shows what is behind it, so its text is checked over the worst that can
+ * be: a black cover or page, and a white one. `fgDim`, `fgFaint` and coloured
+ * text are only ever on a panel; straight on the glass there are two inks.
+ */
+for (const isDark of [false, true]) {
+  test(`Folio ${isDark ? 'dark' : 'light'}: text on glass is readable whatever is behind it`, () => {
+    const theme = folioTheme(isDark)
+    for (const behind of ['#000000', '#ffffff']) {
+      const sheet = over(FOLIO_KIT.sheet(theme).glass!, behind)
+      const menu = over(FOLIO_KIT.menu(theme).glass!, behind)
+      const panel = over(FOLIO_KIT.panel(theme).backgroundColor as string, sheet)
+      const field = over(FOLIO_KIT.field(theme).backgroundColor as string, sheet)
+      const read = (what: string, ink: string, on: string) => {
+        const c = contrast(ink, on)
+        assert.ok(c >= 4.5, `${what} over ${behind} is ${c.toFixed(2)}`)
+      }
+      read('fg on the sheet', theme.fg, sheet)
+      read('onSheet', FOLIO_KIT.onSheet(theme), sheet)
+      read('fg on the menu', theme.fg, menu)
+      const { ink, fill } = FOLIO_KIT.secondary(theme)
+      read('secondary button', ink, over(fill, sheet))
+      for (const k of ['fg', 'fgDim', 'fgFaint', 'danger', 'accent'] as const) {
+        read(`${k} on a panel`, theme[k], panel)
+        read(`${k} on a field`, theme[k], field)
+      }
+    }
+  })
+}
+
+test('the glass is thin enough to be glass', () => {
+  // It was 0.80 to 0.86 under a second white layer of the blur library's own:
+  // a twelfth of the board came through, and it looked like fog.
+  for (const isDark of [false, true]) {
+    for (const surface of [FOLIO_KIT.sheet, FOLIO_KIT.menu]) {
+      const alpha = Number(/([\d.]+)\)$/.exec(surface(folioTheme(isDark)).glass!)?.[1])
+      assert.ok(alpha <= 0.75, `tint ${alpha}`)
+    }
+  }
+  const intensity = Number(/const INTENSITY = (\d+)/.exec(source('ui/Glass.tsx'))?.[1])
+  assert.ok(intensity <= 5, 'expo-blur’s own overlay grows with its intensity')
+})
+
+test('nothing but the two inks is drawn straight on a sheet', () => {
+  // Coloured and quiet text goes on a panel, or takes `onSheet`.
+  for (const path of ['components/ActionSheet.tsx', 'components/MoveSheet.tsx', 'components/TocSheet.tsx', 'components/PdfTextSheet.tsx', 'looks/sheets.tsx']) {
+    const text = source(path)
+    for (const style of ['subtitle', 'sheetSub', 'count', 'note', 'section', 'groupName']) {
+      for (const [, ink] of text.matchAll(new RegExp(`styles\\.${style}, \\{ color: ([^}]+?) \\}`, 'g'))) {
+        assert.equal(ink, 'kit.onSheet(theme)', `${path} ${style}`)
+      }
+    }
+  }
+})
+
 test('no shared part asks which look it is in', () => {
   for (const { path, text } of code) {
     if (!path.startsWith('components/')) continue

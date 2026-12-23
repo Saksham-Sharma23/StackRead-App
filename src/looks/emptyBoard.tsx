@@ -9,8 +9,7 @@ import { ext, type EmptyBoardProps } from './skin'
 /**
  * The empty board, one layout for every optional look.
  *
- * The layout is Modern's (drawn board, title, two lines of explanation, two
- * actions); each look supplies only its colours (the theme), its type
+ * A drawn board, a title, two lines of explanation and two actions; each look supplies only its colours (the theme), its type
  * (`skin.fonts`) and its corner radius (`skin.corner`). One layout means the
  * first thing a new user sees teaches the same thing whichever look they
  * picked. Classic keeps its own EmptyBoard.

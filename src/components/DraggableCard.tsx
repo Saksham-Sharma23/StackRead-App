@@ -7,9 +7,11 @@ import Animated, {
   FadeOutDown,
   measure,
   runOnJS,
+  useAnimatedReaction,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
+  withTiming,
   type AnimatedRef,
   type SharedValue,
 } from 'react-native-reanimated'
@@ -18,8 +20,8 @@ import * as Haptics from 'expo-haptics'
 import type { FileEntry } from '../types'
 import type { OpenRect } from '../ui/openTransition'
 import { CARD, type Theme } from '../ui/theme'
-import { Duration, Ease, Scale, Spring, layoutTransition, useReducedMotion } from '../ui/motion'
-import { edgePull, landingSlot } from '../ui/dragEdge'
+import { Duration, Ease, Scale, Spring, useReducedMotion } from '../ui/motion'
+import { edgePull, heldX, moveSlot, slotUnder, type Slots } from '../ui/dragEdge'
 import { FileCard } from './FileCard'
 import type { LookCardProps } from '../looks/skin'
 import { useSelection } from '../store/selection'
@@ -34,9 +36,27 @@ import { useKit } from '../looks/kit'
  * movement is simply ignored, so a card can never be dragged into another row
  * even if the finger leaves it. Cross-group moves exist solely behind the card's
  * 3-dot menu, which makes them always deliberate.
+ *
+ * ## Where a card stands
+ *
+ * Every card in a row is laid out at the same place, the row's start, and moved
+ * to its slot by a transform. `strip.slots` says which slot each is in, on the
+ * UI thread, and it is the only thing that does.
+ *
+ * It used to be the layout's job, with the drag as an offset on top. Letting go
+ * then took two steps, dropping the offset and waiting for React to lay the row
+ * out in its new order, and between them the card was seen to jump back to
+ * where it came from before sliding to where it was put. Now letting go is one
+ * spring from under the finger to the slot. The store is told afterwards, and
+ * when its new order comes back every card is already standing in it.
  */
 
-const SLOT = CARD.width + CARD.gap
+export const SLOT = CARD.width + CARD.gap
+
+/** How long a card is held before it lifts. */
+const HOLD_MS = 220
+/** The most speed a card keeps when let go, in dp a second. */
+const MAX_THROW = SLOT * 6
 
 /**
  * How far a lifted card's finger may wander and still count as holding still.
@@ -50,6 +70,10 @@ const HOLD_SLOP = 8
 /** The row a card is dragged in, as the card sees it (GroupRow owns it). */
 export interface DragStrip {
   ref: AnimatedRef<Reanimated.ScrollView>
+  /** The slot each card stands in: the group's order, and ahead of it while one is dragged. */
+  slots: SharedValue<Slots>
+  /** How wide the row's window is. */
+  width: SharedValue<number>
   /** Where the row is scrolled to. */
   offset: SharedValue<number>
   /** Where it was when the card was picked up. */
@@ -68,13 +92,11 @@ interface Props {
   theme: Theme
   onOpen: (file: FileEntry, rect?: OpenRect) => void
   onMenu: (file: FileEntry) => void
-  onReorder: (from: number, to: number) => void
+  onReorder: (fileId: string, to: number) => void
   /** Lets the row disable its own scrolling while a drag is in flight. */
   onDragStateChange: (dragging: boolean) => void
   /** The row, so a card held at its edge can scroll it. */
   strip: DragStrip
-  /** False in long rows, where per-card layout bookkeeping costs more than it shows. */
-  animateLayout?: boolean
   /**
    * The look's card; FileCard when it has none. A look's card keeps FileCard's
    * slot width, which `SLOT` above depends on.
@@ -94,7 +116,6 @@ export function DraggableCard({
   onReorder,
   onDragStateChange,
   strip,
-  animateLayout = true,
   Card,
   onPreview,
 }: Props) {
@@ -108,34 +129,40 @@ export function DraggableCard({
   const { fonts, kit } = useKit()
   const selected = useSelection((s) => s.ids.has(fileId))
 
-  const offsetX = useSharedValue(0)
+  /** Where the card is drawn, from the start of the row. */
+  const x = useSharedValue(index * SLOT)
   const lifted = useSharedValue(0)
   /** 1 once the lifted card has actually started to move — a drag, not a hold. */
   const moved = useSharedValue(0)
-  /**
-   * 1 while a finger is dragging this card, so only this card follows the row's
-   * scroll. Not `moved`, which outlives the drag for `longPress` to read.
-   */
+  /** 1 while a finger is dragging this card, which is then where the finger is and not at its slot. */
   const riding = useSharedValue(0)
+  /** Where the card was picked up, and how far the finger has taken it since. */
+  const homeX = useSharedValue(0)
+  const travel = useSharedValue(0)
+  /** Where on the screen the finger took hold. Not `translationX`, which starts again at the first move after the hold. */
+  const grabX = useSharedValue(0)
+  /**
+   * How far the finger got before the hold became a drag. The card starts that
+   * far behind it and closes the gap at once, rather than jumping it, or
+   * trailing the finger for the whole drag.
+   */
+  const slack = useSharedValue(0)
   const stripLeft = useSharedValue(0)
-  const stripWidth = useSharedValue(0)
-  /** Where the finger went down, so the drag can wait out `HOLD_SLOP`. */
-  const downX = useSharedValue(0)
 
-  const begin = useCallback(() => {
+  const lift = useCallback(() => {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)
     onDragStateChange(true)
   }, [onDragStateChange])
 
-  const finish = useCallback(
-    (from: number, to: number) => {
+  /** The others have stepped aside: a tick for each place passed, as a list wheel gives. */
+  const tick = useCallback(() => void Haptics.selectionAsync(), [])
+
+  const drop = useCallback(
+    (to: number, changed: boolean) => {
       onDragStateChange(false)
-      if (from !== to) {
-        void Haptics.selectionAsync()
-        onReorder(from, to)
-      }
+      if (changed) onReorder(fileId, to)
     },
-    [onDragStateChange, onReorder],
+    [fileId, onDragStateChange, onReorder],
   )
 
   /*
@@ -150,103 +177,117 @@ export function DraggableCard({
     [fileId, onDragStateChange, onPreview],
   )
 
-  const longPress = Gesture.LongPress()
+  /*
+   * One gesture for the hold and the drag.
+   *
+   * They were two, a long press and a pan that waited for it, and Android ends
+   * a long press the moment the finger strays 10 dp. Hold and then move briskly
+   * and both happened in one event: the hold was over, so the card went back
+   * down and the row was free to scroll, while the drag began anyway.
+   */
+  const gesture = Gesture.Pan()
     .enabled(!selecting)
-    .minDuration(220)
-    // The default 10pt tolerance stays: wider, and a slow scroll of the row
-    // would lift a card part-way through it. It already exceeds HOLD_SLOP.
-    .onStart(() => {
+    // Moving before this is a scroll of the row: the gesture fails and lets it.
+    .activateAfterLongPress(HOLD_MS)
+    // A second finger puts the card back rather than throwing it to the middle.
+    .maxPointers(1)
+    .onStart((e) => {
       moved.value = 0
+      travel.value = 0
+      grabX.value = e.absoluteX
       // The one place a visible overshoot is wanted: the small bounce is what
       // communicates "picked up".
       lifted.value = withSpring(1, Spring.playful)
-      runOnJS(begin)()
-    })
-    .onFinalize((_e, success) => {
-      /*
-       * Lifted, and never dragged: a press-and-hold. The card goes back down
-       * and the preview opens.
-       *
-       * Before this, nothing ended a hold that never moved — the card stayed
-       * lifted and its row stayed unscrollable until it was touched again.
-       */
-      if (lifted.value > 0 && moved.value === 0) {
-        lifted.value = withSpring(0, Spring.snappy)
-        runOnJS(endHold)(success)
-      }
-    })
-
-  const pan = Gesture.Pan()
-    .enabled(!selecting)
-    // Only meaningful once the long-press has lifted the card.
-    .manualActivation(true)
-    .onTouchesDown((e) => {
-      downX.value = e.allTouches[0]?.absoluteX ?? 0
-    })
-    .onTouchesMove((e, state) => {
-      // Moving before the lift is a scroll of the row, never a drag.
-      if (lifted.value === 0) {
-        state.fail()
-        return
-      }
-      // Lifted: a drag only once the finger has really moved.
-      const x = e.allTouches[0]?.absoluteX ?? downX.value
-      if (Math.abs(x - downX.value) > HOLD_SLOP) state.activate()
-    })
-    .onStart(() => {
-      moved.value = 1
-      strip.start.value = strip.offset.value
-      strip.scrolled.value = 0
-      riding.value = 1
-      const box = measure(strip.ref)
-      stripLeft.value = box?.pageX ?? 0
-      stripWidth.value = box?.width ?? 0
+      runOnJS(lift)()
     })
     .onUpdate((e) => {
+      const gone = e.absoluteX - grabX.value
+      if (moved.value === 0) {
+        // Lifted: a drag only once the finger has really moved.
+        if (Math.abs(gone) <= HOLD_SLOP) return
+        moved.value = 1
+        slack.value = gone
+        slack.value = withTiming(0, { duration: Duration.instant, easing: Ease.enter })
+        // Where it is, not where its slot is: it may still be settling from the last drop.
+        homeX.value = x.value
+        strip.start.value = strip.offset.value
+        strip.scrolled.value = 0
+        riding.value = 1
+        stripLeft.value = measure(strip.ref)?.pageX ?? 0
+      }
       // X only. Vertical movement is deliberately ignored so the drag cannot
       // wander toward another group.
-      offsetX.value = e.translationX
-      strip.pull.value = stripWidth.value > 0 ? edgePull(e.absoluteX, stripLeft.value, stripWidth.value) : 0
+      travel.value = gone
+      strip.pull.value = strip.width.value > 0 ? edgePull(e.absoluteX, stripLeft.value, strip.width.value) : 0
     })
-    .onEnd(() => {
-      // The row's own scrolling moved the card too.
-      const travelled = offsetX.value + strip.scrolled.value
-      const target = landingSlot(index, travelled, SLOT, count)
-      riding.value = 0
-      offsetX.value = travelled
-
+    .onEnd((e, released) => {
       lifted.value = withSpring(0, Spring.snappy)
-
-      if (target === index) {
-        // Nothing moves in the list, so this card has to travel back itself.
-        offsetX.value = withSpring(0, Spring.snappy)
-      } else {
-        // The reorder is about to change this card's slot, and `layout` below
-        // will animate that move. Springing the offset back at the same time
-        // would mean two systems animating one card's position — the result is
-        // a double-animated wobble. Drop the offset instantly and let the
-        // layout transition own the whole movement instead.
-        offsetX.value = 0
-      }
-
-      runOnJS(finish)(index, target)
-    })
-    // However it ended, a cancelled touch included, the row stops.
-    .onFinalize(() => {
       strip.pull.value = 0
+      if (moved.value === 0) {
+        // Held, and never dragged. Straying up or down is a change of mind, not a hold.
+        runOnJS(endHold)(released && Math.abs(e.translationY) <= HOLD_SLOP)
+        return
+      }
+      riding.value = 0
+      // Taken away mid-drag, by a call or the system: everything goes back.
+      if (!released) strip.slots.value = moveSlot(strip.slots.value, fileId, index)
+      const to = strip.slots.value[fileId] ?? index
+      // Carrying on at the finger's speed, but not a flick's: that would overshoot by whole cards.
+      const speed = released ? Math.max(-MAX_THROW, Math.min(MAX_THROW, e.velocityX)) : 0
+      x.value = withSpring(to * SLOT, { ...Spring.smooth, velocity: speed })
+      runOnJS(drop)(to, to !== index)
     })
 
-  const gesture = Gesture.Simultaneous(longPress, pan)
+  /*
+   * The held card: under the finger, and carried along when the row scrolls
+   * beneath it. The slot it is over moves the others.
+   */
+  useAnimatedReaction(
+    () => (riding.value === 1 ? homeX.value + travel.value - slack.value + strip.scrolled.value : null),
+    (at) => {
+      if (at === null) return
+      x.value = heldX(at, (count - 1) * SLOT)
+      const last = strip.slots.value[fileId]
+      if (last === undefined) return
+      const to = slotUnder(at, SLOT, last, count)
+      if (to === last) return
+      strip.slots.value = moveSlot(strip.slots.value, fileId, to)
+      runOnJS(tick)()
+    },
+  )
 
-  const style = useAnimatedStyle(() => ({
-    transform: [
-      { translateX: offsetX.value + (riding.value ? strip.scrolled.value : 0) },
-      { scale: 1 + lifted.value * (Scale.lift - 1) },
-    ],
-    zIndex: lifted.value > 0 ? 10 : 0,
-    elevation: lifted.value > 0 ? 8 : 0,
-    shadowOpacity: lifted.value * 0.3,
+  /*
+   * Every other card: to its slot, whatever moved it — a card dragged past, a
+   * file removed, the group sorted. A card that would only move out of sight
+   * goes there at once, so a long row costs what is on screen and no more.
+   */
+  useAnimatedReaction(
+    () => strip.slots.value[fileId],
+    (slot, before) => {
+      if (slot === undefined || slot === before || riding.value === 1) return
+      const to = slot * SLOT
+      // Just mounted, and already there.
+      if (before === null && to === x.value) return
+      const left = strip.offset.value - SLOT
+      const right = strip.offset.value + strip.width.value
+      const seen = (at: number) => at > left && at < right
+      x.value = seen(x.value) || seen(to) ? withSpring(to, Spring.smooth) : to
+    },
+  )
+
+  const seat = useAnimatedStyle(() => ({
+    transform: [{ translateX: x.value }],
+    /*
+     * In front of the cards it passes. On this view because only cards that are
+     * siblings can be ordered; on the one inside, where it was, it did nothing
+     * and the card slid under its neighbours. Elevation and not `zIndex`, which
+     * would take the view out of the row and put it back, mid-touch.
+     */
+    elevation: lifted.value > 0.01 ? 8 : 0,
   }))
+
+  const style = useAnimatedStyle(() => ({ transform: [{ scale: 1 + lifted.value * (Scale.lift - 1) }] }))
+  const shadow = useAnimatedStyle(() => ({ opacity: lifted.value }))
 
   /*
    * A delay is not an animation, so `ReducedMotionConfig` does not remove it.
@@ -258,71 +299,79 @@ export function DraggableCard({
   return (
     <GestureDetector gesture={gesture}>
       {/*
-        Two views, deliberately.
-
-        A layout animation drives the view's `transform` itself, so putting the
-        drag offset on the same view lets the two fight — Reanimated warns that
-        the property "may be overwritten by a layout animation", and in practice
-        a reorder would cancel the drag mid-flight. The outer view owns entering,
-        exiting and layout; the inner one owns the gesture's transform.
+        Three views, deliberately: where the card stands, how it arrives and
+        leaves, and how it lifts. An entering animation drives its own view's
+        `transform`, so on the same view as either of the others it would
+        overwrite it.
       */}
-      <Animated.View
-        /*
-         * Staggered by position, so importing five files reads as five files
-         * arriving rather than one block appearing.
-         *
-         * Capped at six cards' worth: past that the tail of a long row would
-         * still be animating in after the user has started scrolling, which
-         * turns a flourish into a wait. Cards beyond the cap share the last
-         * delay and arrive together, which is invisible — they are offscreen.
-         *
-         * `LayoutAnimationConfig skipEntering` in LibraryScreen suppresses all
-         * of this on first render, so a cold start with a full library does not
-         * replay the whole board.
-         */
-        entering={FadeInDown.duration(Duration.medium)
-          .easing(Ease.enter)
-          .delay(reduced ? 0 : Math.min(index, 6) * 40)}
-        exiting={FadeOutDown.duration(Duration.fast).easing(Ease.exit)}
-        // Closes the gap when a neighbour leaves, and carries this card to its
-        // new slot after a reorder (see `onEnd` above).
-        layout={animateLayout ? layoutTransition() : undefined}
-      >
-        <Animated.View style={[styles.wrap, style]}>
-          {Card ? (
-            <Card fileId={fileId} index={index} theme={theme} onOpen={onOpen} onMenu={onMenu} />
-          ) : (
-            <FileCard
-              fileId={fileId}
-              theme={theme}
-              onOpen={onOpen}
-              onMenu={onMenu}
-            />
-          )}
-          {selecting && (
-            // Drawn over whichever card the look supplies, so selection looks
-            // the same in every look. Never takes the touch: the card's own
-            // press is what toggles it.
-            <View
+      <Animated.View style={[styles.seat, seat]}>
+        <Animated.View
+          /*
+           * Staggered by position, so importing five files reads as five files
+           * arriving rather than one block appearing.
+           *
+           * Capped at six cards' worth: past that the tail of a long row would
+           * still be animating in after the user has started scrolling, which
+           * turns a flourish into a wait. Cards beyond the cap share the last
+           * delay and arrive together, which is invisible — they are offscreen.
+           *
+           * `LayoutAnimationConfig skipEntering` in LibraryScreen suppresses all
+           * of this on first render, so a cold start with a full library does not
+           * replay the whole board.
+           */
+          entering={FadeInDown.duration(Duration.medium)
+            .easing(Ease.enter)
+            .delay(reduced ? 0 : Math.min(index, 6) * 40)}
+          exiting={FadeOutDown.duration(Duration.fast).easing(Ease.exit)}
+        >
+          <Animated.View style={style}>
+            {/*
+              The cover's shape, so the shadow is the card's and not its title's.
+              Made again when the look changes that shape: given a new one in
+              place, Android stopped drawing the shadow (seen going from Folio to
+              Classic, until the app was restarted).
+            */}
+            <Animated.View
+              key={kit.selectFrame.height === undefined ? 'card' : 'cover'}
               pointerEvents="none"
-              style={[
-                styles.selectFrame,
-                { borderColor: selected ? theme.accent : 'transparent' },
-                kit.selectFrame,
-              ]}
-            >
+              style={[styles.outline, styles.shadow, kit.selectFrame, shadow]}
+            />
+            {Card ? (
+              <Card fileId={fileId} index={index} theme={theme} onOpen={onOpen} onMenu={onMenu} />
+            ) : (
+              <FileCard
+                fileId={fileId}
+                theme={theme}
+                onOpen={onOpen}
+                onMenu={onMenu}
+              />
+            )}
+            {selecting && (
+              // Drawn over whichever card the look supplies, so selection looks
+              // the same in every look. Never takes the touch: the card's own
+              // press is what toggles it.
               <View
+                pointerEvents="none"
                 style={[
-                  styles.selectDot,
-                  selected
-                    ? { backgroundColor: theme.accent, borderColor: theme.accent }
-                    : { backgroundColor: theme.overlay, borderColor: '#fff' },
+                  styles.outline,
+                  styles.selectFrame,
+                  { borderColor: selected ? theme.accent : 'transparent' },
+                  kit.selectFrame,
                 ]}
               >
-                {selected && <Text style={[styles.selectCheck, { color: theme.onAccent }, fonts.strong]}>✓</Text>}
+                <View
+                  style={[
+                    styles.selectDot,
+                    selected
+                      ? { backgroundColor: theme.accent, borderColor: theme.accent }
+                      : { backgroundColor: theme.overlay, borderColor: '#fff' },
+                  ]}
+                >
+                  {selected && <Text style={[styles.selectCheck, { color: theme.onAccent }, fonts.strong]}>✓</Text>}
+                </View>
               </View>
-            </View>
-          )}
+            )}
+          </Animated.View>
         </Animated.View>
       </Animated.View>
     </GestureDetector>
@@ -330,8 +379,13 @@ export function DraggableCard({
 }
 
 const styles = StyleSheet.create({
-  wrap: { shadowColor: '#000', shadowRadius: 10, shadowOffset: { width: 0, height: 4 } },
-  selectFrame: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderWidth: 3, borderRadius: 12 },
+  // Takes no room, so every card in the row starts from the same place while the
+  // row is still as tall as its tallest card (GroupRow's `deck` is the width).
+  seat: { width: SLOT, marginRight: -SLOT },
+  outline: { position: 'absolute', top: 0, left: 0, width: CARD.width, bottom: 0, borderRadius: 12 },
+  selectFrame: { borderWidth: 3 },
+  // Android draws `elevation` as a shadow only under a view with a background, which the card's has not.
+  shadow: { boxShadow: '0px 8px 20px rgba(0,0,0,0.26)' },
   selectDot: {
     position: 'absolute',
     top: 6,

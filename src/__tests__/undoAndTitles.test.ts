@@ -2,7 +2,7 @@ import { beforeEach, mock, test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { runOnFakeDevice } from './support/device.ts'
-import { EDGE_SPEED, EDGE_ZONE, edgePull, edgeScroll, landingSlot } from '../ui/dragEdge.ts'
+import { EDGE_SPEED, EDGE_ZONE, edgePull, edgeScroll } from '../ui/dragEdge.ts'
 import type { FileEntry, Group } from '../types.ts'
 
 /*
@@ -138,10 +138,4 @@ test('a card held at the edge scrolls the row, and stops at its ends', () => {
   assert.equal(edgeScroll(100, -1, 1000, 5000, 400), 0)
   assert.equal(edgeScroll(4590, 1, 1000, 5000, 400), 4600)
   assert.equal(edgeScroll(0, 1, 1000, 300, 400), 0, 'a row that fits does not move')
-})
-
-test('the card lands where the finger and the row took it, in its own group', () => {
-  assert.equal(landingSlot(2, 144 * 3 + 20, 144, 30), 5)
-  assert.equal(landingSlot(2, -144 * 9, 144, 30), 0)
-  assert.equal(landingSlot(2, 144 * 90, 144, 30), 29)
 })

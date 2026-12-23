@@ -259,7 +259,7 @@ export function MoveSheet({
     <SheetShell visible={visible} theme={theme} onClose={onClose}>
       <Text style={[styles.sheetTitle, { color: theme.fg }, kit.sheetTitle]}>Move to group</Text>
       {file && (
-        <Text numberOfLines={1} style={[styles.sheetSub, { color: theme.fgDim }, fonts.body]}>
+        <Text numberOfLines={1} style={[styles.sheetSub, { color: kit.onSheet(theme) }, fonts.body]}>
           {subtitle ?? titleOf(file)}
         </Text>
       )}

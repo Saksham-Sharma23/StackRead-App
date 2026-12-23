@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Pressable, StyleSheet, Text, TextInput } from 'react-native'
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
 import Animated, {
   FadeIn,
   FadeOut,
@@ -17,8 +17,8 @@ import { useLibrary } from '../store/library'
 import type { Theme } from '../ui/theme'
 import { Duration, Ease, layoutTransition } from '../ui/motion'
 import { MoreTile } from './MoreTile'
-import { DraggableCard, type DragStrip } from './DraggableCard'
-import { edgeScroll } from '../ui/dragEdge'
+import { DraggableCard, SLOT, type DragStrip } from './DraggableCard'
+import { edgeScroll, slotsOf, type Slots } from '../ui/dragEdge'
 import type { BoardSlots } from '../looks/classicBoard'
 
 /**
@@ -49,6 +49,15 @@ const INITIAL_WINDOW = 30
 
 /** How many more each tap reveals. */
 const WINDOW_STEP = 30
+
+/**
+ * Room above and below the cards inside the scrolling strip, which clips what
+ * is outside it: a lifted card grows by 6%, and had its corners cut off, and it
+ * throws a shadow down. Taken back from the space around the strip, so the
+ * board is laid out as before.
+ */
+const HEADROOM = 8
+const FOOTROOM = 30
 
 interface Props {
   group: Group
@@ -95,11 +104,8 @@ function GroupRowImpl({ group, theme, onOpenFile, onFileMenu, onAddFiles, onGrou
   const start = useSharedValue(0)
   const scrolled = useSharedValue(0)
   const contentWidth = useSharedValue(0)
+  const stripPadding = Number(skin.stripStyle?.paddingVertical ?? 0)
   const viewWidth = useSharedValue(0)
-  const strip = useMemo<DragStrip>(
-    () => ({ ref: stripRef, offset, start, pull, scrolled }),
-    [stripRef, offset, start, pull, scrolled],
-  )
   const autoScroll = useFrameCallback(({ timeSincePreviousFrame }) => {
     if (pull.value === 0) return
     // Capped, so a stalled frame does not throw the row across the group.
@@ -145,13 +151,28 @@ function GroupRowImpl({ group, theme, onOpenFile, onFileMenu, onAddFiles, onGrou
    */
   useEffect(() => setWindowSize(INITIAL_WINDOW), [group.id])
 
-  const visible = files.length > windowSize ? files.slice(0, windowSize) : files
+  // The same array until the row changes: the effect below runs when it does.
+  const visible = useMemo(() => (files.length > windowSize ? files.slice(0, windowSize) : files), [files, windowSize])
   const hidden = files.length - visible.length
 
   /*
-   * A drag reports positions in this row, which leaves out files in their undo
-   * window. They are turned into ids here, against the same list the cards were
-   * drawn from, so the store moves the file that was dragged
+   * Where each card stands (DraggableCard). A drag writes it first and the store
+   * after, so when the store's order arrives here it already matches and nothing
+   * moves; any other change, a file removed or the group sorted, moves the cards.
+   */
+  const slots = useSharedValue<Slots>(slotsOf(visible))
+  useEffect(() => {
+    slots.value = slotsOf(visible)
+  }, [visible, slots])
+  const strip = useMemo<DragStrip>(
+    () => ({ ref: stripRef, slots, width: viewWidth, offset, start, pull, scrolled }),
+    [stripRef, slots, viewWidth, offset, start, pull, scrolled],
+  )
+
+  /*
+   * A drag reports the place it ended at in this row, which leaves out files in
+   * their undo window. It is turned into an id here, against the same list the
+   * cards were drawn from, so the store puts the file where it was dropped
    * ([AUDIT5 A5](../../AUDIT5.md)).
    *
    * Read through a ref so the callback keeps its identity: every card takes
@@ -161,10 +182,9 @@ function GroupRowImpl({ group, theme, onOpenFile, onFileMenu, onAddFiles, onGrou
   const filesRef = useRef(files)
   filesRef.current = files
   const handleReorder = useCallback(
-    (from: number, to: number) => {
-      const fileId = filesRef.current[from]
+    (fileId: string, to: number) => {
       const targetId = filesRef.current[to]
-      if (fileId && targetId) reorderWithinGroup(group.id, fileId, targetId)
+      if (targetId) reorderWithinGroup(group.id, fileId, targetId)
     },
     [group.id, reorderWithinGroup],
   )
@@ -203,33 +223,35 @@ function GroupRowImpl({ group, theme, onOpenFile, onFileMenu, onAddFiles, onGrou
         One header and one rename field, whichever look draws the row: Classic
         is a skin too (AUDIT5 E3). The field used to exist twice in this file.
       */}
-      <skin.GroupHeader
-        group={group}
-        count={files.length}
-        theme={theme}
-        onMenu={() => onGroupMenu(group)}
-        title={
-          editing ? (
-            <TextInput
-              value={draft}
-              onChangeText={setDraft}
-              onBlur={commitTitle}
-              onSubmitEditing={commitTitle}
-              autoFocus
-              selectTextOnFocus
-              returnKeyType="done"
-              accessibilityLabel="Group name"
-              style={[styles.title, styles.titleInput, skin.groupTitle(theme), { borderColor: theme.accent }]}
-            />
-          ) : (
-            <Pressable onPress={startEditing} hitSlop={{ top: 12, bottom: 12 }} style={styles.titlePress} accessibilityHint="Renames the group">
-              <Text style={[styles.title, { color: theme.fg }, skin.groupTitle(theme)]} numberOfLines={1}>
-                {group.title}
-              </Text>
-            </Pressable>
-          )
-        }
-      />
+      <View style={styles.header}>
+        <skin.GroupHeader
+          group={group}
+          count={files.length}
+          theme={theme}
+          onMenu={() => onGroupMenu(group)}
+          title={
+            editing ? (
+              <TextInput
+                value={draft}
+                onChangeText={setDraft}
+                onBlur={commitTitle}
+                onSubmitEditing={commitTitle}
+                autoFocus
+                selectTextOnFocus
+                returnKeyType="done"
+                accessibilityLabel="Group name"
+                style={[styles.title, styles.titleInput, skin.groupTitle(theme), { borderColor: theme.accent }]}
+              />
+            ) : (
+              <Pressable onPress={startEditing} hitSlop={{ top: 12, bottom: 12 }} style={styles.titlePress} accessibilityHint="Renames the group">
+                <Text style={[styles.title, { color: theme.fg }, skin.groupTitle(theme)]} numberOfLines={1}>
+                  {group.title}
+                </Text>
+              </Pressable>
+            )
+          }
+        />
+      </View>
 
       <Animated.ScrollView
         ref={stripRef}
@@ -242,36 +264,38 @@ function GroupRowImpl({ group, theme, onOpenFile, onFileMenu, onAddFiles, onGrou
         }}
         scrollEventThrottle={16}
         showsHorizontalScrollIndicator={false}
-        contentContainerStyle={[styles.strip, skin.stripStyle]}
+        style={styles.scroller}
+        contentContainerStyle={[
+          styles.strip,
+          skin.stripStyle,
+          { paddingTop: HEADROOM + stripPadding, paddingBottom: FOOTROOM + stripPadding },
+        ]}
         // Keeps the row responsive while the vertical board is also scrollable.
         directionalLockEnabled
         // Freeze the strip while a card is lifted, or the scroll view and the
         // drag would both claim the same horizontal movement.
         scrollEnabled={!dragging}
       >
-        {visible.map((fileId, i) => (
-          <DraggableCard
-            key={fileId}
-            fileId={fileId}
-            index={i}
-            // The cards drawn, not all in the group: a card dropped past the last
-            // one drawn would vanish behind the "+N more" tile.
-            count={visible.length}
-            // Layout animations cost UI-thread bookkeeping per card, every
-            // frame one is running. Worth it for a handful of cards, where a
-            // reorder or removal is clearly visible; not worth it for a long
-            // row, where the motion is mostly offscreen anyway.
-            animateLayout={files.length <= 12}
-            theme={theme}
-            onOpen={onOpenFile}
-            onMenu={onFileMenu}
-            onReorder={handleReorder}
-            onDragStateChange={handleDragState}
-            strip={strip}
-            onPreview={onPreviewFile}
-            Card={skin.Card}
-          />
-        ))}
+        <View style={[styles.deck, { width: visible.length * SLOT }]}>
+          {visible.map((fileId, i) => (
+            <DraggableCard
+              key={fileId}
+              fileId={fileId}
+              index={i}
+              // The cards drawn, not all in the group: a card dropped past the last
+              // one drawn would vanish behind the "+N more" tile.
+              count={visible.length}
+              theme={theme}
+              onOpen={onOpenFile}
+              onMenu={onFileMenu}
+              onReorder={handleReorder}
+              onDragStateChange={handleDragState}
+              strip={strip}
+              onPreview={onPreviewFile}
+              Card={skin.Card}
+            />
+          ))}
+        </View>
         {hidden > 0 && (
           <MoreTile
             count={hidden}
@@ -297,5 +321,10 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     minWidth: 140,
   },
+  // Over the row's headroom, so its ⋯ keeps the whole of its touch target.
+  header: { zIndex: 1 },
+  scroller: { marginTop: -HEADROOM, marginBottom: -FOOTROOM },
   strip: { paddingHorizontal: 16, alignItems: 'flex-start' },
+  // In front of the tiles after it, for a card pulled past the end of its group.
+  deck: { flexDirection: 'row', alignItems: 'flex-start', zIndex: 1 },
 })

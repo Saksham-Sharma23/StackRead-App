@@ -51,7 +51,7 @@ import { face, type LookFonts } from '../looks/skin'
  * whole screen re-themes the moment a tile is tapped. Below the tiles:
  *
  *  - **Colours** — follow the phone between a light and a dark theme, or pin
- *    one; every one of the eight app themes is offered as a swatch.
+ *    one; every app theme is offered as a swatch.
  *  - **Reading font** — the five reading faces, each named in its own type.
  *
  * Folio (the default) and Classic have their own colours in light and dark, so
@@ -398,7 +398,7 @@ function MiniBoard({ theme, fonts, corner }: { theme: Theme; fonts: LookFonts; c
   )
 }
 
-/** The eight app themes as swatches: page colour, accent dot, name. */
+/** The app themes as swatches: page colour, accent dot, name. */
 function SwatchRow({
   label,
   current,

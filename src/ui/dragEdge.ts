@@ -1,10 +1,55 @@
 /**
- * Scrolling a row by holding a card at its edge (AUDIT7 U14).
- *
- * A lifted card could only be dropped on slots already on screen, so moving a
- * file ten places meant three drags with a scroll between each. The arithmetic
- * is here, free of React Native, so the tests can run it.
+ * The arithmetic of dragging a card along its row, free of React Native so the
+ * tests can run it: where every card stands, which slot the held one is over,
+ * and scrolling the row by holding a card at its edge (AUDIT7 U14).
  */
+
+/** Which slot each file's card stands in, by id. */
+export type Slots = Readonly<Record<string, number>>
+
+export function slotsOf(ids: readonly string[]): Slots {
+  return Object.fromEntries(ids.map((id, i) => [id, i]))
+}
+
+/** The same row with one card moved to `to`: the ones between step over by one to make room. */
+export function moveSlot(slots: Slots, id: string, to: number): Slots {
+  'worklet'
+  const from = slots[id]
+  if (from === undefined || from === to) return slots
+  const next: Record<string, number> = {}
+  for (const key in slots) {
+    const at = slots[key]
+    next[key] = at > from && at <= to ? at - 1 : at < from && at >= to ? at + 1 : at
+  }
+  next[id] = to
+  return next
+}
+
+/**
+ * How far past the middle of the gap a card must be before the others step
+ * aside, in slots. At exactly half, a finger resting on the line would send its
+ * neighbour back and forth.
+ */
+export const STEP = 0.6
+
+/** The slot a card at `x` is over, given the one it was last over; always one of its own group's. */
+export function slotUnder(x: number, slot: number, last: number, count: number): number {
+  'worklet'
+  const at = x / slot
+  const to = Math.abs(at - last) < STEP ? last : Math.round(at)
+  return Math.max(0, Math.min(count - 1, to))
+}
+
+/** How much of the finger's movement a card follows once past the end. */
+const GIVE = 0.25
+
+/** Where a card dragged to `x` is drawn: under the finger, and held back past either end of its group. */
+export function heldX(x: number, last: number): number {
+  'worklet'
+  if (x < 0) return x * GIVE
+  if (x > last) return last + (x - last) * GIVE
+  return x
+}
 
 /** How close to the row's edge a finger starts it scrolling, in dp. */
 export const EDGE_ZONE = 56
@@ -26,10 +71,4 @@ export function edgeScroll(offset: number, pull: number, ms: number, content: nu
   'worklet'
   const end = Math.max(0, content - width)
   return Math.max(0, Math.min(end, offset + pull * EDGE_SPEED * (ms / 1000)))
-}
-
-/** The slot a card lands in: its own, moved by the finger and by the row, within its group. */
-export function landingSlot(index: number, moved: number, slot: number, count: number): number {
-  'worklet'
-  return Math.max(0, Math.min(count - 1, index + Math.round(moved / slot)))
 }

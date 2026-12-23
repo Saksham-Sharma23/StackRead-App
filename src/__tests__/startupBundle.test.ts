@@ -102,7 +102,7 @@ test('TASKS3: the optional looks and react-native-svg load on first use, not at 
   const { modules, packages } = startupGraph(resolve(ROOT, 'index.ts'))
   const reached = [...modules].map(rel)
   assert.ok(reached.includes('src/looks/registry.ts'), 'the walk must reach the registry')
-  for (const look of ['src/looks/folio.tsx', 'src/looks/modern.tsx', 'src/looks/notebook.tsx', 'src/looks/shelf.tsx', 'src/looks/terminal.tsx', 'src/looks/sheets.tsx', 'src/looks/emptyBoard.tsx', 'src/looks/layout.tsx', 'src/looks/Icon.tsx']) {
+  for (const look of ['src/looks/folio.tsx', 'src/looks/notebook.tsx', 'src/looks/terminal.tsx', 'src/looks/sheets.tsx', 'src/looks/emptyBoard.tsx', 'src/looks/layout.tsx', 'src/looks/Icon.tsx']) {
     assert.ok(!reached.includes(look), `${look} must not be in the startup graph`)
   }
   assert.ok(!packages.has('react-native-svg'), 'react-native-svg must not load at startup')

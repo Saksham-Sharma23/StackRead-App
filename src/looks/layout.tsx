@@ -38,10 +38,10 @@ const TOOL_SLOP = { top: 4, bottom: 4, left: 8, right: 8 }
  * THE LAYOUT every optional look shares (decided 2026-11-02: "same layout
  * throughout").
  *
- * One board, one card, one reader chrome — Modern's — built per look from a
+ * One board, one card, one reader chrome, built per look from a
  * small spec: its fonts, its corner radius, and a size adjustment for type that
  * reads smaller than Geist at the same point size. Colours come from the theme.
- * So the four looks differ in exactly three things, and a fix to the layout is
+ * So those looks differ in exactly three things, and a fix to the layout is
  * a fix to all of them.
  *
  * A factory rather than components that read the look at render: each look's

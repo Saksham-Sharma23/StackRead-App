@@ -39,15 +39,34 @@ test('F1, F4: the board is the only blur target; the reader sits beside it', () 
   assert.ok(app.indexOf('<ReaderTransition') > close, 'drawn after it, so it covers the board')
 })
 
-test('F1: everything under the reader draws Glass as tint only', () => {
+test('F1: nothing under the reader blurs live; its glass is a still picture of the page', () => {
   const app = source('../App.tsx')
   assert.match(app, /<NoGlassBlur>\s*<ReaderScreen /)
 
   const glass = source('ui/Glass.tsx')
-  // Asked before anything is blurred: no BlurView is made where it is off.
+  // The one BlurView is behind the check for the board, and both of the
+  // reader's providers answer something other than the board.
+  assert.equal(glass.split('<Blur\n').length - 1, 1)
   const body = glass.slice(glass.indexOf('export function Glass('))
-  assert.ok(body.indexOf('useContext(BlurAllowed)') < body.indexOf('blur.BlurView'))
-  assert.match(body, /if \(!allowed \|\| !blurAvailable \|\| !blur\)/)
+  assert.match(body, /if \(behind === 'board' && blurAvailable && blur\) \{\s*const Blur = blur\.BlurView/)
+  assert.match(glass, /NoGlassBlur\([^]*?<BehindGlass\.Provider value=\{NOTHING\}>/)
+  assert.match(glass, /GlassPicture\([^]*?useMemo\(\(\) => \(\{ picture \}\), \[picture\]\)/)
+
+  // The page may be from a protected document: the picture never reaches storage.
+  assert.match(body, /cachePolicy="none"/)
+  const kt = source('../modules/screen-picture/android/src/main/java/expo/modules/screenpicture/ScreenPictureModule.kt')
+  assert.doesNotMatch(kt, /File\(|FileOutputStream|cacheDir|filesDir/)
+})
+
+test('F1: every sheet and menu of the reader is inside the glass that has the page', () => {
+  const reader = source('screens/ReaderScreen.tsx')
+  const from = reader.indexOf('<ReaderGlass open=')
+  const to = reader.indexOf('</ReaderGlass>')
+  assert.ok(from > 0 && to > from)
+  for (const part of ['JumpSheet', 'GroupSheet', 'PdfTextSheet', 'TocSheet', 'TextPromptSheet', 'DisplaySheet', 'PopoverMenu']) {
+    const at = reader.indexOf(`<${part}\n`) > 0 ? reader.indexOf(`<${part}\n`) : reader.indexOf(`<${part} `)
+    assert.ok(at > from && at < to, part)
+  }
 })
 
 test('F2: nothing in the board itself draws a BlurView, which would be inside its own target', () => {

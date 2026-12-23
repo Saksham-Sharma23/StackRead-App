@@ -106,6 +106,7 @@ export function PopoverMenu({ visible, items, theme, top, right, onClose }: Prop
   const { height } = useWindowDimensions()
   const { kit } = useKit()
   const surface = kit.menu(theme)
+  const float = kit.float(theme)
   // A thin band separates the reading switches from the tools.
   const firstToggle = items.findIndex((i) => i.toggle !== undefined)
 
@@ -178,12 +179,20 @@ export function PopoverMenu({ visible, items, theme, top, right, onClose }: Prop
         accessibilityRole="menu"
         style={[
           styles.card,
-          kit.float(theme),
+          float,
           { top, right, maxHeight: height - top - EDGE, backgroundColor: surface.glass ? undefined : surface.fill },
           reduced ? undefined : card,
         ]}
       >
-        {surface.glass ? <Glass style={StyleSheet.absoluteFill} dark={theme.dark} tint={surface.glass} /> : null}
+        {surface.glass ? (
+          <Glass
+            style={StyleSheet.absoluteFill}
+            dark={theme.dark}
+            tint={surface.glass}
+            edge={{ borderRadius: float.borderRadius }}
+            screenAt={{ top: -top, right: -right }}
+          />
+        ) : null}
         {/* Scrolls when it must: on its side, a phone is shorter than the menu. */}
         <ScrollView bounces={false} style={styles.list}>
         {items.map((item, i) => (

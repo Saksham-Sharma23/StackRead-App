@@ -11,8 +11,20 @@ import { face, type LookKit } from './skin'
  * one is written out because its surfaces are glass.
  */
 
-/** A row panel inside the glass sheet: near-opaque, so text never sits on blur alone. */
-const panelFill = (t: Theme) => (t.dark ? 'rgba(44,44,46,0.92)' : 'rgba(255,255,255,0.94)')
+/*
+ * How thin the glass is.
+ *
+ * About a quarter of what is behind comes through a sheet, blurred, and a
+ * little more of that through its panels. These are the thinnest at which every
+ * colour of text on them still has 4.5:1 with the worst thing behind: a black
+ * cover under light glass, a white page under dark. `looksKit.test.ts` works
+ * that out, so a thinner tint fails there before it is hard to read here.
+ */
+const SHEET = { light: 'rgba(246,246,248,0.72)', dark: 'rgba(28,28,30,0.74)' }
+const MENU = { light: 'rgba(250,250,252,0.72)', dark: 'rgba(30,30,32,0.74)' }
+
+/** A row panel inside the glass sheet: denser, for the small and coloured text rows carry. */
+const panelFill = (t: Theme) => (t.dark ? 'rgba(40,40,42,0.91)' : 'rgba(255,255,255,0.82)')
 const ruleColor = (t: Theme) => (t.dark ? 'rgba(84,84,88,0.6)' : 'rgba(60,60,67,0.18)')
 
 /** Floating surfaces lift with a shadow in light; in dark, where shadows vanish, an edge. */
@@ -20,12 +32,12 @@ const FLOAT_SHADOW = '0px 0px 0px 0.5px rgba(0,0,0,0.06), 0px 14px 40px rgba(0,0
 
 export const FOLIO_KIT: LookKit = {
   sheetTitle: { ...face('Geist-SemiBold'), fontSize: 17, letterSpacing: -0.3 },
-  // Glass, over the board only: in the reader it is the tint alone (ui/Glass).
-  sheet: (t) => ({ fill: t.bg, glass: t.dark ? 'rgba(28,28,30,0.80)' : 'rgba(246,246,248,0.84)' }),
+  sheet: (t) => ({ fill: t.bg, glass: t.dark ? SHEET.dark : SHEET.light }),
   sheetRadius: 30,
+  onSheet: (t) => (t.dark ? '#D8D8DE' : '#3A3A3E'),
   // Lighter than `overlay`, so the board still reads through the glass.
   dim: () => 'rgba(18,18,22,0.24)',
-  menu: (t) => ({ fill: t.surface, glass: t.dark ? 'rgba(30,30,32,0.82)' : 'rgba(250,250,252,0.86)' }),
+  menu: (t) => ({ fill: t.surface, glass: t.dark ? MENU.dark : MENU.light }),
   panel: (t) => ({ backgroundColor: panelFill(t), borderRadius: 16, overflow: 'hidden' }),
   rule: ruleColor,
   press: (t) => (t.dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.05)'),

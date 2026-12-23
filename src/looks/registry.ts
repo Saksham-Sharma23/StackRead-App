@@ -21,9 +21,7 @@ import type { Skin } from './skin'
  */
 const LOADERS: Partial<Record<ActiveLook, () => Skin>> = {
   folio: () => require('./folio').folioSkin,
-  modern: () => require('./modern').modernSkin,
   notebook: () => require('./notebook').notebookSkin,
-  shelf: () => require('./shelf').shelfSkin,
   terminal: () => require('./terminal').terminalSkin,
 }
 
@@ -41,12 +39,10 @@ export function skinFor(look: ActiveLook): Skin | undefined {
 }
 
 /** The looks the picker offers, in order, with the theme each one starts in. */
-export const LOOK_CHOICES: { look: Look; label: string; home?: ThemeName; follow?: [ThemeName, ThemeName] }[] = [
+export const LOOK_CHOICES: { look: Look; label: string; home?: ThemeName }[] = [
   { look: 'folio', label: 'Folio' },
   { look: 'classic', label: 'Classic' },
-  { look: 'modern', label: 'Modern', home: 'Midnight', follow: ['Daylight', 'Midnight'] },
   { look: 'notebook', label: 'Notebook', home: 'Paper' },
-  { look: 'shelf', label: 'Shelf', home: 'Ember' },
   { look: 'terminal', label: 'Terminal', home: 'Terminal' },
 ]
 
@@ -54,8 +50,7 @@ export const LOOK_CHOICES: { look: Look; label: string; home?: ThemeName; follow
  * Switches look, in the colours it was last left in (`switchLook`).
  *
  * Folio and Classic have their own light and dark (`setMode`). The first time a
- * palette look is chosen it takes the colours it is designed around: Modern a
- * light and a dark theme with the phone, the others one theme each.
+ * palette look is chosen it takes the one theme it is designed around.
  */
 export function chooseLook(look: Look) {
   const s = useAppearance.getState()

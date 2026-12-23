@@ -92,7 +92,7 @@ test('A4: UTF-8 keeps its native fast path; other encodings are detected', () =>
 
 test('A5: the row turns positions into ids before the store moves anything', () => {
   const row = source('components/GroupRow.tsx')
-  assert.ok(row.includes('const fileId = filesRef.current[from]'))
+  assert.ok(row.includes('const targetId = filesRef.current[to]'))
   assert.ok(row.includes('reorderWithinGroup(group.id, fileId, targetId)'))
 
   const store = source('store/library.ts')

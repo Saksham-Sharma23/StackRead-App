@@ -86,13 +86,13 @@ export function TocSheet({
     <SheetShell visible={visible} theme={theme} onClose={onClose}>
       <View style={styles.head}>
         <Text style={[{ color: theme.fg }, kit.sheetTitle]}>Chapters</Text>
-        <Text style={[styles.count, { color: theme.fgFaint }, fonts.meta]}>
+        <Text style={[styles.count, { color: kit.onSheet(theme) }, fonts.meta]}>
           {entries.length === 0 ? 'none' : `${entries.length}`}
         </Text>
       </View>
 
       {entries.length === 0 ? (
-        <Text style={[styles.empty, { color: theme.fgDim }, fonts.body]}>
+        <Text style={[styles.empty, { color: kit.onSheet(theme) }, fonts.body]}>
           This file doesn’t include a chapter list.
         </Text>
       ) : (

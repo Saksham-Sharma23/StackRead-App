@@ -67,7 +67,7 @@ Expo SDK 57.0.18 · RN 0.86.3 (New Architecture, cannot be disabled) · React
 | `utif2` | multi-page TIFF | lazy-imported; pages decoded one at a time and re-encoded as PNG (`png.ts`) |
 | `expo-keep-awake`, `expo-screen-orientation` | screen on, rotation lock in the reader | lazy-imported, so an older binary loses the feature, not the reader |
 | `expo-local-authentication` | app lock | reached only through `ui/deviceAuth.ts`, which checks the build has it |
-| `expo-blur` | Folio's frosted glass, over the board only | loaded optionally through `ui/Glass.tsx`; never blurs the reader (AUDIT6 F1) |
+| `expo-blur` | Folio's frosted glass, live over the board only | loaded optionally through `ui/Glass.tsx`; the reader's glass is a still picture instead (AUDIT6 F1) |
 | `modules/pdf-text` | local Expo module | pdfium text + search |
 
 **Expo Go cannot run this app** — five native modules are absent from it.
@@ -274,9 +274,22 @@ Never wrap scrollable content in a `Pressable`; it is a touch sink. Use
 ### 5.3 Group isolation is arithmetic, not a rule
 
 `next = Math.max(0, Math.min(count - 1, next))` in the pager; card drags are
-X-only and clamped to `[0, count-1]` of their own group. There must be no code
+X-only and clamped to `[0, count-1]` of their own group (`dragEdge.ts`). There must be no code
 path that pages or drags out of a group. Cross-group moves exist **only** behind
 the 3-dot menu — a product requirement, to prevent accidental reorganization.
+
+### 5.3a Where a card sits comes from one place
+
+Every card in a row is laid out at the row's start and put in its place only by
+`translateX`, from `strip.slots` (`GroupRow`), a shared value of id to slot. A
+drag writes that value as it goes, so the neighbours step aside under the finger
+and the drop is one spring into a gap that is already open. The store hears
+about it once, at the end. Never add a layout animation or a second offset to a
+card: two things placing it is what made the old drop jump.
+
+Pick-up and drag are one gesture (`Pan().activateAfterLongPress`). As a
+long-press beside a pan, a brisk move could start the pan before the card had
+lifted. Pinned by `cardDrag.test.ts`.
 
 ### 5.4 The WebView is deliberately inert
 
@@ -431,12 +444,13 @@ src/
                      library · libraryDiff · lifecycle · formats
   store/             Zustand stores; scroll is MMKV, not React
   ui/                theme · motion · perf · openTransition
-  __tests__/         Node's own runner — 1,034 tests. `support/` runs shipped modules
+  __tests__/         Node's own runner — 1,043 tests. `support/` runs shipped modules
                      on a stand-in device with real files (openFromDisk.test.ts)
 modules/pdf-text/    Expo module bridging pdfium text + search
 modules/incoming-files/  Expo module: files from "Open with" and "Share"
 modules/exit-info/   Expo module: why the last process ended (native crash reports)
 modules/app-privacy/ Expo module: keeps the screen out of recent apps while the app lock is on
+modules/screen-picture/  Expo module: a small in-memory picture of the window, for the reader's glass
 scripts/             tune-gradle · setup-signing · release-check · dev tools
 plugins/             Expo config plugins (withDialogAccent: Android dialog accent)
 .github/workflows/   android-release.yml — CI release build
@@ -493,7 +507,7 @@ lines:
 R0–R6 of [TASKS2.md](TASKS2.md) are complete. [docs/history/AUDIT4.md](docs/history/AUDIT4.md) — crash
 paths, data integrity, security, release — has every A–E finding fixed and
 recorded in its status table; **none of it is yet verified on a device**, and
-its device checklist is the next step. 1,034 tests pass.
+its device checklist is the next step. 1,043 tests pass.
 
 TASKS2 **R7 (ship readiness)**: crash and error reporting is local and
 opt-in. A fatal crash offers to email a report on the next launch — a native
@@ -509,10 +523,16 @@ count, from `scripts/versioning.cjs` — never edit it by hand, and never
 rewrite `main`'s history without raising the floor in `app.json`.
 
 **`react-native-pdf` is patched** (`patches/`, applied by `postinstall`): an
-idempotent `drawPdf()`, and an exact-position restore (`initialPositionOffset`
+idempotent `drawPdf()`, an exact-position restore (`initialPositionOffset`
 prop, `onPositionChanged` event) that the instant mid-document reopen depends
-on. Upgrading the library means re-making the patch; the native parts need a
-native rebuild.
+on, and **`SharpPages`**, which replaces the viewer's page loader and cache so a
+page stays sharp through a zoom: each page whole at its fitted size, plus tiles
+at fixed steps of zoom (×1.5), asked for during the pinch and kept for the way
+back. It sits in `com.github.barteksc.pdfviewer` because the parts it replaces
+are package-private there. It costs about 50 MB more memory while a PDF is open
+on a 1080p phone. Upgrading the library means re-making the patch (keep only
+`android/src`, `fabric` and `index.*`: `patch-package` also picks up build
+output); the native parts need a native rebuild. Pinned by `pdfZoom.test.ts`.
 
 **Folio is the default look.** Apple-style, in light and dark: Appearance →
 Look → Folio, with its own Automatic / Light / Dark (`StoredAppearance.folioMode`,
@@ -521,7 +541,10 @@ kept apart from the palette looks' themes). `DEFAULT_APPEARANCE.look` is
 Pro draws Folio, not Classic (`resolveAppearance`). It began as a switch over
 the stored look; a saved `folio: true` from that build loads as the look
 (`sanitizeAppearance`) and the switch is gone from Library ⋯. Classic stays a
-choice. Pinned by `folio.test.ts` and `appearance.test.ts`. Its palettes
+choice. The other two looks are Notebook and Terminal, and the themes are
+Daylight, Paper, Midnight, OLED and Terminal: Modern, Shelf, Sepia, Forest and
+Ember were removed at the user's request, and a saved one loads as Folio or as
+the nearest theme (`RETIRED_THEMES`). Pinned by `folio.test.ts` and `appearance.test.ts`. Its palettes
 (`FOLIO_PALETTES`) are deliberately not in `THEME_NAMES`. It adds optional
 skin slots: `Fab` (the board's Add button → the Add sheet), `readerTopHeight`,
 and
@@ -529,13 +552,20 @@ its own `kit` (looks/folioKit.ts; ink on page for the primary button, glass
 surfaces). Folio's reader bars follow the page's darkness for documents (`useChromeTheme`).
 `plugins/withDialogAccent.js` sets `colorAccent`, so Android's own dialogs and
 cursors take Folio's accent instead of AppCompat's teal (needs a native build).
-Folio's frosted glass is `expo-blur`, reached only through
-[ui/Glass.tsx](src/ui/Glass.tsx): Android blurs a `BlurTargetView`, so
-App.tsx wraps **the board only** in `BlurRoot`. The reader sits beside it and
-renders under `NoGlassBlur`, so its sheets and menu are tint only: a blur
-re-recording the live WebView or PDF view was the likely cause of Folio's
-crash on opening a file (AUDIT6 F1). Never put a `Glass` in the board's own
+Folio's frosted glass is [ui/Glass.tsx](src/ui/Glass.tsx), and it sees what is
+behind it in two ways. **Over the board, live**: `expo-blur` on Android blurs a
+`BlurTargetView`, so App.tsx wraps **the board only** in `BlurRoot`. **Over the
+reader, a still**: `ReaderGlass` takes a small picture of the page as a sheet or
+the ⋯ menu opens (`modules/screen-picture`, in memory, never on disk) and Glass
+blurs that. The reader never gets a live blur: one re-recording the WebView or
+PDF view was the likely cause of Folio's crash on opening a file (AUDIT6 F1).
+Never put a `Glass` in the board's own
 tree outside a Modal — it would be inside the target it blurs (AUDIT6 F2).
+Keep expo-blur's `intensity` tiny and set the blur with `blurReductionFactor`:
+it lays its own white over the blur as intensity rises, which is what made the
+glass look like fog. **Text straight on a sheet is `theme.fg` or
+`kit.onSheet(theme)`**, and coloured text goes on a `kit.panel`; `looksKit.test.ts`
+checks both over a black and a white backdrop.
 The module is loaded via
 `requireOptionalNativeModule('ExpoBlur')` so a dev client built before it was
 added still launches (plain views, tint only). A static `expo-blur` import is
