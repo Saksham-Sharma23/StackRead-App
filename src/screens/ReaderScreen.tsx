@@ -449,6 +449,8 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
   useEffect(() => {
     return () => {
       flushLibrarySave()
+      // However the reader was left. Find would open by itself in the next file.
+      useSearch.getState().close()
     }
   }, [])
 
@@ -628,6 +630,7 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
         fileId={current.id}
         topInset={immersive ? 0 : insets.top}
         bottomInset={immersive ? 0 : insets.bottom}
+        rightInset={immersive ? 0 : insets.right}
         onSeekingChange={setSeeking}
       />
 
@@ -726,7 +729,7 @@ export function ReaderScreen({ initialFile, onClose }: Props) {
           items={menuItems}
           theme={theme}
           top={barTop}
-          right={10}
+          right={10 + insets.right}
           onClose={() => setSheet('none')}
         />
       </ReaderGlass>

@@ -77,6 +77,8 @@ interface Props {
   fileId: string
   topInset: number
   bottomInset: number
+  /** Room for the phone's buttons, which sit at this side when it is turned. */
+  rightInset: number
   /** Raised while a seek drag is in flight, so the pager can stand down. */
   onSeekingChange?: (seeking: boolean) => void
 }
@@ -85,6 +87,7 @@ export function ScrollPageIndicator({
   fileId,
   topInset,
   bottomInset,
+  rightInset,
   onSeekingChange,
 }: Props) {
   const pos = usePageNav((s) => s.byFile[fileId])
@@ -404,7 +407,7 @@ export function ScrollPageIndicator({
      */
     <View
       pointerEvents="box-none"
-      style={[styles.host, { top: topInset + 56, bottom: bottomInset + 56 }]}
+      style={[styles.host, { top: topInset + 56, bottom: bottomInset + 56, right: rightInset }]}
     >
       <GestureDetector gesture={pan}>
         <View
@@ -458,7 +461,7 @@ export function ScrollPageIndicator({
 const styles = StyleSheet.create({
   /* Spans the screen so the badge has room to grow leftward; takes no touches
      itself (`box-none` on the element), so only `column` below is grabbable. */
-  host: { position: 'absolute', left: 0, right: 0 },
+  host: { position: 'absolute', left: 0 },
   /* Wide enough to catch a thumb reliably; the drawn control stays thin.
      Stretched to the host's full height, so `e.y` in the pan handlers keeps
      measuring against the same extent it always did. */

@@ -1789,12 +1789,23 @@
     setupTables();
   }
 
+  /**
+   * Where each sheet was left. A workbook is read by going between its sheets,
+   * and coming back to row 1 of a long one meant finding the row again (AUDIT7
+   * P21). Until the file is closed; the sheet on show is what a reopen returns to.
+   */
+  var leftAt = {};
+
   /** Sheet tab switching, for multi-sheet workbooks. */
   document.addEventListener('click', function (e) {
     var tab = e.target;
     if (!tab.classList || !tab.classList.contains('sr-tab')) return;
-    showSheet(tab.getAttribute('data-sheet'));
-    window.scrollTo(0, 0);
+    var from = shownSheet();
+    var to = tab.getAttribute('data-sheet');
+    if (from !== null) leftAt[from] = currentSpot();
+    showSheet(to);
+    // The tab of the sheet on show goes to its top, as one never opened does.
+    if (from === to || !leftAt[to] || !returnTo(leftAt[to])) window.scrollTo(0, 0);
     reportPosition(true);
   });
 
@@ -1902,6 +1913,7 @@
       clearHighlights();
       find = null;
       spot = null;
+      leftAt = {};
       moving = null;
       mode = payload.mode || 'paper';
       contentPages = payload.totalPages || 0;

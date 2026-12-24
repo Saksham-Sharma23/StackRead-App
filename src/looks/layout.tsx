@@ -25,6 +25,7 @@ import {
   type ReaderTopProps,
   type Skin,
 } from './skin'
+import { useSideRoom } from '../ui/sideRoom'
 import { StatusIcons } from '../ui/StatusIcons'
 import { positionLabel, titleOf } from './text'
 import { useCard } from './useCard'
@@ -116,7 +117,7 @@ export function makeLayout(spec: LookSpec): Skin {
 
     // Classic's bar geometry: 34-high fields, and icons drawn narrow so the
     // two pickers get the width (`TOOL_SLOP` makes them 48 to touch).
-    rTop: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6, gap: 8, borderBottomWidth: StyleSheet.hairlineWidth * 2 },
+    rTop: { flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: StyleSheet.hairlineWidth * 2 },
     backBtn: { width: 32, height: 44, alignItems: 'center', justifyContent: 'center' },
     moreBtn: { width: 36, height: 44, alignItems: 'center', justifyContent: 'center' },
     pickWrap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 },
@@ -125,7 +126,7 @@ export function makeLayout(spec: LookSpec): Skin {
     pickDot: { width: 7, height: 7, borderRadius: Math.min(corner, 4) },
     pickValue: { ...F.medium, fontSize: 13, flex: 1 },
 
-    rBottom: { paddingHorizontal: 20, paddingTop: 12, gap: 10, borderTopWidth: StyleSheet.hairlineWidth * 2 },
+    rBottom: { paddingTop: 12, gap: 10, borderTopWidth: StyleSheet.hairlineWidth * 2 },
     nextRow: { flexDirection: 'row', gap: 16 },
     nextSide: { flexDirection: 'row', alignItems: 'center', gap: 4 },
     alignEnd: { justifyContent: 'flex-end' },
@@ -336,8 +337,9 @@ export function makeLayout(spec: LookSpec): Skin {
   /** The reader's top bar: back · File ▾ · Group ▾ · ⋯, as in every look. */
   function ReaderTop(p: ReaderTopProps) {
     const { theme } = p
+    const sides = useSideRoom(6)
     return (
-      <View style={[styles.rTop, { paddingTop: p.insetTop, height: p.insetTop + READER_TOP_H, backgroundColor: theme.bg, borderBottomColor: theme.border }]}>
+      <View style={[styles.rTop, sides, { paddingTop: p.insetTop, height: p.insetTop + READER_TOP_H, backgroundColor: theme.bg, borderBottomColor: theme.border }]}>
         {/* From the theme the bar is drawn in, so the two always agree (AUDIT7 U7). */}
         <StatusIcons light={theme.dark} covered={p.immersive} />
         <Pressable onPress={p.onBack} hitSlop={TOOL_SLOP} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="Back to library">
@@ -365,8 +367,9 @@ export function makeLayout(spec: LookSpec): Skin {
      * committed.
      */
     const scrub = usePageScrub({ fileId, fileIndex: index, fileCount: files.length, swipe, onPickFile, onSeekingChange })
+    const sides = useSideRoom(20)
     return (
-      <View style={[styles.rBottom, { paddingBottom: insetBottom + 10, backgroundColor: theme.bg, borderTopColor: theme.border }]}>
+      <View style={[styles.rBottom, sides, { paddingBottom: insetBottom + 10, backgroundColor: theme.bg, borderTopColor: theme.border }]}>
         <View style={styles.nextRow}>
           <View style={[styles.nextSide, styles.flex]}>
             {prev && <Icon name="back" size={14} color={theme.fgDim} />}

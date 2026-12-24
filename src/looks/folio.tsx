@@ -37,6 +37,7 @@ import {
   type ReaderTopProps,
   type Skin,
 } from './skin'
+import { useSideRoom } from '../ui/sideRoom'
 import { StatusIcons } from '../ui/StatusIcons'
 import { coverTitleSize, titleOf } from './text'
 import { useCard } from './useCard'
@@ -132,7 +133,7 @@ const s = StyleSheet.create({
   fabText: { ...FONTS.strong, fontSize: 15 },
 
   rScrim: { position: 'absolute', top: 0, left: 0, right: 0 },
-  rTop: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingBottom: 8 },
+  rTop: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingBottom: 8 },
   pill: { height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   side: { width: 44 },
   picker: { flex: 1, minWidth: 0, flexDirection: 'row', gap: 6, paddingHorizontal: 12 },
@@ -140,7 +141,7 @@ const s = StyleSheet.create({
   pickLabel: { ...FONTS.metaStrong, fontSize: 10, letterSpacing: 0.5 },
   pickValue: { ...FONTS.strong, fontSize: 13.5, letterSpacing: -0.15 },
 
-  rBottom: { paddingHorizontal: 14, gap: 10 },
+  rBottom: { gap: 10 },
   nextChip: { alignSelf: 'flex-end', flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 7, paddingLeft: 12, paddingRight: 8, borderRadius: 16, maxWidth: '80%' },
   nextText: { alignItems: 'flex-end', flexShrink: 1 },
   nextLabel: { ...FONTS.medium, fontSize: 11 },
@@ -382,8 +383,9 @@ function Picker({ theme, label, value, onPress, a11y }: { theme: Theme; label: s
 
 function ReaderTop(p: ReaderTopProps) {
   const theme = useChromeTheme(p.theme, p.file.format)
+  const sides = useSideRoom(12)
   return (
-    <View pointerEvents="box-none" style={[s.rTop, { paddingTop: p.insetTop + 8 }]}>
+    <View pointerEvents="box-none" style={[s.rTop, sides, { paddingTop: p.insetTop + 8 }]}>
       {/* The page's colour decides the bars, so it decides the clock over them too (AUDIT7 U7). */}
       <StatusIcons light={theme.dark} covered={p.immersive} />
       {/*
@@ -428,8 +430,9 @@ function ReaderBottom({ theme: appTheme, insetBottom, files, index, fileId, swip
   const theme = useChromeTheme(appTheme, files[index]?.format)
   const next = files[index + 1]
   const many = files.length > MAX_DOTS
+  const sides = useSideRoom(14)
   return (
-    <View style={[s.rBottom, { paddingBottom: insetBottom + 12 }]} pointerEvents="box-none">
+    <View style={[s.rBottom, sides, { paddingBottom: insetBottom + 12 }]} pointerEvents="box-none">
       {next ? (
         <View style={[s.nextChip, glass(theme)]} accessibilityLabel={`Swipe left for ${titleOf(next)}`}>
           <View style={s.nextText}>

@@ -27,9 +27,8 @@ android {
 
 repositories {
   mavenCentral()
-  // pdfiumandroid 1.0.32 is published here rather than to Maven Central, which
-  // only carries up to 1.0.20. This is the same repository react-native-pdf
-  // declares, so nothing new is being trusted.
+  // The repository react-native-pdf declares too, for its viewer; pdfiumandroid
+  // itself comes from Maven Central.
   maven { url 'https://jitpack.io' }
 }
 
@@ -44,7 +43,9 @@ dependencies {
    * binary or silently upgrade what the renderer runs against.
    *
    * If react-native-pdf ever bumps its pdfium, this line has to move with it.
+   * Ours is bumped by our patch: 1.0.32 dropped every link in a PDF
+   * (AUDIT7 P19). `pdfLinks.test.ts` holds the two together.
    */
-  implementation 'io.legere:pdfiumandroid:1.0.32'
+  implementation 'io.legere:pdfiumandroid:1.0.33'
   implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
 }

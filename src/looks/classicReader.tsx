@@ -6,6 +6,7 @@ import { PageScrubber } from '../components/PageScrubber'
 import { ToolButton } from '../components/ToolButton'
 import { usePageNav } from '../store/pageNav'
 import type { ReaderBottomProps, ReaderTopProps, Skin } from './skin'
+import { useSideRoom } from '../ui/sideRoom'
 import { StatusIcons } from '../ui/StatusIcons'
 import { titleOf } from './text'
 
@@ -29,8 +30,9 @@ export type ReaderSlots = Pick<Skin, 'ReaderTop' | 'ReaderBottom'>
 const INK = '#fff'
 
 function ClassicReaderTop({ insetTop, immersive, file, groupTitle, onBack, onFile, onGroup, onMenu }: ReaderTopProps) {
+  const sides = useSideRoom(10)
   return (
-    <View style={[styles.topBar, { paddingTop: insetTop + 8 }]}>
+    <View style={[styles.topBar, sides, { paddingTop: insetTop + 8 }]}>
       <StatusIcons light covered={immersive} />
       <ToolButton
         glyph="‹"
@@ -61,8 +63,9 @@ function ClassicReaderBottom({ theme, insetBottom, files, index, fileId, swipe, 
    * row saying the same thing would be noise.
    */
   const paged = usePageNav((s) => (s.byFile[fileId]?.total ?? 0) > 1)
+  const sides = useSideRoom(0)
   return (
-    <View style={[styles.bottomBar, { paddingBottom: insetBottom + 12 }]}>
+    <View style={[styles.bottomBar, sides, { paddingBottom: insetBottom + 12 }]}>
       {paged ? (
         <View style={styles.pageRow}>
           <PageScrubber
@@ -92,7 +95,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 9,
-    paddingHorizontal: 10,
     paddingBottom: 10,
     backgroundColor: 'rgba(0,0,0,0.82)',
   },

@@ -147,7 +147,7 @@ export function SheetShell({ visible, theme, onClose, children }: Props) {
               borderTopLeftRadius: kit.sheetRadius,
               borderTopRightRadius: kit.sheetRadius,
             },
-            { paddingBottom: insets.bottom + 10 },
+            { paddingBottom: insets.bottom + 10, paddingLeft: insets.left, paddingRight: insets.right },
             // With "Remove animations" on the slide is disabled anyway, and
             // animating a measured translate adds nothing but risk.
             reduced ? undefined : sheet,

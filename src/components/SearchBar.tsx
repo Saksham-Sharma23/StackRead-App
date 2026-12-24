@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
 import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated'
 
 import { searchLabel, useSearch } from '../store/search'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import type { Theme } from '../ui/theme'
 import { Duration, Ease } from '../ui/motion'
 import { StepButton } from './StepButton'
@@ -50,6 +51,8 @@ export function SearchBar({ fileId, theme, topOffset, unsupportedReason }: Props
   const close = useSearch((s) => s.close)
   const status = useSearch((s) => s.byFile[fileId])
   const { fonts, kit } = useKit()
+  // Clear of the phone's buttons when it is turned sideways (ui/sideRoom.ts).
+  const insets = useSafeAreaInsets()
 
   const inputRef = useRef<TextInput>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -109,7 +112,7 @@ export function SearchBar({ fileId, theme, topOffset, unsupportedReason }: Props
     <Animated.View
       entering={FadeInUp.duration(Duration.fast).easing(Ease.enter)}
       exiting={FadeOutUp.duration(Duration.fast).easing(Ease.exit)}
-      style={[kit.float(theme), styles.bar, { top: topOffset + 6 }]}
+      style={[kit.float(theme), styles.bar, { top: topOffset + 6, left: 8 + insets.left, right: 8 + insets.right }]}
     >
       <View style={styles.row}>
       <TextInput
@@ -176,7 +179,7 @@ export function SearchBar({ fileId, theme, topOffset, unsupportedReason }: Props
 }
 
 const styles = StyleSheet.create({
-  bar: { position: 'absolute', left: 8, right: 8, paddingLeft: 8, paddingVertical: 4 },
+  bar: { position: 'absolute', paddingLeft: 8, paddingVertical: 4 },
   row: { flexDirection: 'row', alignItems: 'center' },
   note: { flex: 1, fontSize: 13, paddingHorizontal: 10 },
   back: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 12 },

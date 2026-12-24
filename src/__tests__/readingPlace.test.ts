@@ -246,3 +246,46 @@ test('a plain text file has a place of its own', () => {
   again.send({ format: 'text', content: text, scroll: v.store.scroll, anchor: v.store.anchor })
   assert.equal(at(again), at(v))
 })
+
+/** A workbook of two sheets, each row a line of its own. */
+const rows = (name: string, count: number) =>
+  Array.from({ length: count }, (_, i) => `<p data-sheet="${name}">${name} row ${i + 1}</p>`).join('')
+
+function workbook() {
+  const v = open(NEW)
+  v.send({ format: 'spreadsheet', mode: 'flow', content: rows('Long', 300) + rows('Second', 40), scroll: 0, anchor: 0 })
+  assert.equal(v.reading(), 'Long row 1')
+  return v
+}
+
+test('a sheet is where it was left when its tab is tapped again', () => {
+  const v = workbook()
+  v.scrollTo(149 * LINE)
+  assert.equal(v.reading(), 'Long row 150')
+
+  v.tab('Second')
+  assert.equal(v.reading(), 'Second row 1', 'a sheet not opened before starts at its top')
+  v.scrollTo(19 * LINE)
+  v.tab('Long')
+  assert.equal(v.reading(), 'Long row 150')
+  v.tab('Second')
+  assert.equal(v.reading(), 'Second row 20')
+})
+
+test('the tab of the sheet on show goes to its top', () => {
+  const v = workbook()
+  v.scrollTo(149 * LINE)
+  v.tab('Long')
+  assert.equal(v.reading(), 'Long row 1')
+})
+
+test('a sheet is where it was left even if the phone was turned in between', () => {
+  const v = workbook()
+  v.scrollTo(149 * LINE)
+  v.tab('Second')
+  v.reflow(5, true)
+  v.tab('Long')
+  assert.match(v.paragraphs()[149], /row 150/)
+  const top = v.paragraphs().slice(0, 149).reduce((h, p) => h + Math.ceil(p.length / 5) * LINE, 0)
+  assert.ok(Math.abs(v.scrollY() - top) <= LINE, `${v.scrollY()} is not near ${top}`)
+})

@@ -1151,7 +1151,7 @@ export function LibraryScreen({
 
       {selecting && (
         <View
-          style={[styles.selectBar, kit.float(theme), { bottom: insets.bottom + 20 }]}
+          style={[styles.selectBar, kit.float(theme), { bottom: insets.bottom + 20, left: 12 + insets.left, right: 12 + insets.right }]}
           accessibilityLiveRegion="polite"
         >
           <Text style={[styles.selectCount, { color: theme.fg }, fonts.strong]}>{selectedCount} selected</Text>
@@ -1244,8 +1244,6 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   selectBar: {
     position: 'absolute',
-    left: 12,
-    right: 12,
     minHeight: 60,
     flexDirection: 'row',
     alignItems: 'center',

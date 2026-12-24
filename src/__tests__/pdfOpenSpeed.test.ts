@@ -70,10 +70,12 @@ test('the native view reloads only when the document or its load settings change
    * The patch is only source changes, never stray build output (`android/build`
    * once leaked in from a compile). Was "exactly one file"; the exact-position
    * restore (pdfResume.test.ts) legitimately added the spec, manager and JS
-   * files, so the property pinned is now the list itself.
+   * files, so the property pinned is now the list itself. `build.gradle` is
+   * there for the pdfium version (pdfLinks.test.ts).
    */
   const files = [...patch.matchAll(/^diff --git a\/node_modules\/react-native-pdf\/(\S+)/gm)].map((m) => m[1]).sort()
   assert.deepEqual(files, [
+    'android/build.gradle',
     'android/src/main/java/com/github/barteksc/pdfviewer/PageTaps.java',
     'android/src/main/java/com/github/barteksc/pdfviewer/SharpPages.java',
     'android/src/main/java/org/wonday/pdf/PdfManager.java',

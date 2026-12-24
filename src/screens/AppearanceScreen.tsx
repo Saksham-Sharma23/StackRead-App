@@ -131,7 +131,7 @@ export function AppearanceScreen({ visible, onClose }: { visible: boolean; onClo
     <Modal visible={visible} animationType="slide" onRequestClose={onClose} statusBarTranslucent>
       {/* Over a document this takes the clock from the reader's bars, and gives it back. */}
       {visible ? <StatusBar style={theme.dark ? 'light' : 'dark'} /> : null}
-      <View style={[styles.root, { backgroundColor: theme.bg, paddingTop: insets.top }]}>
+      <View style={[styles.root, { backgroundColor: theme.bg, paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }]}>
         <View style={styles.bar}>
           <StepButton theme={theme} icon="back" glyph="‹" size={24} label="Back" onPress={onClose} />
           <Text style={[styles.barTitle, { color: theme.fg }, fonts.title]}>Appearance</Text>

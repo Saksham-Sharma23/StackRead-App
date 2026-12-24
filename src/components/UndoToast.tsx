@@ -101,7 +101,7 @@ export function UndoToasts({ theme }: { theme: Theme }) {
   )
 
   return (
-    <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+    <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { left: insets.left, right: insets.right }]}>
       {toasts.map((p, i) => (
         <Toast
           key={p.batchId ?? p.entry.id}

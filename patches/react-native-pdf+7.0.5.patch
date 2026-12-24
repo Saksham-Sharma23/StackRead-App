@@ -1,3 +1,16 @@
+diff --git a/node_modules/react-native-pdf/android/build.gradle b/node_modules/react-native-pdf/android/build.gradle
+--- a/node_modules/react-native-pdf/android/build.gradle
++++ b/node_modules/react-native-pdf/android/build.gradle
+@@ -143,6 +143,8 @@
+     // The repo from zacharee is based on PdfiumAndroidKt, a much newer fork of PdfiumAndroid, with better maintenance and updated native libraries.
+     implementation 'com.github.zacharee:AndroidPdfViewer:4.0.1'
+     // Depend on PdfiumAndroidKt directly so this can be updated independently of AndroidPdfViewer as updates are provided.
+-    implementation 'io.legere:pdfiumandroid:1.0.32'
++    // StackRead patch: 1.0.32 throws away every link it finds (an inverted size check), so no link
++    // in any PDF worked. 1.0.33 is the first with the fix. modules/pdf-text must name the same version.
++    implementation 'io.legere:pdfiumandroid:1.0.33'
+     implementation 'com.google.code.gson:gson:2.13.2'
+ }
 diff --git a/node_modules/react-native-pdf/android/src/main/java/com/github/barteksc/pdfviewer/PageTaps.java b/node_modules/react-native-pdf/android/src/main/java/com/github/barteksc/pdfviewer/PageTaps.java
 new file mode 100644
 index 0000000..a2e6807

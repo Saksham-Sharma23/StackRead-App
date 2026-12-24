@@ -39,6 +39,8 @@ class Element {
   parentNode: Element | null = null
   className = ''
   id: string | null = null
+  /** The workbook sheet it is on, when the page has sheets. */
+  sheet: string | null = null
   style: Record<string, unknown> = {}
   readonly tag: string
   constructor(tag: string) {
@@ -47,9 +49,11 @@ class Element {
   get firstChild() {
     return this.children[0]
   }
-  closest() {
-    return null
+  /** Only ever asked for the sheet something is on. */
+  closest(): unknown {
+    return this.sheet === null ? (this.parentNode?.closest() ?? null) : { classList: { contains: () => this.shown() } }
   }
+  shown = () => true
   insertBefore(node: Element | Text, before: Element | Text | null) {
     node.parentNode?.remove(node)
     const at = before ? this.children.indexOf(before) : this.children.length
@@ -103,15 +107,17 @@ export function open(saved: Saved = NEW) {
   let failing = false
 
   const paper = new Element('paper')
+  let sheet: string | null = null
+  const hidden = (p: Element) => p.sheet !== null && p.sheet !== sheet
   const lines = (p: Element | Text) =>
-    p instanceof Text ? 0 : Math.max(1, Math.ceil(p.text.length / charsPerLine))
+    p instanceof Text || hidden(p) ? 0 : Math.max(1, Math.ceil(p.text.length / charsPerLine))
   const height = () => Math.max(WINDOW, paper.children.reduce((h, p) => h + lines(p) * LINE, 0))
 
   /** Top of a character on the page, or null for the breaks between paragraphs. */
   const topOf = (node: Text, at: number): number | null => {
     let p: Element | Text = node
     while (p.parentNode !== paper) p = p.parentNode as Element
-    if (p === node) return null
+    if (p === node || hidden(p as Element)) return null
     let before = 0
     for (const t of (p as Element).texts()) {
       if (t === node) break
@@ -138,16 +144,19 @@ export function open(saved: Saved = NEW) {
     return made
   }
 
-  /** `<p>`, with an optional id and `<b>` inside; anything between is a text node. */
+  /** `<p>`, with an optional id or sheet and `<b>` inside; anything between is a text node. */
   const add = (html: string) => {
-    for (const m of html.matchAll(/<p(?: id="(\w+)")?>([\s\S]*?)<\/p>|([^<]+)/g)) {
-      if (m[3] !== undefined) {
-        paper.appendChild(new Text(m[3]))
+    for (const m of html.matchAll(/<p(?: id="(\w+)")?(?: data-sheet="(\w+)")?>([\s\S]*?)<\/p>|([^<]+)/g)) {
+      if (m[4] !== undefined) {
+        paper.appendChild(new Text(m[4]))
         continue
       }
       const p = element('p')
       p.id = m[1] ?? null
-      for (const piece of m[2].matchAll(/<b>([^<]*)<\/b>|([^<]+)/g)) {
+      p.sheet = m[2] ?? null
+      p.shown = () => !hidden(p)
+      sheet ??= p.sheet
+      for (const piece of m[3].matchAll(/<b>([^<]*)<\/b>|([^<]+)/g)) {
         if (piece[2] !== undefined) p.appendChild(new Text(piece[2]))
         else {
           const b = element('b')
@@ -166,6 +175,16 @@ export function open(saved: Saved = NEW) {
   }
 
   const classList = { add() {}, remove() {}, contains: () => false, toggle() {} }
+  const sheetNames = () => [...new Set(paper.children.flatMap((c) => (c instanceof Element && c.sheet !== null ? [c.sheet] : [])))]
+  /** A sheet and its tab, which the script shows and asks in the same way. */
+  const tabOf = (name: string) => ({
+    getAttribute: () => name,
+    classList: {
+      contains: (c: string) => c === 'sr-tab' || (c === 'active' && sheet === name),
+      add: () => void (sheet = name),
+      remove() {},
+    },
+  })
   Object.defineProperty(paper, 'innerHTML', {
     set(html: string) {
       paper.children = []
@@ -176,8 +195,9 @@ export function open(saved: Saved = NEW) {
     classList,
     insertAdjacentHTML: (_where: string, html: string) => add(html),
     querySelectorAll: (selector: string) =>
-      selector === 'mark.sr-hit' ? paper.all().filter((e) => e.className.startsWith('sr-hit')) : [],
+      selector === '.sr-tab, .sr-sheet' ? sheetNames().map(tabOf) : selector === 'mark.sr-hit' ? paper.all().filter((e) => e.className.startsWith('sr-hit')) : [],
     querySelector(selector: string) {
+      if (selector === '.sr-sheet.active') return sheet === null ? null : tabOf(sheet)
       const id = /\[id="(\w+)"\]/.exec(selector)?.[1]
       return (id && paper.all().find((e) => e.id === id)) || null
     },
@@ -200,7 +220,8 @@ export function open(saved: Saved = NEW) {
       appendChild() {},
       classList,
     },
-    addEventListener() {},
+    // The script listens for more than one kind of click; only the tabs' matters here.
+    addEventListener: (type: string, fn: (e?: unknown) => void) => void (listeners[`page ${type}`] ??= []).push(fn),
     createElement: element,
     createTreeWalker() {
       if (failing) throw new Error('no walker')
@@ -321,6 +342,12 @@ export function open(saved: Saved = NEW) {
       if (!turned) return
       width = width === WINDOW ? 800 : WINDOW
       for (const fn of listeners.resize ?? []) fn()
+      settle()
+    },
+    /** Taps the tab of a sheet. */
+    tab: (name: string) => {
+      const event = { target: tabOf(name), preventDefault() {} }
+      for (const fn of listeners['page click'] ?? []) fn(event)
       settle()
     },
     /** Every document walk throws from now on. */

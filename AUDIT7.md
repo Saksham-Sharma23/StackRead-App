@@ -742,7 +742,7 @@ targets in §4 are met on a release build.
 
 v3.3.0 on an Android 16 phone (vivo, 1080 × 2400), Folio dark, page set to
 Paper, margins 0, over a group of 14 files, one of each kind. All fixed in the
-code; **not yet confirmed on the phone**, which needs a new build. Pinned by
+code; what a second try on the phone confirmed is under the table. Pinned by
 `phoneRun.test.ts` unless another test is named.
 
 | | What was seen | Cause | Fix |
@@ -763,6 +763,16 @@ code; **not yet confirmed on the phone**, which needs a new build. Pinned by
 | P14 | "Thermod / ynamics" on a cover | One type size for every title | `coverTitleSize`, by the longest word |
 | P15 | "Swipe for next" showed an empty picture | It never used the cover | It does |
 | P16 | Find said "none" in a scanned PDF | It has no text to search | It says so |
+| P17 | Chapters closed the app, and so would "Move to group…" (v3.2.1 to v3.3.1) | `kit.press(theme)`, plain JS, was called inside an animated style, which runs on the UI thread | The colour is worked out before. `worklets.test.ts` reads every worklet for such calls |
+| P18 | Find opened by itself, with the old words, in the next file | The ← button left the reader without closing it | Leaving the reader closes it |
+| P19 | Still no link worked in any PDF, inside or to the web | P9 was half of it. `pdfiumandroid` 1.0.32 throws away every link it finds: a size check is the wrong way round | 1.0.33, the first with the fix, in the patch and in `modules/pdf-text`. `pdfLinks.test.ts` keeps the two the same |
+| P20 | Sideways, the phone's own buttons sat on the reader's ⋯ button and took its taps | Only the top and bottom of the screen were kept clear | `ui/sideRoom.ts` in both bars of every look; Find, the ⋯ menu, sheets, toasts and Appearance too |
+| P21 | Going to another sheet and back lost the row | A tab always went to row 1 | Each sheet's place is kept until the file is closed (`leftAt` in viewer.js) |
 
-Not tried on the phone: rotation, Chapters in a book, and Appearance from the
-reader.
+v3.3.1 was then tried on the same phone (2026-12-24): P1, P2, P4, P5, P8, P11, P13,
+P14, P15, P16 and double-tap zoom (P9) are confirmed fixed. It found P17 to P21, whose
+fixes are not in a build yet, so they are not confirmed on a phone.
+
+Also tried there and working: row numbers in a 300-row sheet (P6), a 40-page comic,
+turning the phone in a comic, a PDF and a sheet (each returns to its place), and
+double-tapping a picture. A comic has no double-tap zoom.

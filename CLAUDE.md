@@ -277,6 +277,10 @@ works: links, sheet tabs, double-tap zoom. The document on screen is told about
 the tap instead and answers whether it used it (`store/readerTap`: a WebView
 through the `tap` message, a PDF through the `tap` prop).
 
+**An animated style may only call worklets.** It runs on the UI thread, where calling
+plain JS (`kit.press(theme)`) closes the app as soon as the view is drawn (AUDIT7 P17).
+It typechecks. Work the value out before the hook; `worklets.test.ts` looks for such calls.
+
 ### 5.3 Group isolation is arithmetic, not a rule
 
 `next = Math.max(0, Math.min(count - 1, next))` in the pager; card drags are
@@ -458,7 +462,7 @@ src/
                      library · libraryDiff · lifecycle · formats
   store/             Zustand stores; scroll is MMKV, not React
   ui/                theme · motion · perf · openTransition
-  __tests__/         Node's own runner — 1,053 tests. `support/` runs shipped modules
+  __tests__/         Node's own runner — 1,063 tests. `support/` runs shipped modules
                      on a stand-in device with real files (openFromDisk.test.ts)
 modules/pdf-text/    Expo module bridging pdfium text + search
 modules/incoming-files/  Expo module: files from "Open with" and "Share"
@@ -521,7 +525,7 @@ lines:
 R0–R6 of [TASKS2.md](TASKS2.md) are complete. [docs/history/AUDIT4.md](docs/history/AUDIT4.md) — crash
 paths, data integrity, security, release — has every A–E finding fixed and
 recorded in its status table; **none of it is yet verified on a device**, and
-its device checklist is the next step. 1,053 tests pass.
+its device checklist is the next step. 1,063 tests pass.
 
 TASKS2 **R7 (ship readiness)**: crash and error reporting is local and
 opt-in. A fatal crash offers to email a report on the next launch — a native
@@ -546,9 +550,12 @@ at fixed steps of zoom (×1.5), asked for during the pinch and kept for the way
 back. It sits in `com.github.barteksc.pdfviewer` because the parts it replaces
 are package-private there. It costs about 50 MB more memory while a PDF is open
 on a 1080p phone. Upgrading the library means re-making the patch (keep only
-`android/src`, `fabric` and `index.*`: `patch-package` also picks up build
-output, and on Windows the filter must be `--include "^(android.src.|fabric|index\.)"`,
-as it sees backslashes); the native parts need a native rebuild. Pinned by `pdfZoom.test.ts`.
+`android/src`, `android/build.gradle`, `fabric` and `index.*`: `patch-package` also
+picks up build output, and on Windows the filter must be
+`--include "^(android.src.|android.build\.gradle$|fabric|index\.)"`, as it sees
+backslashes); the native parts need a native rebuild. Pinned by `pdfZoom.test.ts`. The
+`build.gradle` part raises pdfium to 1.0.33: 1.0.32 drops every link in a PDF (AUDIT7 P19),
+and `modules/pdf-text` must name the same version (`pdfLinks.test.ts`).
 
 **Folio is the default look.** Apple-style, in light and dark: Appearance →
 Look → Folio, with its own Automatic / Light / Dark (`StoredAppearance.folioMode`,

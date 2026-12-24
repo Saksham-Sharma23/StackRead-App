@@ -87,12 +87,10 @@ function Destination({
   // shrinks on touch looks like it is detaching from the sheet.
   const press = usePressAnimation({ scale: 1 })
 
+  // Worked out here: the kit's functions cannot be called from the UI thread.
+  const pressed = kit.press(theme)
   const tint = useAnimatedStyle(() => ({
-    backgroundColor: interpolateColor(
-      press.progress.value,
-      [0, 1],
-      ['transparent', kit.press(theme)],
-    ),
+    backgroundColor: interpolateColor(press.progress.value, [0, 1], ['transparent', pressed]),
   }))
 
   return (
