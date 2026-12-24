@@ -54,8 +54,6 @@
   "scripts": {
     "start": "expo start --dev-client",
     "android": "expo run:android --device",
-    "ios": "expo run:ios --device",
-    "web": "expo start --web",
     "prebuild": "expo prebuild --platform android && node scripts/tune-gradle.mjs && node scripts/setup-signing.mjs",
     "typecheck": "tsc --noEmit",
     "doctor": "expo-doctor",

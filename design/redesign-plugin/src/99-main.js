@@ -36,10 +36,10 @@ async function main() {
     [['03 · Typography', buildType], ['04 · Icons, marks, shape', buildIcons]],
   ], errors)
   await buildPage(pages[1], [
-    [['05 · Four looks', buildLooks], ['06 · Modern — every screen', buildModernScreens], ['07 · Notebook — screens', buildNotebookScreens], ['08 · Shelf & Terminal — screens', buildShelfTerminalScreens]],
+    [['05 · Two looks', buildLooks], ['06 · Notebook — screens', buildNotebookScreens], ['07 · Terminal — screens', buildTerminalScreens]],
   ], errors)
   await buildPage(pages[2], [
-    [['09 · Reader anatomy', buildReaderAnatomy], ['10 · Reading themes', buildReadingThemes], ['11 · Reading fonts & Display', buildReadingFonts], ['12 · Appearance', buildAppearance], ['13 · Every theme', buildMatrix], ['14 · Mix and match', buildMix]],
+    [['08 · Reader anatomy', buildReaderAnatomy], ['09 · Reading themes', buildReadingThemes], ['10 · Reading fonts & Display', buildReadingFonts], ['11 · Appearance', buildAppearance], ['12 · Every theme', buildMatrix], ['13 · Mix and match', buildMix]],
   ], errors)
   await figma.setCurrentPageAsync(pages[0])
   if (figma.viewport) figma.viewport.scrollAndZoomIntoView(pages[0].children)

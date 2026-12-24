@@ -71,12 +71,9 @@ const FN = {
   lit: ['Literata', 'Regular'], litI: ['Literata', 'Italic'], litS: ['Literata', 'SemiBold'],
   plex: ['IBM Plex Mono', 'Regular'], plexM: ['IBM Plex Mono', 'Medium'], plexS: ['IBM Plex Mono', 'SemiBold'], plexI: ['IBM Plex Mono', 'Italic'],
   cav: ['Caveat', 'Regular'], cavB: ['Caveat', 'Bold'],
-  ins: ['Instrument Serif', 'Regular'], insI: ['Instrument Serif', 'Italic'],
-  dm: ['DM Sans', 'Regular'], dmM: ['DM Sans', 'Medium'], dmS: ['DM Sans', 'SemiBold'], dmB: ['DM Sans', 'Bold'],
   jb: ['JetBrains Mono', 'Regular'], jbM: ['JetBrains Mono', 'Medium'], jbB: ['JetBrains Mono', 'Bold'], jbI: ['JetBrains Mono', 'Italic'],
   ss: ['Source Serif 4', 'Regular'], ssS: ['Source Serif 4', 'SemiBold'], ssI: ['Source Serif 4', 'Italic'],
   atk: ['Atkinson Hyperlegible', 'Regular'], atkB: ['Atkinson Hyperlegible', 'Bold'],
-  nr: ['Newsreader', 'Regular'], nrI: ['Newsreader', 'Italic'], nrS: ['Newsreader', 'SemiBold'],
 }
 const loadFonts = () => Promise.all(Object.values(FN).map(([family, style]) => figma.loadFontAsync({ family, style })))
 
@@ -294,154 +291,14 @@ const readingBody = (rt, o = {}) => {
   return c
 }
 
-// ---- 02-modern.js
-// ================================================================ MODERN ===
-// Geist + Geist Mono. Flat surfaces, hairlines, one accent, colour per group.
-const M = {}
-M.logo = () => { const f = FR(22, 22, { n: 'Logo', clip: false }); at(f, RC(13, 17, 'ink', { r: 3.5, o: 0.3 }), 8, 1); at(f, RC(13, 17, 'accent', { r: 3.5 }), 2, 4); return f }
-M.top = (s, title = 'StackRead') => { const b = rowH(s, { h: 56, p: [0, 8, 0, 20], gap: 10, n: 'Top bar' }); add(b, M.logo(), T(title, { f: 'uiS', s: 19, ls: -1 })); grow(b); add(b, iconBtn('more')); return b }
-M.search = (s, text, focused) => {
-  const w = rowH(s, { p: [4, 20, 10, 20], n: 'Search' })
-  const f = AL('H', { h: 46, r: 12, fill: 'raised', p: [0, 14], gap: 10, ai: 'CENTER', n: 'Field', stroke: focused ? 'accent' : null, sw: 1.5 }); add(w, f); fw(f)
-  add(f, I('search', 18, focused ? 'ink2' : 'ink3')); add(f, T(text, { s: 15, c: focused ? 'ink' : 'ink3' }))
-  return f
-}
-M.groupHead = (p, g) => { const h = rowH(p, { p: [18, 8, 10, 20], gap: 10, n: 'Group / ' + g.name }); add(h, RC(10, 10, g.c, { r: 3 }), T(g.name, { f: 'uiS', s: 17, ls: -1 }), T(String(g.count), { f: 'mono', s: 12, c: 'ink3' })); grow(h); add(h, iconBtn('more', 'ink3', 20)); return h }
-M.card = (f, g) => {
-  const c = AL('V', { w: 132, h: 188, r: 14, fill: 'surface', stroke: 'line', p: [12, 12, 14, 12], gap: 6, clip: true, n: 'Card / ' + f.title })
-  const top = AL('H', { ai: 'CENTER' }); add(c, top); fw(top); add(top, T(f.no, { f: 'monoM', s: 11, c: 'ink3' })); grow(top); add(top, I('more', 16, 'ink3'))
-  const t = T(f.title, { f: 'uiS', s: 15, lh: 19, ls: -1, max: 3 }); add(c, t); fw(t)
-  if (f.snip) { const sn = T(f.snip, { s: 11, lh: 15, c: 'ink2', max: 3 }); add(c, sn); fw(sn) }
-  grow(c)
-  const ft = AL('H', { ai: 'CENTER', gap: 4 }); add(c, ft); fw(ft); add(ft, T(f.fmt, { f: 'monoM', s: 10, ls: 6, c: 'ink3' })); grow(ft)
-  if (f.p >= 1) { add(ft, I('check', 12, g.c, 2.2), T('Read', { f: 'monoM', s: 10, c: g.c })) } else add(ft, T(f.size, { f: 'mono', s: 10, c: 'ink3' }))
-  if (f.p > 0) { at(c, RC(132, 3, 'line'), 0, 185); at(c, RC(Math.max(3, 132 * Math.min(1, f.p)), 3, g.c), 0, 185) }
-  return c
-}
-M.addTile = () => { const a = AL('V', { w: 96, h: 188, r: 14, stroke: 'line', dash: [4, 4], ai: 'CENTER', jc: 'CENTER', gap: 6, n: 'Add tile' }); add(a, I('plus', 22, 'ink3'), T('Add files', { s: 12, c: 'ink3' })); return a }
-M.row = (p, g) => { const r = AL('H', { gap: 12, p: [0, 20], n: 'Cards' }); add(p, r); for (const f of g.files) add(r, M.card(f, g)); add(r, M.addTile()); return r }
-M.board = (theme, name = 'Library board') => {
-  TH = theme; const s = SCR(name); add(s, SB()); M.top(s); M.search(s, `Search ${TOTAL} files`)
-  for (const g of GROUPS) { M.groupHead(s, g); M.row(s, g); gap(s, 6) }
-  GB(s); return s
-}
-M.btn = (p, label, icon, primary = true, w = 312) => {
-  const b = AL('H', { w, h: 50, r: 14, fill: primary ? 'accent' : null, stroke: primary ? null : 'line', jc: 'CENTER', ai: 'CENTER', gap: 8, n: 'Button / ' + label }); add(p, b)
-  if (icon) add(b, I(icon, 20, primary ? 'onAccent' : 'ink')); add(b, T(label, { f: 'uiS', s: 15, c: primary ? 'onAccent' : 'ink' })); return b
-}
-M.illus = () => {
-  const f = FR(312, 176, { fill: 'surface', r: 20, stroke: 'line', n: 'Illustration' })
-  const cs = ['g1', 'g2', 'g3']
-  cs.forEach((g, i) => {
-    const y = 20 + i * 50
-    at(f, RC(8, 8, g, { r: 2 }), 20, y + 1); at(f, RC(i === 0 ? 70 : 50, 6, 'ink3', { r: 3, o: 0.6 }), 34, y + 2)
-    for (let j = 0; j < 6; j++) { const r = RC(42, 26, i === 0 && j === 1 ? 'raised' : 'bg', { r: 6, stroke: i === 0 && j === 1 ? 'accent' : 'line', sw: i === 0 && j === 1 ? 1.5 : 1 }); at(f, r, 20 + j * 48, y + 14) }
-  })
-  at(f, I('swipe', 20, 'accent'), 272, 14)
-  const tag = AL('H', { p: [3, 8], r: 999, fill: 'accent', n: 'tag' }); add(tag, T('swipe between files', { f: 'uiM', s: 10, c: 'onAccent' })); at(f, tag, 164, 13)
-  return f
-}
-M.empty = theme => {
-  TH = theme; const s = SCR('Empty board'); add(s, SB()); M.top(s)
-  const b = AL('V', { ai: 'CENTER', p: [16, 24, 0, 24], n: 'Empty state' }); add(s, b); fw(b)
-  add(b, M.illus()); gap(b, 28)
-  add(b, T('A board, not a folder', { f: 'uiS', s: 24, ls: -2, al: 'CENTER' })); gap(b, 10)
-  add(b, T('Put related files in one row — a paper and its references, say. Swipe sideways to move between them while you read; scroll down for your other rows.', { s: 15, lh: 23, c: 'ink2', w: 312, al: 'CENTER' })); gap(b, 10)
-  add(b, T('A group is only a label, so moving a file between groups never touches the file.', { s: 13, lh: 19, c: 'ink3', w: 296, al: 'CENTER' })); gap(b, 28)
-  M.btn(b, 'Add files', 'filePlus'); gap(b, 10); M.btn(b, 'Import a folder or ZIP', 'folder', false)
-  GB(s); return s
-}
-M.searchScreen = theme => {
-  TH = theme; const s = SCR('Search'); add(s, SB())
-  const h = rowH(s, { p: [8, 20, 8, 8], gap: 4, n: 'Search bar' }); add(h, iconBtn('back', 'ink'))
-  const f = AL('H', { h: 46, r: 12, fill: 'raised', p: [0, 8, 0, 14], gap: 8, ai: 'CENTER', stroke: 'accent', sw: 1.5, n: 'Field' }); add(h, f); f.layoutGrow = 1
-  add(f, T('join', { s: 15 }), RC(1.5, 20, 'accent', { n: 'caret' })); grow(f); add(f, I('x', 18, 'ink3'))
-  add(rowH(s, { p: [8, 20, 6, 20] }), T('4 FILES IN 2 GROUPS', { f: 'monoM', s: 11, ls: 6, c: 'ink3' }))
-  const res = [
-    [GROUPS[1], [['MD', 'Joins explained', 'joins-explained.md'], ['MD', 'Self-join patterns', 'self-join-patterns.md'], ['MD', 'Anti-joins with NOT EXISTS', 'anti-join-not-exists.md']]],
-    [GROUPS[0], [['MD', 'JPA joins and fetch types', '17-jpa-joins-and-fetch-types.md']]]]
-  for (const [g, rows] of res) {
-    const gh = rowH(s, { p: [14, 20, 6, 20], gap: 8 }); add(gh, RC(8, 8, g.c, { r: 2 }), T(g.name, { f: 'uiM', s: 13, c: 'ink2' }))
-    for (const [fmt, title, file] of rows) {
-      const r = rowH(s, { h: 60, gap: 14, n: 'Result' })
-      const b = AL('H', { w: 36, h: 44, r: 8, fill: 'raised', jc: 'CENTER', ai: 'CENTER' }); add(r, b); add(b, T(fmt, { f: 'monoM', s: 9, c: 'ink2' }))
-      const v = AL('V', { gap: 3 }); add(r, v); v.layoutGrow = 1
-      const t = T(title, { f: 'uiM', s: 15, max: 1 }); add(v, t); fw(t)
-      const i = title.toLowerCase().indexOf('join'); if (i >= 0) { t.setRangeFills(i, i + 4, F('accent')); t.setRangeFontName(i, i + 4, { family: 'Geist', style: 'SemiBold' }) }
-      const fn = T(file, { f: 'mono', s: 11, c: 'ink3', max: 1 }); add(v, fn); fw(fn)
-      add(r, I('right', 18, 'ink3'))
-    }
-  }
-  // keyboard
-  const kb = AL('V', { w: 360, h: 268, fill: 'raised', p: [10, 4, 0, 4], gap: 10, n: 'Keyboard' })
-  const rows = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm']
-  rows.forEach((r, i) => { const k = AL('H', { gap: 5, jc: 'CENTER', n: 'keys' }); add(kb, k); fw(k); if (i === 2) add(k, AL('H', { w: 44, h: 44, r: 6, fill: 'line' })); for (const ch of r) { const key = AL('H', { w: 30, h: 44, r: 6, fill: 'surface', jc: 'CENTER', ai: 'CENTER' }); add(key, T(ch, { s: 18 })); add(k, key) } if (i === 2) add(k, AL('H', { w: 44, h: 44, r: 6, fill: 'line' })) })
-  const last = AL('H', { gap: 5, jc: 'CENTER' }); add(kb, last); fw(last)
-  const k1 = AL('H', { w: 64, h: 44, r: 6, fill: 'line', jc: 'CENTER', ai: 'CENTER' }); add(k1, T('?123', { f: 'uiM', s: 13 }))
-  const sp = AL('H', { w: 180, h: 44, r: 6, fill: 'surface' }); const k2 = AL('H', { w: 64, h: 44, r: 6, fill: 'accent', jc: 'CENTER', ai: 'CENTER' }); add(k2, I('search', 18, 'onAccent'))
-  add(last, k1, sp, k2)
-  at(s, kb, 0, 532); GB(s); return s
-}
-// one of the reader's bottom sheets / menus sits on top of this
-M.reader = (theme, rt = 'Night', o = {}) => {
-  TH = theme; const R = k => `Reading/${rt}/${k}`
-  const s = SCR('Reader', R('page')); add(s, SB(R('ink')))
-  const top = rowH(s, { h: 56, p: [0, 4, 0, 4], gap: 2, fill: R('page'), n: 'Reader top bar' })
-  top.strokes = F(R('ink2'), 0.18); top.strokeWeight = 0; top.strokeBottomWeight = 1; top.strokeTopWeight = 0; top.strokeLeftWeight = 0; top.strokeRightWeight = 0
-  add(top, iconBtn('back', R('ink')))
-  const bc = AL('V', { gap: 1, n: 'Breadcrumb' }); add(top, bc); bc.layoutGrow = 1
-  const l1 = AL('H', { gap: 6, ai: 'CENTER' }); add(bc, l1); add(l1, EL(7, 'g1'), T('JavaSpringBootNotes', { f: 'uiM', s: 12, c: R('ink2') }), I('down', 14, R('ink2')))
-  const l2 = T('02 · Install JDK and Tools', { f: 'uiS', s: 15, c: R('ink'), max: 1 }); add(bc, l2); fw(l2)
-  add(top, textBtn('Aa', 'uiM', R('ink'), 16), iconBtn('more', R('ink')))
-  add(s, readingBody(rt))
-  // bottom chrome: previous / next file and the position scrubber
-  const b = AL('V', { w: 360, h: 128, fill: R('page'), p: [12, 20, 0, 20], gap: 12, n: 'Reader bottom bar' })
-  b.strokes = F(R('ink2'), 0.18); b.strokeWeight = 0; b.strokeTopWeight = 1; b.strokeBottomWeight = 0; b.strokeLeftWeight = 0; b.strokeRightWeight = 0
-  const nx = AL('H', { ai: 'CENTER', gap: 6 }); add(b, nx); fw(nx)
-  add(nx, I('back', 14, R('ink2')), T('Prerequisites', { s: 12, c: R('ink2') })); grow(nx); add(nx, T('Your first Spring app', { s: 12, c: R('ink2') }), I('right', 14, R('ink2')))
-  const sc = AL('H', { ai: 'CENTER', gap: 12 }); add(b, sc); fw(sc)
-  add(sc, T('2', { f: 'monoM', s: 12, c: R('ink') }))
-  const tr = FR(256, 16, { n: 'Scrubber', clip: false }); add(sc, tr)
-  at(tr, RC(256, 3, R('ink2'), { r: 2, o: 0.25 }), 0, 6.5); at(tr, RC(8, 3, 'g1', { r: 2 }), 0, 6.5); at(tr, EL(14, 'g1', { stroke: R('page'), sw: 2 }), 2, 1)
-  add(sc, T('106', { f: 'mono', s: 12, c: R('ink2') }))
-  add(b, T('File 2 of 106  ·  page 3 of 9', { f: 'mono', s: 11, c: R('ink2'), al: 'CENTER', w: 320 }))
-  at(s, b, 0, 672)
-  GB(s, R('ink'))
-  return s
-}
-M.jumpSheet = (theme, rt) => {
-  const s = M.reader(theme, rt); scrim(s); const sh = sheet(s, 600)
-  const h = AL('V', { gap: 4, p: [6, 20, 12, 20] }); add(sh, h); fw(h)
-  const tr = AL('H', { ai: 'CENTER' }); add(h, tr); fw(tr); add(tr, T('Jump to file', { f: 'uiS', s: 20, ls: -1 })); grow(tr); add(tr, T('106 files', { f: 'mono', s: 12, c: 'ink3' }))
-  const sub = AL('H', { gap: 6, ai: 'CENTER' }); add(h, sub); add(sub, EL(8, 'g1'), T('JavaSpringBootNotes', { s: 13, c: 'ink2' }))
-  const fwrap = AL('H', { p: [0, 20, 8, 20] }); add(sh, fwrap); fw(fwrap)
-  const ff = AL('H', { h: 40, r: 10, fill: 'raised', p: [0, 12], gap: 8, ai: 'CENTER' }); add(fwrap, ff); fw(ff); add(ff, I('search', 16, 'ink3'), T('Filter this group', { s: 14, c: 'ink3' }))
-  const files = [['01', 'Prerequisites', '3.2 KB', 1], ['02', 'Install JDK and Tools', '7.2 KB'], ['03', 'Your first Spring app', '6.8 KB'], ['04', 'How to use these notes', '5.8 KB'], ['05', 'Syntax and data types', '8.5 KB'], ['06', 'Control flow and methods', '6.9 KB'], ['07', 'OOP: classes and objects', '9.7 KB'], ['08', 'Inheritance and polymorphism', '7.8 KB'], ['09', 'Interfaces and abstract classes', '7.9 KB'], ['10', 'Exceptions', '7.7 KB']]
-  files.forEach(([no, title, size, done], i) => {
-    const cur = i === 1
-    const r = rowH(sh, { h: 50, gap: 14, fill: cur ? 'raised' : null, n: 'File row' })
-    if (cur) at(r, RC(3, 50, 'accent'), 0, 0)
-    add(r, T(no, { f: 'mono', s: 12, c: cur ? 'accent' : 'ink3' }))
-    const t = T(title, { f: cur ? 'uiS' : 'ui', s: 15, c: cur ? 'accent' : 'ink', max: 1 }); add(r, t); t.layoutGrow = 1
-    if (cur) add(r, I('check', 18, 'accent', 2)); else if (done) add(r, T('read', { f: 'mono', s: 11, c: 'g1' }))
-    add(r, T(size, { f: 'mono', s: 12, c: 'ink3' }))
-  })
-  return s
-}
-M.groupSheet = (theme, rt) => {
-  const s = M.reader(theme, rt); scrim(s); const sh = sheet(s, 300)
-  const h = AL('V', { gap: 4, p: [6, 20, 14, 20] }); add(sh, h); fw(h); add(h, T('Switch group', { f: 'uiS', s: 20, ls: -1 }), T('Opens the first unread file in that group', { s: 13, c: 'ink2' }))
-  GROUPS.forEach((g, i) => {
-    const r = rowH(sh, { h: 56, gap: 14, fill: i === 0 ? 'raised' : null }); add(r, RC(12, 12, g.c, { r: 3 }))
-    const t = T(g.name, { f: i === 0 ? 'uiS' : 'ui', s: 16 }); add(r, t); t.layoutGrow = 1
-    add(r, T(String(g.count), { f: 'mono', s: 12, c: 'ink3' })); if (i === 0) add(r, I('check', 18, 'accent', 2))
-  })
-  return s
-}
+// ---- 02-shared.js
+// ================================================================ SHARED ===
+// Screens every look has, drawn once: the board's sheets and Appearance.
+const UI = {}
 // action sheet rows: [icon, title, subtitle?, danger?]
-M.actionSheet = (s, h, title, sub, rows) => {
+UI.actionSheet = (s, h, title, sub, rows, titleFont = 'uiS') => {
   scrim(s); const sh = sheet(s, h)
-  const hd = AL('V', { gap: 4, p: [6, 20, 14, 20] }); add(sh, hd); fw(hd); add(hd, T(title, { f: 'uiS', s: 20, ls: -1 })); if (sub) add(hd, T(sub, { s: 13, c: 'ink2' }))
+  const hd = AL('V', { gap: 4, p: [6, 20, 14, 20] }); add(sh, hd); fw(hd); add(hd, T(title, { f: titleFont, s: 20, ls: -1 })); if (sub) add(hd, T(sub, { s: 13, c: 'ink2' }))
   for (const [ic, t, d, danger] of rows) {
     const r = rowH(sh, { h: d ? 68 : 54, gap: 14 })
     const tile = AL('H', { w: 44, h: 44, r: 12, fill: 'raised', jc: 'CENTER', ai: 'CENTER' }); add(r, tile); add(tile, I(ic, 22, danger ? 'danger' : 'ink'))
@@ -451,33 +308,18 @@ M.actionSheet = (s, h, title, sub, rows) => {
   }
   return sh
 }
-M.newGroup = theme => { const s = M.board(theme, 'New group sheet'); M.actionSheet(s, 360, 'New group', 'Start empty, or fill it from a folder or a ZIP', [['plus', 'Empty group', 'Name it now, add files whenever.'], ['folder', 'Import a folder', 'Every file inside becomes a card, subfolders included.'], ['zip', 'Import a ZIP', 'Unpacked into a new group — up to 1,000 files.']]); return s }
-M.librarySheet = theme => { const s = M.board(theme, 'Library sheet'); M.actionSheet(s, 330, 'Library', 'Backups include every file and its groups', [['palette', 'Appearance', 'Look, colour theme and reading defaults'], ['upload', 'Back up library…'], ['restore', 'Restore from backup…']]); return s }
-M.cardMenu = theme => {
-  const s = M.board(theme, 'Card menu'); scrim(s, 0.5)
-  const g = GROUPS[0], f = g.files[1]
-  const c = M.card(f, g); c.effects = [SH(12, 32, 0.35)]; at(s, c, 164, 200)
-  const m = AL('V', { w: 236, r: 16, fill: 'raised', stroke: 'line', p: [6, 0], fx: [SH(16, 40, 0.4)], n: 'Menu' })
-  const hd = AL('V', { gap: 2, p: [10, 16, 10, 16] }); add(m, hd); fw(hd); add(hd, T(f.title, { f: 'uiS', s: 14 }), T(f.file, { f: 'mono', s: 11, c: 'ink3' }))
-  add(m, RC(236, 1, 'line')); m.children[m.children.length - 1].layoutSizingHorizontal = 'FILL'
-  for (const [ic, t, d] of [['open', 'Open'], ['move', 'Move to group…'], ['trash', 'Remove', 1]]) {
-    if (d) { const dv = RC(236, 1, 'line'); add(m, dv); dv.layoutSizingHorizontal = 'FILL' }
-    const r = AL('H', { h: 46, p: [0, 16], gap: 12, ai: 'CENTER' }); add(m, r); fw(r); add(r, I(ic, 20, d ? 'danger' : 'ink2'), T(t, { f: 'uiM', s: 15, c: d ? 'danger' : 'ink' }))
-  }
-  at(s, m, 108, 400)
-  return s
-}
-// Appearance — the one new screen. style lets Notebook reuse the layout.
-M.appearance = (theme, st = {}) => {
+UI.librarySheet = theme => { const s = NB.board(theme, 'Library sheet'); UI.actionSheet(s, 330, 'Library', 'Backups include every file and its groups', [['palette', 'Appearance', 'Look, colour theme and reading defaults'], ['upload', 'Back up library…'], ['restore', 'Restore from backup…']], 'frSI'); return s }
+// Appearance — the one new screen, set in the type of the look you are in.
+UI.appearance = (theme, st = {}) => {
   TH = theme
-  const S = Object.assign({ title: 'uiS', label: 'monoM', body: 'ui', name: 'uiS', ls: 8, selLook: 'Modern', selTheme: 'Midnight', r: 14 }, st)
+  const S = Object.assign({ title: 'frSI', titleSize: 24, label: 'plexM', body: 'lit', name: 'frS', ls: 8, selLook: 'Notebook', selTheme: 'Paper', paper: true, r: 3 }, st)
   const s = SCR('Appearance'); if (S.paper) NB.paper(s); add(s, SB())
-  const top = rowH(s, { h: 56, p: [0, 20, 0, 4], gap: 4, n: 'Top bar' }); add(top, iconBtn('back', 'ink')); add(top, T('Appearance', { f: S.title, s: S.titleSize || 20, ls: -1 }))
+  const top = rowH(s, { h: 56, p: [0, 20, 0, 4], gap: 4, n: 'Top bar' }); add(top, iconBtn('back', 'ink')); add(top, T('Appearance', { f: S.title, s: S.titleSize, ls: -1 }))
   const body = AL('V', { gap: 12, p: [4, 20, 0, 20], n: 'Body' }); add(s, body); fw(body)
   const label = t => { const l = T(t, { f: S.label, s: 11, ls: S.ls, c: 'ink3', u: true }); add(body, l); return l }
   label('Look')
-  const looks = [['Modern', 'Clean and quiet'], ['Notebook', 'Ruled paper, tape'], ['Shelf', 'Books on shelves'], ['Terminal', 'Mono, for code notes']]
-  for (let i = 0; i < 4; i += 2) {
+  const looks = [['Notebook', 'Ruled paper, tape'], ['Terminal', 'Mono, for code notes']]
+  for (let i = 0; i < looks.length; i += 2) {
     const r = AL('H', { gap: 12 }); add(body, r); fw(r)
     for (const [name, d] of looks.slice(i, i + 2)) {
       const sel = name === S.selLook
@@ -500,8 +342,8 @@ M.appearance = (theme, st = {}) => {
     }
   }
   gap(body, 4)
-  const tg = (t, d, on) => { const r = AL('H', { gap: 12, ai: 'CENTER', p: [8, 0] }); add(body, r); fw(r); const v = AL('V', { gap: 2 }); add(r, v); v.layoutGrow = 1; add(v, T(t, { f: S.name === 'uiS' ? 'uiM' : S.name, s: 15 }), T(d, { f: S.body, s: 12, c: 'ink3' })); add(r, toggle(on)) }
-  tg('Follow system light and dark', 'Daylight by day, ' + S.selTheme + ' at night', true)
+  const tg = (t, d, on) => { const r = AL('H', { gap: 12, ai: 'CENTER', p: [8, 0] }); add(body, r); fw(r); const v = AL('V', { gap: 2 }); add(r, v); v.layoutGrow = 1; add(v, T(t, { f: S.name, s: 15 }), T(d, { f: S.body, s: 12, c: 'ink3' })); add(r, toggle(on)) }
+  tg('Follow system light and dark', S.selTheme + ' by day, Midnight at night', true)
   tg('Snippets on cards', 'First lines of the file under its title', true)
   GB(s); return s
 }
@@ -623,76 +465,7 @@ NB.jump = (theme, rt = 'Paper') => {
   return s
 }
 
-// ---- 04-shelf-terminal.js
-// ================================================================= SHELF ===
-// Instrument Serif + DM Sans. Each group is a shelf; its files are a matching
-// set of cloth-bound volumes in the group's colour. A ribbon marks "in progress".
-const SH_ = {}
-SH_.top = (s, sub) => {
-  const h = AL('V', { gap: 0, p: [12, 8, 6, 20], n: 'Header' }); add(s, h); fw(h)
-  const r = AL('H', { ai: 'CENTER' }); add(h, r); fw(r); add(r, T('StackRead', { f: 'insI', s: 36, ls: -1 })); grow(r); add(r, iconBtn('more', 'ink2'))
-  add(h, T(sub, { f: 'dm', s: 13, c: 'ink2' }))
-}
-SH_.search = (s, text) => { const w = rowH(s, { p: [12, 20, 4, 20] }); const f = AL('H', { h: 44, r: 22, fill: 'raised', p: [0, 16], gap: 10, ai: 'CENTER', n: 'Field' }); add(w, f); fw(f); add(f, I('search', 18, 'ink3'), T(text, { f: 'dm', s: 15, c: 'ink3' })) }
-SH_.book = (f, g, h) => {
-  const b = FR(116, h, { fill: g.c, n: 'Volume / ' + f.title, fx: [SH(4, 6, 0.35)] })
-  b.topLeftRadius = 2; b.bottomLeftRadius = 2; b.topRightRadius = 5; b.bottomRightRadius = 5
-  const ink = ON_G[TH]
-  at(b, RC(7, h, '#000000', { o: 0.28, n: 'Spine' }), 0, 0); at(b, RC(1, h, '#FFFFFF', { o: 0.14 }), 7, 0)
-  at(b, RC(92, h - 20, null, { stroke: ink, so: 0.3, n: 'Blind stamp' }), 16, 10)
-  const c = AL('V', { w: 92, h: h - 20, p: [12, 4, 10, 4], gap: 8, ai: 'CENTER', n: 'Cover text' }); at(b, c, 16, 10)
-  add(c, T('No. ' + f.no, { f: 'dmM', s: 8, ls: 14, c: ink, o: 0.75, u: true }))
-  add(c, T(f.title, { f: 'ins', s: 16, lh: 18, c: ink, w: 84, al: 'CENTER', max: 5 }))
-  add(c, RC(20, 1, ink, { o: 0.55 })); grow(c)
-  add(c, T(f.p >= 1 ? 'Read' : `${f.fmt} · ${f.size}`, { f: 'dmM', s: 8, ls: 10, c: f.p >= 1 ? 'accent' : ink, o: f.p >= 1 ? 1 : 0.7, u: true }))
-  if (f.p > 0 && f.p < 1) at(b, RC(9, 30 + 20 * f.p, 'accent', { n: 'Ribbon' }), 94, 0)
-  return b
-}
-SH_.shelf = (p, g) => {
-  const blk = AL('V', { n: 'Shelf / ' + g.name }); add(p, blk); fw(blk)
-  const h = AL('H', { gap: 10, ai: 'BASELINE', p: [20, 8, 12, 20] }); add(blk, h); fw(h); add(h, T(g.name, { f: 'ins', s: 24 }), T(`${g.count} files`, { f: 'dmM', s: 11, ls: 8, c: 'ink3', u: true })); grow(h); add(h, iconBtn('more', 'ink3', 20))
-  const r = AL('H', { gap: 8, p: [0, 20], ai: 'MAX', n: 'Books' }); add(blk, r)
-  const hs = [176, 168, 176, 160]; g.files.forEach((f, i) => add(r, SH_.book(f, g, hs[i])))
-  const plus = AL('V', { w: 64, h: 160, ai: 'CENTER', jc: 'CENTER', gap: 4, r: 4, stroke: 'line', dash: [3, 3] }); add(plus, I('plus', 20, 'ink3'), T('Add', { f: 'dm', s: 12, c: 'ink3' })); add(r, plus)
-  const pl = AL('V', { n: 'Plank' }); add(blk, pl); fw(pl)
-  const top = RC(360, 2, 'line'); add(pl, top); top.layoutSizingHorizontal = 'FILL'
-  const face = RC(360, 9, 'raised', { fx: [SH(6, 10, 0.45)] }); add(pl, face); face.layoutSizingHorizontal = 'FILL'
-}
-SH_.board = (theme, name = 'Library board') => {
-  TH = theme; const s = SCR(name); add(s, SB()); SH_.top(s, `${TOTAL} files on ${GROUPS.length} shelves`); SH_.search(s, 'Search the library')
-  for (const g of GROUPS) SH_.shelf(s, g)
-  GB(s); return s
-}
-SH_.empty = theme => {
-  TH = theme; const s = SCR('Empty board'); add(s, SB()); SH_.top(s, 'An empty library')
-  const b = AL('V', { ai: 'CENTER', p: [28, 24, 0, 24] }); add(s, b); fw(b)
-  const il = FR(312, 200, { n: 'Empty shelves' })
-  for (let i = 0; i < 2; i++) { at(il, RC(312, 2, 'line'), 0, 86 + i * 100); at(il, RC(312, 9, 'raised'), 0, 88 + i * 100) }
-  at(il, RC(18, 70, 'g1', { r: 2 }), 30, 16); at(il, RC(22, 64, 'g2', { r: 2 }), 50, 22); at(il, RC(18, 74, 'g4', { r: 2, rot: -14 }), 76, 14)
-  at(il, T('room for a paper and its references', { f: 'insI', s: 17, c: 'ink3' }), 60, 150)
-  add(b, il); gap(b, 24)
-  add(b, T('Every group is a shelf.', { f: 'ins', s: 32, al: 'CENTER' })); gap(b, 8)
-  add(b, T('Fill one with related files and read along it — swipe to the next volume without going back to the library.', { f: 'dm', s: 15, lh: 23, c: 'ink2', w: 300, al: 'CENTER' })); gap(b, 28)
-  const p = AL('H', { w: 300, h: 50, r: 25, fill: 'accent', jc: 'CENTER', ai: 'CENTER', gap: 8 }); add(b, p); add(p, I('filePlus', 18, 'onAccent'), T('Add files', { f: 'dmS', s: 15, c: 'onAccent' })); gap(b, 10)
-  const q = AL('H', { w: 300, h: 50, r: 25, stroke: 'line', jc: 'CENTER', ai: 'CENTER', gap: 8 }); add(b, q); add(q, I('folder', 18, 'ink'), T('Import a folder or ZIP', { f: 'dmM', s: 15 }))
-  GB(s); return s
-}
-SH_.reader = (theme, rt = 'Sepia') => {
-  TH = theme; const R = k => `Reading/${rt}/${k}`
-  const s = SCR('Reader', R('page')); add(s, SB('ink', 'bg'))
-  const top = rowH(s, { h: 62, p: [0, 4, 0, 4], gap: 2, fill: 'bg', n: 'Reader top bar' }); add(top, iconBtn('back', 'ink'))
-  const bc = AL('V', { gap: 0 }); add(top, bc); bc.layoutGrow = 1
-  const l1 = AL('H', { gap: 6, ai: 'CENTER' }); add(bc, l1); add(l1, RC(6, 10, 'g1', { r: 1 }), T('JavaSpringBootNotes', { f: 'dmM', s: 10, ls: 10, c: 'ink2', u: true }))
-  const l2 = T('Install JDK and Tools', { f: 'insI', s: 21, max: 1 }); add(bc, l2); fw(l2)
-  add(top, textBtn('Aa', 'ins', 'ink', 20), iconBtn('more', 'ink'))
-  add(s, readingBody(rt, { h: 'nrS', p: 'nr', size: 18, lh: 29, h1: 32 }))
-  const b = AL('V', { w: 360, h: 120, fill: 'bg', p: [14, 20, 0, 20], gap: 12, n: 'Reader bottom bar' }); add(b)
-  const nx = AL('H', { ai: 'CENTER' }); add(b, nx); fw(nx); add(nx, T('‹  Prerequisites', { f: 'insI', s: 15, c: 'ink2' })); grow(nx); add(nx, T('Your first Spring app  ›', { f: 'insI', s: 15, c: 'ink2' }))
-  const tr = FR(320, 10, { clip: false, n: 'Progress' }); add(b, tr); at(tr, RC(320, 1, 'ink3'), 0, 5); at(tr, RC(320 * 2 / 106 + 4, 3, 'accent'), 0, 4); at(tr, RC(2, 10, 'accent'), 320 * 2 / 106 + 3, 0)
-  add(b, T('VOLUME 2 OF 106  ·  PAGE 3 OF 9', { f: 'dmM', s: 9, ls: 14, c: 'ink3', al: 'CENTER', w: 320 }))
-  at(s, b, 0, 680); GB(s); return s
-}
-
+// ---- 04-terminal.js
 // ============================================================== TERMINAL ===
 // JetBrains Mono everywhere. Raw file names are a feature here, not a bug.
 const TM = {}
@@ -767,14 +540,6 @@ TM.reader = (theme, rt) => {
 // ================================================================= MINIS ===
 // 154×112 previews of each look in its home theme, for the Appearance picker.
 const MINI = {}
-MINI.Modern = () => {
-  TH = 'Midnight'; const f = FR(154, 112, { fill: 'bg', n: 'Preview / Modern' })
-  at(f, RC(10, 10, 'accent', { r: 2.5 }), 10, 10); at(f, RC(44, 6, 'ink', { r: 3, o: 0.85 }), 24, 12)
-  at(f, RC(134, 14, 'raised', { r: 5 }), 10, 28)
-  at(f, RC(6, 6, 'g1', { r: 1.5 }), 10, 50); at(f, RC(40, 4, 'ink', { r: 2, o: 0.7 }), 20, 51)
-  for (let i = 0; i < 4; i++) { at(f, RC(38, 48, 'surface', { r: 6, stroke: 'line' }), 10 + i * 42, 60); at(f, RC(24, 4, 'ink', { r: 2, o: 0.8 }), 15 + i * 42, 70); at(f, RC(20, 3, 'ink2', { r: 2, o: 0.6 }), 15 + i * 42, 78); if (i < 2) at(f, RC(38 * (i ? 0.4 : 1), 2, i ? 'g1' : 'g1'), 10 + i * 42, 106) }
-  return f
-}
 MINI.Notebook = () => {
   TH = 'Paper'; const f = FR(154, 112, { fill: 'bg', n: 'Preview / Notebook' })
   for (let y = 22; y < 112; y += 10) at(f, RC(154, 1, 'rule'), 0, y)
@@ -782,15 +547,6 @@ MINI.Notebook = () => {
   at(f, T('StackRead', { f: 'frSI', s: 11, c: 'ink' }), 22, 4)
   at(f, RC(46, 8, 'g1', { o: 0.9, rot: -3 }), 22, 30)
   for (let i = 0; i < 3; i++) { at(f, RC(38, 54, 'surface', { stroke: 'line', rot: i % 2 ? 3 : -2 }), 26 + i * 44, 50); at(f, RC(38, 54, 'surface', { stroke: 'line', fx: [SH(1, 0, 0.08)] }), 22 + i * 44, 46); at(f, RC(38, 1, 'margin'), 22 + i * 44, 58); at(f, RC(16, 6, i === 1 ? 'g2' : 'g1', { o: 0.85, rot: 4 }), 33 + i * 44, 42) }
-  return f
-}
-MINI.Shelf = () => {
-  TH = 'Ember'; const f = FR(154, 112, { fill: 'bg', n: 'Preview / Shelf' })
-  at(f, T('StackRead', { f: 'insI', s: 14, c: 'ink' }), 10, 4)
-  const cols = ['g1', 'g2', 'g3']
-  cols.forEach((g, j) => { for (let i = 0; i < 4; i++) at(f, RC(24, j === 1 ? 32 : 34 - (i % 2) * 4, g, { r: 1.5 }), 10 + i * 27, j === 1 ? 70 : 30 + (i % 2) * 4) })
-  at(f, RC(154, 4, 'raised'), 0, 64); at(f, RC(154, 4, 'raised'), 0, 102)
-  at(f, RC(4, 12, 'accent'), 26, 30)
   return f
 }
 MINI.Terminal = () => {
@@ -812,7 +568,7 @@ function buildCover() {
   const how = AL('H', { n: 'How to read', gap: 24 }); add(cover, how); fw(how)
   for (const [k, h, b] of [
     ['Page 1', 'Direction & foundations', 'What reads as generic today and why, the eight colour themes, type for each look, icons, format marks and group colours.'],
-    ['Page 2', 'Looks & screens', 'The four looks side by side on the same library, then every screen — board, empty board, search, menus, sheets, reader — in each look.'],
+    ['Page 2', 'Looks & screens', 'The two looks side by side on the same library, then the screens that differ most — empty board, reader, sheets — in each look.'],
     ['Page 3', 'Reading, themes & appearance', 'The reading surface, six page themes and five reading fonts, the Display sheet, the Appearance picker, and the board in every colour theme.']]) {
     const c = AL('V', { gap: 10, p: [24, 24, 28, 24], stroke: D.line, r: 4, fill: D.card, n: k }); add(how, c); c.layoutGrow = 1; fh(c)
     add(c, T(k.toUpperCase(), { f: 'monoM', s: 12, ls: 6, c: D.acc }), T(h, { f: 'frS', s: 26, lh: 32, c: D.ink })); const bt = T(b, { s: 15, lh: 23, c: D.dim }); add(c, bt); fw(bt)
@@ -823,7 +579,7 @@ function buildCover() {
     ['01', 'The file is the cover', 'A card shows the document’s own position, title and format — not a grey paragraph and a blue pill. You find “03 · Your first Spring app” by its number, not by reading a snippet.'],
     ['02', 'Every group has a colour', 'A group picks one of five colours. It marks the group label, the progress on its cards and the breadcrumb in the reader, so you always know which row you are in.'],
     ['03', 'Reading chrome steps back', 'The reader’s top bar becomes one breadcrumb. Position is a thin scrubber that says “2 / 106” instead of a row of twelve dots.'],
-    ['04', 'Character from type, not effects', 'Each look commits to a type pairing and a material — paper, cloth, phosphor. No glass, no glow, no gradients: personality comes from typography, rules and colour.']]) {
+    ['04', 'Character from type, not effects', 'Each look commits to a type pairing and a material — paper, phosphor. No glass, no glow, no gradients: personality comes from typography, rules and colour.']]) {
     const c = AL('V', { gap: 12, n: 'Principle ' + n }); add(pr, c); c.layoutGrow = 1
     add(c, RC(40, 3, D.acc), T(n, { f: 'mono', s: 13, c: D.dim }), T(h, { f: 'frS', s: 22, lh: 28, c: D.ink })); const bt = T(b, { s: 15, lh: 23, c: D.dim }); add(c, bt); fw(bt)
   }
@@ -840,7 +596,7 @@ function buildCritique() {
     ['Page dots don’t scale', 'Twelve dots stand in for 106 files and sit on top of the text.', 'A thin scrubber, “2 / 106”, with the previous and next file named either side. It shows and hides with the rest of the chrome.'],
     ['Sheets mark state with words', '“01-prerequisites.md  (current)” in grey; sizes in a proportional font that can’t align.', 'The current row gets an accent bar and a check; sizes right-aligned in mono; the group colour leads the header.'],
     ['The empty board looks like it’s loading', 'Eight empty grey tiles read as a skeleton screen, not an illustration.', 'A small drawn board that shows rows and the swipe, then two clear actions: Add files, Import a folder or ZIP.'],
-    ['Default type and colour', 'Roboto + #4C8DFF on near-black is the platform’s default dark template — the strongest “generated” signal there is.', 'Each look commits to its own pairing: Geist, Fraunces + Literata, Instrument Serif + DM Sans, JetBrains Mono.'],
+    ['Default type and colour', 'Roboto + #4C8DFF on near-black is the platform’s default dark template — the strongest “generated” signal there is.', 'Each look commits to its own type: Fraunces + Literata, or JetBrains Mono.'],
     ['Icons are text glyphs', 'The search icon is ⌕ (U+2315) and the chevron ⌄ (U+2304); neither is in Roboto, so they fall back to a symbol font and need nudging.', 'One 24dp stroke icon set at 1.75 stroke, drawn for this app (see Icons, below).'],
   ]
   const grid = AL('V', { gap: 20, n: 'Critique grid' }); add(cr, grid); fw(grid)
@@ -864,12 +620,12 @@ function buildCritique() {
 function buildThemes() {
   const sec = docFrame('Colour themes', 'COLOUR THEMES', 'Eight app themes. Any look works with any theme.', 'A theme is the same 17 roles every time. theme.ts already has nine of them (bg, surface, surfaceAlt → raised, border → line, fg → ink, fgDim → ink2, fgFaint → ink3, accent, danger). New: onAccent, rule and margin (Notebook’s ruled lines) and five group colours. Each look has a home theme, but the picker lets you combine freely — Notebook in Midnight reads as blueprint paper.')
   const META = {
-    Midnight: ['Default dark · Modern', 'The navy sampled from the splash tile, carried into the board so launch and library feel like one surface.'],
-    Daylight: ['Default light · Modern', 'Warm off-white instead of blue-grey, so white cards read as paper rather than a web form.'],
+    Midnight: ['Default dark', 'The navy sampled from the splash tile, carried into the board so launch and library feel like one surface.'],
+    Daylight: ['Default light', 'Warm off-white instead of blue-grey, so white cards read as paper rather than a web form.'],
     Paper: ['Home of Notebook', 'Cream stock, ink-blue accent, washi-tape pastels for group colours.'],
     Sepia: ['Low-glare light', 'For long evening sessions. Rust accent, earthy group colours, nothing pure white.'],
     Forest: ['Dark, not blue', 'Moss greens with warm group colours, for anyone tired of navy dark modes.'],
-    Ember: ['Home of Shelf', 'Walnut dark with a gold accent; group colours are book-cloth — oxblood, navy, bottle green.'],
+    Ember: ['Warm dark', 'Walnut dark with a gold accent; group colours are oxblood, navy, bottle green.'],
     Terminal: ['Home of Terminal', 'Phosphor green on near-black. Made for the code notes this library is full of.'],
     OLED: ['True black', 'Pixels off on AMOLED. Amber accent keeps blue light down for reading in bed.'],
   }
@@ -910,14 +666,10 @@ function buildThemes() {
   return sec
 }
 function buildType() {
-  const sec = docFrame('Typography', 'TYPOGRAPHY', 'One type system per look — each a decision, none of them the system default.', 'Every family here is free (SIL OFL) and ships with expo-font, about 1.4 MB for all of them; a look only loads its own. Sizes sit on the 7-role scale from the earlier token proposal (display, title, heading, body, label, meta), so the four looks differ in voice, not in structure.')
+  const sec = docFrame('Typography', 'TYPOGRAPHY', 'One type system per look — each a decision, none of them the system default.', 'Every family here is free (SIL OFL) and ships with expo-font; a look only loads its own. Sizes sit on the 7-role scale from the earlier token proposal (display, title, heading, body, label, meta), so the looks differ in voice, not in structure.')
   const looks = [
-    ['Modern', 'Geist · Geist Mono', 'Geometric but warm; the mono carries numbers and formats so they align in columns.', [
-      ['Display', 'StackRead', 'uiS', 28, 34, -2, 'Geist SemiBold 28/34'], ['Heading', 'JavaSpringBootNotes', 'uiS', 17, 22, -1, 'Geist SemiBold 17/22'], ['Card title', 'Install JDK and Tools', 'uiS', 15, 19, -1, 'Geist SemiBold 15/19'], ['Body', 'Step-by-step install instructions for Windows, macOS and Linux.', 'ui', 13, 19, 0, 'Geist Regular 13/19'], ['Meta', '02  ·  MD  ·  7.2 KB', 'monoM', 11, 14, 6, 'Geist Mono Medium 11/14 +6%'], ['Button', 'Add files', 'uiS', 15, 20, 0, 'Geist SemiBold 15']]],
     ['Notebook', 'Fraunces · Literata · IBM Plex Mono · Caveat', 'A soft serif for titles, a book face for text sitting on 18px rules, a typewriter mono for labels — and handwriting only for notes in the margin.', [
       ['Display', 'StackRead', 'frSI', 30, 36, -2, 'Fraunces SemiBold Italic 30/36'], ['Tape label', 'JAVASPRINGBOOTNOTES', 'plexS', 11, 14, 8, 'IBM Plex Mono SemiBold 11 caps +8%'], ['Card title', 'Install JDK and Tools', 'frS', 15, 18, 0, 'Fraunces SemiBold 15/18'], ['Body', 'Step-by-step install instructions for Windows, macOS and Linux.', 'lit', 11, 18, 0, 'Literata Regular 11/18 — on the rule'], ['Meta', 'md  ·  7.2 KB', 'plexM', 10, 14, 4, 'IBM Plex Mono Medium 10'], ['Margin note', '35% read', 'cav', 18, 20, 0, 'Caveat Regular 16–20 — notes only']]],
-    ['Shelf', 'Instrument Serif · DM Sans', 'A display serif with real contrast for the covers; a plain grotesque so the chrome never competes with them.', [
-      ['Display', 'StackRead', 'insI', 36, 40, -1, 'Instrument Serif Italic 36/40'], ['Shelf name', 'JavaSpringBootNotes', 'ins', 24, 28, 0, 'Instrument Serif Regular 24'], ['Cover title', 'Install JDK and Tools', 'ins', 18, 20, 0, 'Instrument Serif 18/20, centred'], ['Body', 'Step-by-step install instructions for Windows, macOS and Linux.', 'dm', 13, 19, 0, 'DM Sans Regular 13/19'], ['Meta', 'MD · 7.2 KB', 'dmM', 9, 12, 12, 'DM Sans Medium 8–9 caps +12%'], ['Button', 'Add files', 'dmS', 15, 20, 0, 'DM Sans SemiBold 15']]],
     ['Terminal', 'JetBrains Mono', 'One family, four weights. Raw file names stay raw — in this look they are the point.', [
       ['Prompt', '~/stackread $ ls', 'jbB', 16, 20, 0, 'JetBrains Mono Bold 16'], ['Group', '[JavaSpringBootNotes]', 'jbB', 14, 18, 0, 'JetBrains Mono Bold 14'], ['Card title', '02-install-jdk-and-tools.md', 'jbM', 11, 15, 0, 'JetBrains Mono Medium 11/15'], ['Body', '// Step-by-step install instructions for Windows, macOS and Linux.', 'jb', 10, 15, 0, 'JetBrains Mono Regular 10/15'], ['Progress', '[███·····] 35%', 'jb', 11, 14, 0, 'block characters, group colour'], ['Status', 'READ  02/106', 'jbB', 11, 14, 0, 'JetBrains Mono Bold 11']]],
   ]
@@ -944,21 +696,21 @@ function buildIcons() {
   subhead(sec, 'Format marks', 'The format is metadata, so it is set like metadata: small, in the look’s label face, never a coloured pill. Colour is reserved for the group.')
   const fm = AL('V', { gap: 0, fill: D.card, stroke: D.line, r: 6, n: 'Format marks' }); add(sec, fm); fw(fm)
   const fmts = ['PDF', 'EPUB', 'MD', 'DOCX', 'XLSX', 'CBZ', 'IMG', 'ZIP', 'TXT', 'HTML']
-  const looks = [['Modern', 'monoM', x => x, 6], ['Notebook', 'plexM', x => x.toLowerCase(), 4], ['Shelf', 'dmM', x => x, 14], ['Terminal', 'jbM', x => '.' + x.toLowerCase(), 0]]
+  const looks = [['Notebook', 'plexM', x => x.toLowerCase(), 4], ['Terminal', 'jbM', x => '.' + x.toLowerCase(), 0]]
   for (const [name, f, tx, ls] of looks) { const r = AL('H', { gap: 0, p: [16, 24], ai: 'CENTER', n: name }); add(fm, r); fw(r); add(r, T(name, { f: 'frS', s: 18, c: D.ink, w: 160 })); for (const x of fmts) add(r, T(tx(x), { f, s: 12, ls, c: D.ink, w: 104 })) }
   subhead(sec, 'Group colour — one choice, three places', 'A group gets a colour when it is created (next free of five; changeable from the group’s ⋯ menu). It is the only colour on the board that is not the accent, so it carries identity without competing with actions.')
   const gr = AL('H', { gap: 24, n: 'Group colour uses' }); add(sec, gr); fw(gr)
-  TH = 'Midnight'
+  TH = 'Paper'
   const ex = (title, build) => { const c = AL('V', { gap: 14, p: 24, fill: D.card, stroke: D.line, r: 6 }); add(gr, c); c.layoutGrow = 1; const stage = AL('H', { p: 20, r: 6, fill: 'bg', h: 232, ai: 'CENTER', jc: 'CENTER', n: 'stage' }); add(c, stage); fw(stage); build(stage); add(c, T(title, { f: 'uiS', s: 15, c: D.ink })) }
-  ex('1 · The group label', st => { const h = AL('H', { gap: 10, ai: 'CENTER' }); add(st, h); add(h, RC(10, 10, 'g1', { r: 3 }), T('JavaSpringBootNotes', { f: 'uiS', s: 17 }), T('106', { f: 'mono', s: 12, c: 'ink3' })) })
-  ex('2 · Progress on every card', st => { add(st, M.card(GROUPS[0].files[2], GROUPS[0])) })
-  ex('3 · The breadcrumb while reading', st => { const v = AL('V', { gap: 2 }); add(st, v); const l = AL('H', { gap: 6, ai: 'CENTER' }); add(v, l); add(l, EL(7, 'g1'), T('JavaSpringBootNotes', { f: 'uiM', s: 12, c: 'ink2' }), I('down', 14, 'ink2')); add(v, T('02 · Install JDK and Tools', { f: 'uiS', s: 15 })) })
+  ex('1 · The group label', st => { const h = AL('H', { gap: 10, ai: 'CENTER' }); add(st, h); add(h, NB.tape('JavaSpringBootNotes', 'g1'), T('106 files', { f: 'cav', s: 20, c: 'ink2' })) })
+  ex('2 · The tape on every card', st => { add(st, NB.card(GROUPS[0].files[2], GROUPS[0])) })
+  ex('3 · The breadcrumb while reading', st => { const v = AL('V', { gap: 2 }); add(st, v); const l = AL('H', { gap: 6, ai: 'CENTER' }); add(v, l); add(l, RC(14, 8, 'g1', { o: 0.9 }), T('JavaSpringBootNotes', { f: 'plexM', s: 9, ls: 8, c: 'ink2', u: true })); add(v, T('Install JDK and Tools', { f: 'frSI', s: 18 })) })
   ex('Five per theme, tuned to it', st => { const r = AL('H', { gap: 8 }); add(st, r); for (const k of ['g1', 'g2', 'g3', 'g4', 'g5']) add(r, RC(32, 32, k, { r: 8 })) })
-  subhead(sec, 'Shape, space, motion', 'Spacing stays on the 4pt grid from the earlier token proposal. Radius belongs to the look: soft for Modern, almost none for paper and terminal. Motion keeps today’s springs; only press feedback is unified.')
+  subhead(sec, 'Shape, space, motion', 'Spacing stays on the 4pt grid from the earlier token proposal. Radius belongs to the look: almost none, for paper and terminal alike. Motion keeps today’s springs; only press feedback is unified.')
   const sp = AL('H', { gap: 24, n: 'Shape' }); add(sec, sp); fw(sp)
   const box = (title, build) => { const c = AL('V', { gap: 14, p: 24, fill: D.card, stroke: D.line, r: 6 }); add(sp, c); c.layoutGrow = 1; fh(c); add(c, T(title, { f: 'frS', s: 20, c: D.ink })); build(c) }
   box('Spacing · 4pt', c => { for (const n of [4, 8, 12, 16, 20, 24, 32]) { const r = AL('H', { gap: 12, ai: 'CENTER' }); add(c, r); add(r, T(String(n), { f: 'mono', s: 11, c: D.dim, w: 24 }), RC(n * 4, 10, D.acc, { r: 2 })) } })
-  box('Radius by look', c => { for (const [n, rr] of [['Modern · card 14 · field 12 · chip 999', 14], ['Shelf · cover 2/5 · pill 999', 5], ['Notebook · 0–3', 2], ['Terminal · 2', 2]]) { const r = AL('H', { gap: 12, ai: 'CENTER' }); add(c, r); add(r, RC(40, 40, null, { r: rr, stroke: D.ink, sw: 1.5 }), T(n, { s: 13, c: D.dim })) } })
+  box('Radius by look', c => { for (const [n, rr] of [['Notebook · 0–3', 2], ['Terminal · 2', 2]]) { const r = AL('H', { gap: 12, ai: 'CENTER' }); add(c, r); add(r, RC(40, 40, null, { r: rr, stroke: D.ink, sw: 1.5 }), T(n, { s: 13, c: D.dim })) } })
   box('Motion', c => { for (const [k, v] of [['Press', 'scale 0.97 · 100 ms · every tappable'], ['Selection', 'border + lift, 180 ms spring'], ['Sheets', 'existing spring, unchanged'], ['Pager', 'existing gesture, unchanged'], ['Reduced motion', 'cross-fade only']]) { const r = AL('H', { gap: 12 }); add(c, r); fw(r); add(r, T(k, { f: 'uiS', s: 13, c: D.ink, w: 110 })); const t = T(v, { s: 13, c: D.dim }); add(r, t); t.layoutGrow = 1; t.textAutoResize = 'HEIGHT' } })
   return sec
 }
@@ -967,11 +719,11 @@ function buildIcons() {
 // ======================================================= DISPLAY SHEET ===
 // The reader's "Display" sheet: today's four controls, re-laid out, plus a
 // font row (new) and two more page themes.
-M.display = (theme, rt, st = {}) => {
-  const S = Object.assign({ title: 'uiS', label: 'monoM', ls: 8, body: 'ui', base: M.reader }, st)
+UI.display = (theme, rt, st = {}) => {
+  const S = Object.assign({ title: 'frSI', label: 'plexM', ls: 8, body: 'lit', base: NB.reader }, st)
   const s = S.base(theme, rt); TH = theme; scrim(s, 0.3); const sh = sheet(s, 498)
   const pd = AL('V', { gap: 12, p: [4, 20, 0, 20] }); add(sh, pd); fw(pd)
-  const hd = AL('H', { ai: 'CENTER' }); add(pd, hd); fw(hd); add(hd, T('Display', { f: S.title, s: 20, ls: -1 })); grow(hd); add(hd, T('Reset', { f: S.body === 'ui' ? 'uiM' : S.body, s: 14, c: 'accent' }))
+  const hd = AL('H', { ai: 'CENTER' }); add(pd, hd); fw(hd); add(hd, T('Display', { f: S.title, s: 20, ls: -1 })); grow(hd); add(hd, T('Reset', { f: S.body, s: 14, c: 'accent' }))
   const label = (t, extra) => { const r = AL('H', { ai: 'CENTER' }); add(pd, r); fw(r); add(r, T(t, { f: S.label, s: 11, ls: S.ls, c: 'ink3', u: true })); if (extra) { grow(r); add(r, T(extra, { f: 'mono', s: 11, c: 'ink2' })) } }
   label('Font', 'new')
   const fr = AL('H', { gap: 7 }); add(pd, fr)
@@ -1007,28 +759,10 @@ M.display = (theme, rt, st = {}) => {
 
 // ===================================================== PAGE 2 · SCREENS ===
 function buildLooks() {
-  const f = docFrame('Four looks', 'FOUR LOOKS · ONE LIBRARY', 'The same board, four ways. Pick one in Appearance; nothing else about the app changes.', 'Same three groups, same files, same gestures — horizontal swipe within a group, vertical scroll between groups. What changes is type, material and how much each card says. Each look is shown in its home colour theme.', 1872)
+  const f = docFrame('Two looks', 'TWO LOOKS · ONE LIBRARY', 'The same board, two ways. Pick one in Appearance; nothing else about the app changes.', 'Same three groups, same files, same gestures — horizontal swipe within a group, vertical scroll between groups. What changes is type, material and how much each card says. Each look is shown in its home colour theme.', 1008)
   phoneRow(f, [
-    phone(M.board('Midnight'), 'Modern · Midnight', 'The default. Position number, clean title, three lines of snippet, a progress line in the group’s colour. Closest to today, with the decisions made.'),
     phone(NB.board('Paper'), 'Notebook · Paper', 'Index cards taped to ruled paper, each sitting on a second sheet — the stack in StackRead. Group names are washi tape; counts and progress are written in the margin.'),
-    phone(SH_.board('Ember'), 'Shelf · Ember', 'Each group is a shelf; its files are a matching set of cloth-bound volumes in the group’s colour. A gold ribbon marks the ones you are part-way through.'),
     phone(TM.board('Terminal'), 'Terminal · Terminal', 'For a library of code notes. Raw file names, comments for snippets, block-character progress, and a prompt where the title was.')])
-  return f
-}
-function buildModernScreens() {
-  const f = docFrame('Modern screens', 'MODERN · EVERY SCREEN', 'Modern, screen by screen.', 'Midnight on the first row and the reader rows; Daylight at the end shows the same screens in light. All sheets are today’s sheets with today’s actions — only the layout and type change.', 2208)
-  phoneRow(f, [
-    phone(M.empty('Midnight'), 'Empty board', 'A drawn board explains rows and swipes instead of eight grey tiles. Two actions: Add files, or Import a folder or ZIP (opens the existing New group sheet).'),
-    phone(M.searchScreen('Midnight'), 'Search', 'Results grouped by group with the group colour, matched text in the accent, file names in mono beneath. Same FTS5 name search as today.'),
-    phone(M.cardMenu('Midnight'), 'Card menu', 'The pressed card lifts above the scrim so you can see what you are acting on. Same three actions: Open, Move to group…, Remove.'),
-    phone(M.newGroup('Midnight'), 'New group', 'Each option says what will happen, so “Import ZIP as group…” no longer needs the ellipsis to explain itself.'),
-    phone(M.librarySheet('Midnight'), 'Library (board ⋯)', 'Appearance is the one new entry, above backup and restore.')])
-  phoneRow(f, [
-    phone(M.reader('Midnight', 'Night'), 'Reader', 'One breadcrumb instead of two dropdowns. Previous and next file are named at the bottom; the scrubber replaces the dots and says where you are.'),
-    phone(M.jumpSheet('Midnight', 'Night'), 'Jump to file', 'Tap the title. Current file marked with an accent bar and check, numbers and sizes in mono columns, and a filter for 100-file groups.'),
-    phone(M.groupSheet('Midnight', 'Night'), 'Switch group', 'Tap the group name. Every group with its colour and count.'),
-    phone(M.board('Daylight'), 'Board · Daylight', 'The same board in the light theme. Warm off-white, not blue-grey.'),
-    phone(M.jumpSheet('Daylight', 'Paper'), 'Jump to file · Daylight', 'Light app theme over the Paper reading theme.')])
   return f
 }
 function buildNotebookScreens() {
@@ -1037,14 +771,12 @@ function buildNotebookScreens() {
     phone(NB.empty('Paper'), 'Empty board', 'A sketch of three taped cards with margin notes, then one solid action and one underlined one.'),
     phone(NB.reader('Paper', 'Paper'), 'Reader', 'Breadcrumb as a tape strip over an italic title. The ruler counts pages in this file; the file position sits beside it.'),
     phone(NB.jump('Paper', 'Paper'), 'Jump to file', 'Rows on the rules, the current file under a highlighter stroke in the group’s colour.'),
-    phone(M.display('Paper', 'Paper', { title: 'frSI', label: 'plexM', ls: 8, body: 'lit', base: NB.reader }), 'Display', 'The same Display sheet in Notebook type.')])
+    phone(UI.display('Paper', 'Paper'), 'Display', 'The Display sheet in Notebook type.')])
   return f
 }
-function buildShelfTerminalScreens() {
-  const f = docFrame('Shelf and Terminal screens', 'SHELF · TERMINAL', 'Shelf and Terminal, the screens that differ most.', 'Sheets and menus in these looks reuse the Modern layouts with the look’s type, so only the board, empty state and reader are drawn here.', 1872)
+function buildTerminalScreens() {
+  const f = docFrame('Terminal screens', 'TERMINAL · SCREENS', 'Terminal, the screens that differ most.', 'Sheets and menus reuse the shared layouts with the look’s type, so only the empty state and reader are drawn here.', 1008)
   phoneRow(f, [
-    phone(SH_.empty('Ember'), 'Shelf · Empty board', 'Two empty shelves and three leaning volumes. Rounded pill buttons in the gold accent.'),
-    phone(SH_.reader('Ember', 'Sepia'), 'Shelf · Reader', 'Ember chrome over the Sepia page, Newsreader for text. “Volume 2 of 106” instead of “file”.'),
     phone(TM.empty('Terminal'), 'Terminal · Empty board', 'The explanation is a set of comments; the actions are keyed like a menu.'),
     phone(TM.reader('Terminal'), 'Terminal · Reader', 'Markdown shown with its markers in the accent, a vim-style status line for position.')])
   return f
@@ -1053,18 +785,18 @@ function buildShelfTerminalScreens() {
 function buildReaderAnatomy() {
   const f = docFrame('Reader anatomy', 'THE READER', 'Less chrome, more page — and the chrome that stays says something.', 'Everything here exists today; it is reorganised, not added. Tap the page to show or hide the top and bottom bars, as now.', 1600)
   const r = AL('H', { gap: 64, n: 'Anatomy' }); add(f, r)
-  const s = M.reader('Midnight', 'Night')
+  const s = NB.reader('Paper', 'Paper')
   const pin = (n, x, y) => { const p = AL('H', { w: 24, h: 24, r: 12, fill: D.acc, jc: 'CENTER', ai: 'CENTER', n: 'Callout ' + n }); add(p, T(String(n), { f: 'uiS', s: 12, c: '#FFFFFF' })); at(s, p, x, y) }
-  pin(1, 52, 26); pin(2, 270, 26); pin(3, 316, 26); pin(4, 6, 672); pin(5, 6, 714); pin(6, 300, 748)
-  add(r, phone(s, 'Reader · Midnight + Night', null))
+  pin(1, 232, 50); pin(2, 270, 26); pin(3, 316, 26); pin(4, 6, 672); pin(5, 6, 714); pin(6, 300, 748)
+  add(r, phone(s, 'Reader · Notebook + Paper', null))
   const lg = AL('V', { gap: 22, w: 760, n: 'Legend' }); add(r, lg)
   for (const [n, t, d] of [
-    [1, 'Breadcrumb', 'Group colour, group name and ▾ on top — tap to Switch group. Position and file title below — tap to Jump to file. Replaces “File [▾] Group [▾]”, so neither name is cut to six letters.'],
+    [1, 'Breadcrumb', 'Group colour and group name on top — tap to Switch group. File title below — tap to Jump to file. Replaces “File [▾] Group [▾]”, so neither name is cut to six letters.'],
     [2, 'Display (Aa)', 'Was inside the ⋯ menu. It is the reader’s most-used control, so it gets its own button.'],
     [3, '⋯ menu', 'Find in document and Chapters, as today.'],
     [4, 'Previous / next file', 'Names the neighbours you would swipe to. The swipe itself is unchanged.'],
-    [5, 'Scrubber', 'Position in the group, in the group’s colour. Replaces PageDots — it reads the same at 3 files or 300.'],
-    [6, 'Where you are', 'File and page in one line, in mono so the numbers don’t jump as they change.']]) {
+    [5, 'Page ruler', 'How far you are through this file. Replaces PageDots — it reads the same at 3 pages or 300.'],
+    [6, 'Where you are', 'The file’s position in its group, in mono so the numbers don’t jump as they change.']]) {
     const it = AL('H', { gap: 18 }); add(lg, it); fw(it)
     const p = AL('H', { w: 28, h: 28, r: 14, fill: D.acc, jc: 'CENTER', ai: 'CENTER' }); add(p, T(String(n), { f: 'uiS', s: 13, c: '#FFFFFF' })); add(it, p)
     const v = AL('V', { gap: 4 }); add(it, v); v.layoutGrow = 1; add(v, T(t, { f: 'frS', s: 20, c: D.ink })); const dt = T(d, { s: 15, lh: 23, c: D.dim }); add(v, dt); fw(dt)
@@ -1073,7 +805,7 @@ function buildReaderAnatomy() {
 }
 function buildReadingThemes() {
   const f = docFrame('Reading themes', 'READING THEMES', 'Six page themes, each paired with the app theme that suits it.', 'Light pages sit under Daylight chrome and dark pages under Midnight, so the bars never fight the page. Pairing is automatic; both can still be set separately.', 2592)
-  phoneRow(f, [['Paper', 'Daylight'], ['Sepia', 'Daylight'], ['Mist', 'Daylight'], ['Dusk', 'Midnight'], ['Night', 'Midnight'], ['OLED', 'OLED']].map(([rt, th]) => phone(M.reader(th, rt), rt, `${th} chrome · Reading/${rt}`)))
+  phoneRow(f, [['Paper', 'Daylight'], ['Sepia', 'Daylight'], ['Mist', 'Daylight'], ['Dusk', 'Midnight'], ['Night', 'Midnight'], ['OLED', 'OLED']].map(([rt, th]) => phone(NB.reader(th, rt), rt, `${th} chrome · Reading/${rt}`)))
   return f
 }
 function buildReadingFonts() {
@@ -1084,7 +816,7 @@ function buildReadingFonts() {
     ['Literata', 'litS', 'lit', 'Designed for e-reading at Google Play Books. The default: sturdy serifs, open counters, made for exactly this.'],
     ['Source Serif 4', 'ssS', 'ss', 'Lighter and more classical. For PDFs-turned-text and long-form EPUBs.'],
     ['Atkinson Hyperlegible', 'atkB', 'atk', 'From the Braille Institute: every letter shaped to be told apart. For low vision, or tired eyes.'],
-    ['Geist', 'uiS', 'ui', 'A clean sans for notes and docs — matches the Modern look.'],
+    ['Geist', 'uiS', 'ui', 'A clean sans for notes and docs.'],
     ['JetBrains Mono', 'jbB', 'jb', 'For code-heavy notes, where alignment matters more than flow.']]) {
     const c = AL('V', { gap: 14, w: 380, p: 28, fill: 'Reading/Paper/page', stroke: D.line, r: 6, n: 'Font / ' + name }); add(r, c); fh(c)
     add(c, T(name, { f: 'uiS', s: 13, c: D.acc }))
@@ -1094,32 +826,28 @@ function buildReadingFonts() {
     add(c, T(why, { s: 13, lh: 20, c: D.dim, w: 324 }))
   }
   phoneRow(f, [
-    phone(M.display('Midnight', 'Night'), 'Display sheet · Modern', 'Font row first, then today’s size, line spacing and margins as steppers, then seven page themes. Changes apply live, as now.'),
-    phone(M.display('Daylight', 'Paper'), 'Display sheet · Daylight', 'Same sheet over a light page.')])
+    phone(UI.display('Midnight', 'Night'), 'Display sheet · Midnight', 'Font row first, then today’s size, line spacing and margins as steppers, then seven page themes. Changes apply live, as now.'),
+    phone(UI.display('Daylight', 'Paper'), 'Display sheet · Daylight', 'Same sheet over a light page.')])
   return f
 }
 function buildAppearance() {
-  const f = docFrame('Appearance', 'APPEARANCE · THE ONE NEW SCREEN', 'Pick a look, pick a colour theme. Both apply instantly.', 'Reached from the board’s ⋯ → Appearance. Look and theme are two independent choices stored in MMKV next to the reader settings; “Follow system” keeps today’s automatic light/dark behaviour by switching between a light and a dark theme of your choosing.', 1872)
+  const f = docFrame('Appearance', 'APPEARANCE · THE ONE NEW SCREEN', 'Pick a look, pick a colour theme. Both apply instantly.', 'Reached from the board’s ⋯ → Appearance. Look and theme are two independent choices stored in MMKV next to the reader settings; “Follow system” keeps today’s automatic light/dark behaviour by switching between a light and a dark theme of your choosing.', 1008)
   phoneRow(f, [
-    phone(M.librarySheet('Midnight'), 'Entry point', 'Board ⋯ → Appearance.'),
-    phone(M.appearance('Midnight'), 'Appearance · Modern', 'Look previews are drawn from each look’s home theme; the theme swatches are the real tokens.'),
-    phone(M.appearance('Paper', { title: 'frSI', titleSize: 24, label: 'plexM', body: 'lit', name: 'frS', selLook: 'Notebook', selTheme: 'Paper', paper: true, r: 3 }), 'Appearance · Notebook', 'The screen takes on the look you are in.'),
-    phone(M.appearance('Daylight', { selTheme: 'Daylight' }), 'Appearance · Daylight', 'Modern in the light theme.')])
+    phone(UI.librarySheet('Paper'), 'Entry point', 'Board ⋯ → Appearance.'),
+    phone(UI.appearance('Paper'), 'Appearance · Notebook', 'The screen takes on the look you are in. Look previews are drawn from each look’s home theme; the theme swatches are the real tokens.')])
   return f
 }
 function buildMatrix() {
-  const f = docFrame('Every theme', 'EVERY THEME', 'Modern in all eight colour themes.', 'Same screen, only the theme tokens change — the check that every role holds up in every theme.', 3504)
-  phoneRow(f, Object.keys(THEMES).map(t => phone(M.board(t), t, null)), 48)
+  const f = docFrame('Every theme', 'EVERY THEME', 'Notebook in all eight colour themes.', 'Same screen, only the theme tokens change — the check that every role holds up in every theme.', 3504)
+  phoneRow(f, Object.keys(THEMES).map(t => phone(NB.board(t), t, null)), 48)
   return f
 }
 function buildMix() {
-  const f = docFrame('Mix and match', 'LOOK × THEME', 'Looks and themes combine freely.', 'A few combinations worth naming. Tape, cloth and progress colours come from the theme’s five group colours, and text on them flips between light and dark per theme so it stays readable.', 2240)
+  const f = docFrame('Mix and match', 'LOOK × THEME', 'Looks and themes combine freely.', 'A few combinations worth naming. Tape and progress colours come from the theme’s five group colours, and text on them flips between light and dark per theme so it stays readable.', 1368)
   phoneRow(f, [
     phone(NB.board('Midnight'), 'Notebook × Midnight', '“Blueprint” — ruled navy paper.'),
     phone(NB.board('Sepia'), 'Notebook × Sepia', '“Old journal”.'),
-    phone(SH_.board('Daylight'), 'Shelf × Daylight', '“Reading room” — bright cloth on a pale wall.'),
-    phone(TM.board('Daylight'), 'Terminal × Daylight', '“Printout”.'),
-    phone(M.board('Forest'), 'Modern × Forest', 'A dark theme that isn’t navy.')])
+    phone(TM.board('Daylight'), 'Terminal × Daylight', '“Printout”.')])
   return f
 }
 
@@ -1162,10 +890,10 @@ async function main() {
     [['03 · Typography', buildType], ['04 · Icons, marks, shape', buildIcons]],
   ], errors)
   await buildPage(pages[1], [
-    [['05 · Four looks', buildLooks], ['06 · Modern — every screen', buildModernScreens], ['07 · Notebook — screens', buildNotebookScreens], ['08 · Shelf & Terminal — screens', buildShelfTerminalScreens]],
+    [['05 · Two looks', buildLooks], ['06 · Notebook — screens', buildNotebookScreens], ['07 · Terminal — screens', buildTerminalScreens]],
   ], errors)
   await buildPage(pages[2], [
-    [['09 · Reader anatomy', buildReaderAnatomy], ['10 · Reading themes', buildReadingThemes], ['11 · Reading fonts & Display', buildReadingFonts], ['12 · Appearance', buildAppearance], ['13 · Every theme', buildMatrix], ['14 · Mix and match', buildMix]],
+    [['08 · Reader anatomy', buildReaderAnatomy], ['09 · Reading themes', buildReadingThemes], ['10 · Reading fonts & Display', buildReadingFonts], ['11 · Appearance', buildAppearance], ['12 · Every theme', buildMatrix], ['13 · Mix and match', buildMix]],
   ], errors)
   await figma.setCurrentPageAsync(pages[0])
   if (figma.viewport) figma.viewport.scrollAndZoomIntoView(pages[0].children)

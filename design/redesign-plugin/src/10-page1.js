@@ -8,7 +8,7 @@ function buildCover() {
   const how = AL('H', { n: 'How to read', gap: 24 }); add(cover, how); fw(how)
   for (const [k, h, b] of [
     ['Page 1', 'Direction & foundations', 'What reads as generic today and why, the eight colour themes, type for each look, icons, format marks and group colours.'],
-    ['Page 2', 'Looks & screens', 'The four looks side by side on the same library, then every screen — board, empty board, search, menus, sheets, reader — in each look.'],
+    ['Page 2', 'Looks & screens', 'The two looks side by side on the same library, then the screens that differ most — empty board, reader, sheets — in each look.'],
     ['Page 3', 'Reading, themes & appearance', 'The reading surface, six page themes and five reading fonts, the Display sheet, the Appearance picker, and the board in every colour theme.']]) {
     const c = AL('V', { gap: 10, p: [24, 24, 28, 24], stroke: D.line, r: 4, fill: D.card, n: k }); add(how, c); c.layoutGrow = 1; fh(c)
     add(c, T(k.toUpperCase(), { f: 'monoM', s: 12, ls: 6, c: D.acc }), T(h, { f: 'frS', s: 26, lh: 32, c: D.ink })); const bt = T(b, { s: 15, lh: 23, c: D.dim }); add(c, bt); fw(bt)
@@ -19,7 +19,7 @@ function buildCover() {
     ['01', 'The file is the cover', 'A card shows the document’s own position, title and format — not a grey paragraph and a blue pill. You find “03 · Your first Spring app” by its number, not by reading a snippet.'],
     ['02', 'Every group has a colour', 'A group picks one of five colours. It marks the group label, the progress on its cards and the breadcrumb in the reader, so you always know which row you are in.'],
     ['03', 'Reading chrome steps back', 'The reader’s top bar becomes one breadcrumb. Position is a thin scrubber that says “2 / 106” instead of a row of twelve dots.'],
-    ['04', 'Character from type, not effects', 'Each look commits to a type pairing and a material — paper, cloth, phosphor. No glass, no glow, no gradients: personality comes from typography, rules and colour.']]) {
+    ['04', 'Character from type, not effects', 'Each look commits to a type pairing and a material — paper, phosphor. No glass, no glow, no gradients: personality comes from typography, rules and colour.']]) {
     const c = AL('V', { gap: 12, n: 'Principle ' + n }); add(pr, c); c.layoutGrow = 1
     add(c, RC(40, 3, D.acc), T(n, { f: 'mono', s: 13, c: D.dim }), T(h, { f: 'frS', s: 22, lh: 28, c: D.ink })); const bt = T(b, { s: 15, lh: 23, c: D.dim }); add(c, bt); fw(bt)
   }
@@ -36,7 +36,7 @@ function buildCritique() {
     ['Page dots don’t scale', 'Twelve dots stand in for 106 files and sit on top of the text.', 'A thin scrubber, “2 / 106”, with the previous and next file named either side. It shows and hides with the rest of the chrome.'],
     ['Sheets mark state with words', '“01-prerequisites.md  (current)” in grey; sizes in a proportional font that can’t align.', 'The current row gets an accent bar and a check; sizes right-aligned in mono; the group colour leads the header.'],
     ['The empty board looks like it’s loading', 'Eight empty grey tiles read as a skeleton screen, not an illustration.', 'A small drawn board that shows rows and the swipe, then two clear actions: Add files, Import a folder or ZIP.'],
-    ['Default type and colour', 'Roboto + #4C8DFF on near-black is the platform’s default dark template — the strongest “generated” signal there is.', 'Each look commits to its own pairing: Geist, Fraunces + Literata, Instrument Serif + DM Sans, JetBrains Mono.'],
+    ['Default type and colour', 'Roboto + #4C8DFF on near-black is the platform’s default dark template — the strongest “generated” signal there is.', 'Each look commits to its own type: Fraunces + Literata, or JetBrains Mono.'],
     ['Icons are text glyphs', 'The search icon is ⌕ (U+2315) and the chevron ⌄ (U+2304); neither is in Roboto, so they fall back to a symbol font and need nudging.', 'One 24dp stroke icon set at 1.75 stroke, drawn for this app (see Icons, below).'],
   ]
   const grid = AL('V', { gap: 20, n: 'Critique grid' }); add(cr, grid); fw(grid)
@@ -60,12 +60,12 @@ function buildCritique() {
 function buildThemes() {
   const sec = docFrame('Colour themes', 'COLOUR THEMES', 'Eight app themes. Any look works with any theme.', 'A theme is the same 17 roles every time. theme.ts already has nine of them (bg, surface, surfaceAlt → raised, border → line, fg → ink, fgDim → ink2, fgFaint → ink3, accent, danger). New: onAccent, rule and margin (Notebook’s ruled lines) and five group colours. Each look has a home theme, but the picker lets you combine freely — Notebook in Midnight reads as blueprint paper.')
   const META = {
-    Midnight: ['Default dark · Modern', 'The navy sampled from the splash tile, carried into the board so launch and library feel like one surface.'],
-    Daylight: ['Default light · Modern', 'Warm off-white instead of blue-grey, so white cards read as paper rather than a web form.'],
+    Midnight: ['Default dark', 'The navy sampled from the splash tile, carried into the board so launch and library feel like one surface.'],
+    Daylight: ['Default light', 'Warm off-white instead of blue-grey, so white cards read as paper rather than a web form.'],
     Paper: ['Home of Notebook', 'Cream stock, ink-blue accent, washi-tape pastels for group colours.'],
     Sepia: ['Low-glare light', 'For long evening sessions. Rust accent, earthy group colours, nothing pure white.'],
     Forest: ['Dark, not blue', 'Moss greens with warm group colours, for anyone tired of navy dark modes.'],
-    Ember: ['Home of Shelf', 'Walnut dark with a gold accent; group colours are book-cloth — oxblood, navy, bottle green.'],
+    Ember: ['Warm dark', 'Walnut dark with a gold accent; group colours are oxblood, navy, bottle green.'],
     Terminal: ['Home of Terminal', 'Phosphor green on near-black. Made for the code notes this library is full of.'],
     OLED: ['True black', 'Pixels off on AMOLED. Amber accent keeps blue light down for reading in bed.'],
   }
@@ -106,14 +106,10 @@ function buildThemes() {
   return sec
 }
 function buildType() {
-  const sec = docFrame('Typography', 'TYPOGRAPHY', 'One type system per look — each a decision, none of them the system default.', 'Every family here is free (SIL OFL) and ships with expo-font, about 1.4 MB for all of them; a look only loads its own. Sizes sit on the 7-role scale from the earlier token proposal (display, title, heading, body, label, meta), so the four looks differ in voice, not in structure.')
+  const sec = docFrame('Typography', 'TYPOGRAPHY', 'One type system per look — each a decision, none of them the system default.', 'Every family here is free (SIL OFL) and ships with expo-font; a look only loads its own. Sizes sit on the 7-role scale from the earlier token proposal (display, title, heading, body, label, meta), so the looks differ in voice, not in structure.')
   const looks = [
-    ['Modern', 'Geist · Geist Mono', 'Geometric but warm; the mono carries numbers and formats so they align in columns.', [
-      ['Display', 'StackRead', 'uiS', 28, 34, -2, 'Geist SemiBold 28/34'], ['Heading', 'JavaSpringBootNotes', 'uiS', 17, 22, -1, 'Geist SemiBold 17/22'], ['Card title', 'Install JDK and Tools', 'uiS', 15, 19, -1, 'Geist SemiBold 15/19'], ['Body', 'Step-by-step install instructions for Windows, macOS and Linux.', 'ui', 13, 19, 0, 'Geist Regular 13/19'], ['Meta', '02  ·  MD  ·  7.2 KB', 'monoM', 11, 14, 6, 'Geist Mono Medium 11/14 +6%'], ['Button', 'Add files', 'uiS', 15, 20, 0, 'Geist SemiBold 15']]],
     ['Notebook', 'Fraunces · Literata · IBM Plex Mono · Caveat', 'A soft serif for titles, a book face for text sitting on 18px rules, a typewriter mono for labels — and handwriting only for notes in the margin.', [
       ['Display', 'StackRead', 'frSI', 30, 36, -2, 'Fraunces SemiBold Italic 30/36'], ['Tape label', 'JAVASPRINGBOOTNOTES', 'plexS', 11, 14, 8, 'IBM Plex Mono SemiBold 11 caps +8%'], ['Card title', 'Install JDK and Tools', 'frS', 15, 18, 0, 'Fraunces SemiBold 15/18'], ['Body', 'Step-by-step install instructions for Windows, macOS and Linux.', 'lit', 11, 18, 0, 'Literata Regular 11/18 — on the rule'], ['Meta', 'md  ·  7.2 KB', 'plexM', 10, 14, 4, 'IBM Plex Mono Medium 10'], ['Margin note', '35% read', 'cav', 18, 20, 0, 'Caveat Regular 16–20 — notes only']]],
-    ['Shelf', 'Instrument Serif · DM Sans', 'A display serif with real contrast for the covers; a plain grotesque so the chrome never competes with them.', [
-      ['Display', 'StackRead', 'insI', 36, 40, -1, 'Instrument Serif Italic 36/40'], ['Shelf name', 'JavaSpringBootNotes', 'ins', 24, 28, 0, 'Instrument Serif Regular 24'], ['Cover title', 'Install JDK and Tools', 'ins', 18, 20, 0, 'Instrument Serif 18/20, centred'], ['Body', 'Step-by-step install instructions for Windows, macOS and Linux.', 'dm', 13, 19, 0, 'DM Sans Regular 13/19'], ['Meta', 'MD · 7.2 KB', 'dmM', 9, 12, 12, 'DM Sans Medium 8–9 caps +12%'], ['Button', 'Add files', 'dmS', 15, 20, 0, 'DM Sans SemiBold 15']]],
     ['Terminal', 'JetBrains Mono', 'One family, four weights. Raw file names stay raw — in this look they are the point.', [
       ['Prompt', '~/stackread $ ls', 'jbB', 16, 20, 0, 'JetBrains Mono Bold 16'], ['Group', '[JavaSpringBootNotes]', 'jbB', 14, 18, 0, 'JetBrains Mono Bold 14'], ['Card title', '02-install-jdk-and-tools.md', 'jbM', 11, 15, 0, 'JetBrains Mono Medium 11/15'], ['Body', '// Step-by-step install instructions for Windows, macOS and Linux.', 'jb', 10, 15, 0, 'JetBrains Mono Regular 10/15'], ['Progress', '[███·····] 35%', 'jb', 11, 14, 0, 'block characters, group colour'], ['Status', 'READ  02/106', 'jbB', 11, 14, 0, 'JetBrains Mono Bold 11']]],
   ]
@@ -140,21 +136,21 @@ function buildIcons() {
   subhead(sec, 'Format marks', 'The format is metadata, so it is set like metadata: small, in the look’s label face, never a coloured pill. Colour is reserved for the group.')
   const fm = AL('V', { gap: 0, fill: D.card, stroke: D.line, r: 6, n: 'Format marks' }); add(sec, fm); fw(fm)
   const fmts = ['PDF', 'EPUB', 'MD', 'DOCX', 'XLSX', 'CBZ', 'IMG', 'ZIP', 'TXT', 'HTML']
-  const looks = [['Modern', 'monoM', x => x, 6], ['Notebook', 'plexM', x => x.toLowerCase(), 4], ['Shelf', 'dmM', x => x, 14], ['Terminal', 'jbM', x => '.' + x.toLowerCase(), 0]]
+  const looks = [['Notebook', 'plexM', x => x.toLowerCase(), 4], ['Terminal', 'jbM', x => '.' + x.toLowerCase(), 0]]
   for (const [name, f, tx, ls] of looks) { const r = AL('H', { gap: 0, p: [16, 24], ai: 'CENTER', n: name }); add(fm, r); fw(r); add(r, T(name, { f: 'frS', s: 18, c: D.ink, w: 160 })); for (const x of fmts) add(r, T(tx(x), { f, s: 12, ls, c: D.ink, w: 104 })) }
   subhead(sec, 'Group colour — one choice, three places', 'A group gets a colour when it is created (next free of five; changeable from the group’s ⋯ menu). It is the only colour on the board that is not the accent, so it carries identity without competing with actions.')
   const gr = AL('H', { gap: 24, n: 'Group colour uses' }); add(sec, gr); fw(gr)
-  TH = 'Midnight'
+  TH = 'Paper'
   const ex = (title, build) => { const c = AL('V', { gap: 14, p: 24, fill: D.card, stroke: D.line, r: 6 }); add(gr, c); c.layoutGrow = 1; const stage = AL('H', { p: 20, r: 6, fill: 'bg', h: 232, ai: 'CENTER', jc: 'CENTER', n: 'stage' }); add(c, stage); fw(stage); build(stage); add(c, T(title, { f: 'uiS', s: 15, c: D.ink })) }
-  ex('1 · The group label', st => { const h = AL('H', { gap: 10, ai: 'CENTER' }); add(st, h); add(h, RC(10, 10, 'g1', { r: 3 }), T('JavaSpringBootNotes', { f: 'uiS', s: 17 }), T('106', { f: 'mono', s: 12, c: 'ink3' })) })
-  ex('2 · Progress on every card', st => { add(st, M.card(GROUPS[0].files[2], GROUPS[0])) })
-  ex('3 · The breadcrumb while reading', st => { const v = AL('V', { gap: 2 }); add(st, v); const l = AL('H', { gap: 6, ai: 'CENTER' }); add(v, l); add(l, EL(7, 'g1'), T('JavaSpringBootNotes', { f: 'uiM', s: 12, c: 'ink2' }), I('down', 14, 'ink2')); add(v, T('02 · Install JDK and Tools', { f: 'uiS', s: 15 })) })
+  ex('1 · The group label', st => { const h = AL('H', { gap: 10, ai: 'CENTER' }); add(st, h); add(h, NB.tape('JavaSpringBootNotes', 'g1'), T('106 files', { f: 'cav', s: 20, c: 'ink2' })) })
+  ex('2 · The tape on every card', st => { add(st, NB.card(GROUPS[0].files[2], GROUPS[0])) })
+  ex('3 · The breadcrumb while reading', st => { const v = AL('V', { gap: 2 }); add(st, v); const l = AL('H', { gap: 6, ai: 'CENTER' }); add(v, l); add(l, RC(14, 8, 'g1', { o: 0.9 }), T('JavaSpringBootNotes', { f: 'plexM', s: 9, ls: 8, c: 'ink2', u: true })); add(v, T('Install JDK and Tools', { f: 'frSI', s: 18 })) })
   ex('Five per theme, tuned to it', st => { const r = AL('H', { gap: 8 }); add(st, r); for (const k of ['g1', 'g2', 'g3', 'g4', 'g5']) add(r, RC(32, 32, k, { r: 8 })) })
-  subhead(sec, 'Shape, space, motion', 'Spacing stays on the 4pt grid from the earlier token proposal. Radius belongs to the look: soft for Modern, almost none for paper and terminal. Motion keeps today’s springs; only press feedback is unified.')
+  subhead(sec, 'Shape, space, motion', 'Spacing stays on the 4pt grid from the earlier token proposal. Radius belongs to the look: almost none, for paper and terminal alike. Motion keeps today’s springs; only press feedback is unified.')
   const sp = AL('H', { gap: 24, n: 'Shape' }); add(sec, sp); fw(sp)
   const box = (title, build) => { const c = AL('V', { gap: 14, p: 24, fill: D.card, stroke: D.line, r: 6 }); add(sp, c); c.layoutGrow = 1; fh(c); add(c, T(title, { f: 'frS', s: 20, c: D.ink })); build(c) }
   box('Spacing · 4pt', c => { for (const n of [4, 8, 12, 16, 20, 24, 32]) { const r = AL('H', { gap: 12, ai: 'CENTER' }); add(c, r); add(r, T(String(n), { f: 'mono', s: 11, c: D.dim, w: 24 }), RC(n * 4, 10, D.acc, { r: 2 })) } })
-  box('Radius by look', c => { for (const [n, rr] of [['Modern · card 14 · field 12 · chip 999', 14], ['Shelf · cover 2/5 · pill 999', 5], ['Notebook · 0–3', 2], ['Terminal · 2', 2]]) { const r = AL('H', { gap: 12, ai: 'CENTER' }); add(c, r); add(r, RC(40, 40, null, { r: rr, stroke: D.ink, sw: 1.5 }), T(n, { s: 13, c: D.dim })) } })
+  box('Radius by look', c => { for (const [n, rr] of [['Notebook · 0–3', 2], ['Terminal · 2', 2]]) { const r = AL('H', { gap: 12, ai: 'CENTER' }); add(c, r); add(r, RC(40, 40, null, { r: rr, stroke: D.ink, sw: 1.5 }), T(n, { s: 13, c: D.dim })) } })
   box('Motion', c => { for (const [k, v] of [['Press', 'scale 0.97 · 100 ms · every tappable'], ['Selection', 'border + lift, 180 ms spring'], ['Sheets', 'existing spring, unchanged'], ['Pager', 'existing gesture, unchanged'], ['Reduced motion', 'cross-fade only']]) { const r = AL('H', { gap: 12 }); add(c, r); fw(r); add(r, T(k, { f: 'uiS', s: 13, c: D.ink, w: 110 })); const t = T(v, { s: 13, c: D.dim }); add(r, t); t.layoutGrow = 1; t.textAutoResize = 'HEIGHT' } })
   return sec
 }

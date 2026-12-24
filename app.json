@@ -25,13 +25,6 @@
       },
       "predictiveBackGestureEnabled": false
     },
-    "ios": {
-      "supportsTablet": true,
-      "bundleIdentifier": "com.stackread.app"
-    },
-    "web": {
-      "favicon": "./assets/favicon.png"
-    },
     "plugins": [
       "./plugins/withDialogAccent",
       "expo-dev-client",

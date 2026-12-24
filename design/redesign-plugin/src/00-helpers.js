@@ -69,12 +69,9 @@ const FN = {
   lit: ['Literata', 'Regular'], litI: ['Literata', 'Italic'], litS: ['Literata', 'SemiBold'],
   plex: ['IBM Plex Mono', 'Regular'], plexM: ['IBM Plex Mono', 'Medium'], plexS: ['IBM Plex Mono', 'SemiBold'], plexI: ['IBM Plex Mono', 'Italic'],
   cav: ['Caveat', 'Regular'], cavB: ['Caveat', 'Bold'],
-  ins: ['Instrument Serif', 'Regular'], insI: ['Instrument Serif', 'Italic'],
-  dm: ['DM Sans', 'Regular'], dmM: ['DM Sans', 'Medium'], dmS: ['DM Sans', 'SemiBold'], dmB: ['DM Sans', 'Bold'],
   jb: ['JetBrains Mono', 'Regular'], jbM: ['JetBrains Mono', 'Medium'], jbB: ['JetBrains Mono', 'Bold'], jbI: ['JetBrains Mono', 'Italic'],
   ss: ['Source Serif 4', 'Regular'], ssS: ['Source Serif 4', 'SemiBold'], ssI: ['Source Serif 4', 'Italic'],
   atk: ['Atkinson Hyperlegible', 'Regular'], atkB: ['Atkinson Hyperlegible', 'Bold'],
-  nr: ['Newsreader', 'Regular'], nrI: ['Newsreader', 'Italic'], nrS: ['Newsreader', 'SemiBold'],
 }
 const loadFonts = () => Promise.all(Object.values(FN).map(([family, style]) => figma.loadFontAsync({ family, style })))
 

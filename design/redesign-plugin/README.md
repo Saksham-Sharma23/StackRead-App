@@ -1,11 +1,12 @@
 # StackRead UI redesign — Figma sheet
 
-Builds the redesign sheet into a Figma file: four selectable **looks**
-(Modern, Notebook, Shelf, Terminal), eight **colour themes**, six **reading
+Builds the redesign sheet into a Figma file: two selectable **looks**
+(Notebook, Terminal), eight **colour themes**, six **reading
 themes**, five reading fonts, the new **Appearance** screen, and every existing
 screen (board, empty board, search, card menu, sheets, reader) redrawn.
 
-No app code changes here. This folder is design only.
+No app code changes here. This folder is design only. The Modern and Shelf looks
+were removed from the app, and then from here.
 
 Target file: <https://www.figma.com/design/7P4WuTpeVgA7D4B9j4NV1b>
 
@@ -16,7 +17,7 @@ can look without opening Figma.
 
 Figma's MCP on the Starter plan allows only a few calls a month. They ran out
 after the colour tokens, the three pages, the cover and the critique were
-created. A development plugin has no such limit: it builds all 15 sections in
+created. A development plugin has no such limit: it builds all 14 sections in
 one run, and re-running it rebuilds them from scratch.
 
 ## Run it (once, ~30 s)
@@ -36,8 +37,8 @@ that failed. Running it again replaces every section whose name starts with
 | Page | Sections |
 |---|---|
 | 1 · Direction & Foundations | 00 Read me · 01 What reads as generic today · 02 Colour themes · 03 Typography · 04 Icons, marks, shape |
-| 2 · Looks & Screens | 05 Four looks · 06 Modern — every screen · 07 Notebook — screens · 08 Shelf & Terminal — screens |
-| 3 · Reading, Themes & Appearance | 09 Reader anatomy · 10 Reading themes · 11 Reading fonts & Display · 12 Appearance · 13 Every theme · 14 Mix and match |
+| 2 · Looks & Screens | 05 Two looks · 06 Notebook — screens · 07 Terminal — screens |
+| 3 · Reading, Themes & Appearance | 08 Reader anatomy · 09 Reading themes · 10 Reading fonts & Display · 11 Appearance · 12 Every theme · 13 Mix and match |
 
 Every colour is bound to a variable in the **StackRead colour** collection
 (`Midnight/bg`, `Paper/accent`, `Reading/Night/page`, …). The Starter plan
@@ -57,9 +58,9 @@ and re-run the plugin. `code.js` is generated, so don't edit it by hand.
 |---|---|
 | `src/00-helpers.js` | tokens, fonts, layout helpers, the icon set, sample data |
 | `src/01-common.js` | status bar, sheets, the shared reading sample |
-| `src/02-modern.js` | Modern: board, empty, search, menus, sheets, reader, Appearance |
+| `src/02-shared.js` | screens every look shares: the board's sheets, Appearance |
 | `src/03-notebook.js` | Notebook |
-| `src/04-shelf-terminal.js` | Shelf, Terminal, and the look previews |
+| `src/04-terminal.js` | Terminal, and the look previews |
 | `src/10-page1.js`, `src/20-pages23.js` | the documentation sections |
 | `src/99-main.js` | page layout and the run |
 
