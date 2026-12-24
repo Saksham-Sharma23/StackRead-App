@@ -491,14 +491,16 @@ export function WebViewRenderer({ file, active, fullscreen, bars, onScaleChange 
    * What the reader's bars cover now. The page is never resized for them: it
    * was, by the height of the status bar, so every tap that showed the bars
    * pushed the text down under the reader's eyes, and each resize laid a long
-   * book out again. A page that has just started has 0 for both.
+   * book out again. A page that has just started has 0 for all of them. The side
+   * is the phone's own buttons, which are there when it is turned.
    */
   const barTop = fullscreen ? 0 : (bars?.top ?? 0)
   const barBottom = fullscreen ? 0 : (bars?.bottom ?? 0)
+  const barSide = fullscreen ? 0 : insets.right
   useEffect(() => {
     if (!booted || !webRef.current) return
-    webRef.current.postMessage(JSON.stringify({ type: 'bars', top: barTop, bottom: barBottom }))
-  }, [booted, barTop, barBottom])
+    webRef.current.postMessage(JSON.stringify({ type: 'bars', top: barTop, bottom: barBottom, side: barSide }))
+  }, [booted, barTop, barBottom, barSide])
 
   /*
    * Latest settings without making them a load dependency.

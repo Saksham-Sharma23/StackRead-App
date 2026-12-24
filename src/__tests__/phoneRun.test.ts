@@ -79,7 +79,7 @@ test('nothing is painted across the words, and showing the bars moves none of th
   const host = source('renderers/WebViewRenderer.tsx')
   // The page fills the window whatever the bars do; it is only told what they cover.
   assert.ok(!host.includes('marginTop') && !host.includes('useAnimatedStyle'))
-  assert.ok(host.includes("JSON.stringify({ type: 'bars', top: barTop, bottom: barBottom })"))
+  assert.ok(host.includes("JSON.stringify({ type: 'bars', top: barTop, bottom: barBottom, side: barSide })"))
   const cover = viewer.slice(viewer.indexOf('function applyBars('), viewer.indexOf('function applyTheme('))
   assert.ok(!cover.includes('scrollTo') && !cover.includes('--sr-top') && !cover.includes('--sr-bottom'))
 })

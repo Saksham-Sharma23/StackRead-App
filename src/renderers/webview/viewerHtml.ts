@@ -191,6 +191,7 @@ ${
     --sr-bottom: 60px;
     --sr-cover: 0px;
     --sr-foot: 0px;
+    --sr-side: 0px;
   }
   * { box-sizing: border-box; }
   html, body {
@@ -294,15 +295,18 @@ ${
     background: linear-gradient(to right, transparent, var(--sr-paper));
   }
   .sr-scroll-x.sr-at-end + .sr-edge { display: none; }
-  /* Fit columns: the whole sheet at the page's width, cells wrapping. */
-  #paper.sr-fit table { width: 100%; min-width: 0; table-layout: fixed; font-size: 12px; }
-  #paper.sr-fit th, #paper.sr-fit td { white-space: normal; overflow-wrap: anywhere; padding: 5px 6px; }
+  /* Fit columns: the whole sheet at the page's width, each column as wide as its
+     longest word at least. The widths and the type size are set on the table
+     (fitSheet in viewer.js), and columnWidths there counts on this padding. */
+  .sr-fitted .sr-grid { table-layout: fixed; min-width: 0; }
+  .sr-fitted .sr-grid th, .sr-fitted .sr-grid td { min-width: 0; padding: .4em .5em; }
+  .sr-fitted .sr-grid td { white-space: normal; overflow-wrap: anywhere; }
   /* Drawn the other way round from the page, so they show on any of them, and
      above the reader's own bars whenever those are up. */
   .sr-table-hint, .sr-fit-toggle {
     position: fixed; z-index: 20; border-radius: 18px;
     background: var(--sr-ink); color: var(--sr-paper); font-size: 13px;
-    transition: bottom 200ms ease-out, opacity 400ms;
+    transition: bottom 200ms ease-out, right 200ms ease-out, opacity 400ms;
   }
   .sr-table-hint {
     left: 50%; bottom: calc(var(--sr-foot) + 72px); transform: translateX(-50%);
@@ -310,7 +314,7 @@ ${
     pointer-events: none;
   }
   .sr-fit-toggle {
-    right: 14px; bottom: calc(var(--sr-foot) + 20px); min-height: 40px;
+    right: calc(14px + var(--sr-side)); bottom: calc(var(--sr-foot) + 20px); min-height: 40px;
     padding: 8px 16px; border: 0; font-weight: 600;
   }
   /* A Markdown table is prose, not a grid: its cells wrap and the table fits
@@ -357,6 +361,25 @@ ${
   }
   .sr-grid thead th { z-index: 3; }
   .sr-grid td { background: var(--sr-surface); }
+  /* The letters again, over the table's own and staying at the top of the page
+     (placeLetters in viewer.js). No height, so nothing below it moves. Above
+     the grid's pinned cells, under the fade at the edge and the sheet tabs. */
+  .sr-letters {
+    position: sticky; z-index: 5; height: 0; pointer-events: none;
+    transition: top 200ms ease-out;
+  }
+  .sr-letters > div {
+    position: absolute; left: 0; right: 0; overflow: hidden;
+    display: flex;
+  }
+  .sr-letters span {
+    flex: none; box-sizing: border-box;
+    display: flex; align-items: center; justify-content: center;
+    border: 1px solid var(--sr-border); border-left-width: 0;
+    background: var(--sr-alt); color: var(--sr-dim); font-weight: 600;
+  }
+  .sr-letters span::before { content: attr(data-letter); }
+  .sr-letters span:first-child { position: sticky; left: 0; z-index: 1; border-left-width: 1px; }
 
   /* ---- sheet tabs ---- */
   .sr-tabs {

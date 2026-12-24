@@ -357,6 +357,11 @@ now (`bars` message → `--sr-cover`, `--sr-foot`), which moves only what has to
 stay in sight. And **every colour on a page comes from the page** (`pageParts`),
 never from the app's theme, which may be dark while the page is light (P2).
 
+**What the viewer adds to a page must not be text.** Find and every saved place count
+the page's characters, so one added letter moves them all. A sheet's pinned column
+letters are drawn from an attribute for this (`placeLetters`, AUDIT7 P24). A table's own
+header cannot be pinned: the box it scrolls sideways in is what it would stick to.
+
 ### 5.6 State is split by update frequency
 
 `store/scroll` is **not a React store** — it is a module-level API over MMKV,
@@ -462,7 +467,7 @@ src/
                      library · libraryDiff · lifecycle · formats
   store/             Zustand stores; scroll is MMKV, not React
   ui/                theme · motion · perf · openTransition
-  __tests__/         Node's own runner — 1,063 tests. `support/` runs shipped modules
+  __tests__/         Node's own runner — 1,072 tests. `support/` runs shipped modules
                      on a stand-in device with real files (openFromDisk.test.ts)
 modules/pdf-text/    Expo module bridging pdfium text + search
 modules/incoming-files/  Expo module: files from "Open with" and "Share"
@@ -525,7 +530,7 @@ lines:
 R0–R6 of [TASKS2.md](TASKS2.md) are complete. [docs/history/AUDIT4.md](docs/history/AUDIT4.md) — crash
 paths, data integrity, security, release — has every A–E finding fixed and
 recorded in its status table; **none of it is yet verified on a device**, and
-its device checklist is the next step. 1,063 tests pass.
+its device checklist is the next step. 1,072 tests pass.
 
 TASKS2 **R7 (ship readiness)**: crash and error reporting is local and
 opt-in. A fatal crash offers to email a report on the next launch — a native

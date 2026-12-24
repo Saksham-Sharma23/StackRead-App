@@ -768,10 +768,16 @@ code; what a second try on the phone confirmed is under the table. Pinned by
 | P19 | Still no link worked in any PDF, inside or to the web | P9 was half of it. `pdfiumandroid` 1.0.32 throws away every link it finds: a size check is the wrong way round | 1.0.33, the first with the fix, in the patch and in `modules/pdf-text`. `pdfLinks.test.ts` keeps the two the same |
 | P20 | Sideways, the phone's own buttons sat on the reader's ⋯ button and took its taps | Only the top and bottom of the screen were kept clear | `ui/sideRoom.ts` in both bars of every look; Find, the ⋯ menu, sheets, toasts and Appearance too |
 | P21 | Going to another sheet and back lost the row | A tab always went to row 1 | Each sheet's place is kept until the file is closed (`leftAt` in viewer.js) |
+| P22 | Fit columns broke words in the middle ("Pape/r") | Every column got the same share of the page | `columnWidths` in viewer.js: as wide as its longest word, smaller type before broken words. One layout instead of three, so half the wait on the largest sheet |
+| P23 | The Fit columns button showed on sheets that already fit | It asked whether any sheet of the file was wide, or had been | It asks about the sheet on show |
+| P24 | The column letters scrolled away in a long sheet | The header stuck to the box the table scrolls sideways in, which never moves up or down | A strip over it that sticks to the page (`placeLetters`) |
+| P25 | Sideways, the phone's buttons covered part of Fit columns | The page was not told about the sides | `side` in the `bars` message, `--sr-side` |
+| P26 | Find did not show a match in a column out of sight | It only moved the page up and down | `showColumn` |
 
 v3.3.1 was then tried on the same phone (2026-12-24): P1, P2, P4, P5, P8, P11, P13,
-P14, P15, P16 and double-tap zoom (P9) are confirmed fixed. It found P17 to P21, whose
-fixes are not in a build yet, so they are not confirmed on a phone.
+P14, P15, P16 and double-tap zoom (P9) are confirmed fixed. It found P17 to P25, whose
+fixes are not confirmed on a phone. P22 to P26 were checked on the real page in desktop
+Chrome (P26 was found there), and first ship in v3.3.3.
 
 Also tried there and working: row numbers in a 300-row sheet (P6), a 40-page comic,
 turning the phone in a comic, a PDF and a sheet (each returns to its place), and

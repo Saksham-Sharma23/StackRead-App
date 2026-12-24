@@ -160,8 +160,8 @@
    * one-finger horizontal drag belongs to the pager (it turns the file). Nobody
    * would find that on their own, so: an overflowing table fades at its right
    * edge, the first one in a document brings up a short hint saying how to
-   * scroll it, and a spreadsheet gets a Fit columns button that sets the whole
-   * sheet at the page's width instead.
+   * scroll it, and a spreadsheet too wide for the page gets a Fit columns
+   * button that sets the whole sheet at the page's width instead.
    *
    * The button and hint are made here, by the viewer, never by content, so no
    * sanitiser is asked to allow them.
@@ -172,8 +172,15 @@
   function setupTables() {
     var boxes = el.querySelectorAll('.sr-scroll-x');
     var any = false;
+    // Whether the sheet on show is too wide for the page before any fitting.
+    var wideSheet = false;
     for (var i = 0; i < boxes.length; i++) {
       var box = boxes[i];
+      // A sheet behind another has no width, and is seen to when it is shown.
+      if (box.clientWidth && box.querySelector('.sr-grid')) {
+        wideSheet = fitSheet(box) || wideSheet;
+        placeLetters(box);
+      }
       var wide = box.scrollWidth > box.clientWidth + 2;
       box.classList.toggle('sr-overflow', wide);
       markTableEnd(box);
@@ -189,8 +196,7 @@
       setTimeout(function () { hint.style.opacity = '0'; }, 3500);
       setTimeout(function () { if (hint.parentNode) hint.parentNode.removeChild(hint); }, 4200);
     }
-    var sheet = el.querySelector('.sr-sheet');
-    if (sheet && (any || el.classList.contains('sr-fit')) && !fitButton) {
+    if (wideSheet && !fitButton) {
       fitButton = document.createElement('button');
       fitButton.className = 'sr-fit-toggle';
       fitButton.textContent = 'Fit columns';
@@ -202,13 +208,204 @@
         fitButton.textContent = on ? 'Actual width' : 'Fit columns';
         fitButton.setAttribute('aria-pressed', on ? 'true' : 'false');
         afterRelayout();
-        setupTables();
       });
       document.body.appendChild(fitButton);
-    } else if (!sheet && fitButton) {
-      fitButton.parentNode.removeChild(fitButton);
-      fitButton = null;
     }
+    if (fitButton) fitButton.hidden = !wideSheet;
+  }
+
+  /**
+   * Fits the sheet on show to the page, when Fit columns is on. Answers whether
+   * it was too wide to begin with; one that is not is left as it is.
+   *
+   * The widths are worked out from the text and given to a fixed layout, so the
+   * page is laid out once. Letting the browser find them, and asking it whether
+   * they fitted, took four layouts: eighteen seconds for the largest sheet.
+   */
+  function fitSheet(box) {
+    var table = box.querySelector('.sr-grid');
+    // As wide as it comes, read while it is; unfitting a sheet to ask is a layout too.
+    if (!box.classList.contains('sr-fitted')) box.srWidth = box.scrollWidth;
+    var wide = box.srWidth > box.clientWidth + 2;
+
+    var fit = wide && el.classList.contains('sr-fit');
+    var heads = table.querySelectorAll('thead th');
+    // Less the half of the table's outer lines that falls outside it.
+    var plan = fit ? columnWidths(columnText(box), box.clientWidth - 1) : null;
+    box.classList.toggle('sr-fitted', fit);
+    table.style.width = fit ? plan.total + 'px' : '';
+    table.style.fontSize = fit ? plan.size + 'px' : '';
+    for (var i = 0; i < heads.length; i++) heads[i].style.width = fit ? plan.widths[i] + 'px' : '';
+    return wide;
+  }
+
+  /**
+   * How wide each column of a fitted sheet is, and its type size.
+   *
+   * Every column used to get the same share, so a column of names was broken in
+   * the middle of words beside a half-empty column of years. Now none is
+   * narrower than its longest word. When the words do not fit, the type gets
+   * smaller, down to 10; only then may words break, and only in the columns
+   * wider than a fair share. With so many columns that a share is a few letters
+   * nothing is broken: whole words that still scroll can be read, slivers cannot.
+   *
+   * `columns` has the widest word and the widest cell of each, in ems.
+   */
+  function columnWidths(columns, page) {
+    // A cell's own space is half an em each side, and a line. The half is for rounding.
+    var width = function (ems, size) { return (ems + 1) * size + 1.5; };
+    var sum = function (of) { return columns.reduce(function (n, c) { return n + of(c); }, 0); };
+
+    var size = 12;
+    var word = function (c) { return width(c.word, size); };
+    var cell = function (c) { return width(c.cell, size); };
+    var least = sum(word);
+    if (least > page) {
+      size = Math.max(10, Math.floor(size * page / least * 10) / 10);
+      least = sum(word);
+    }
+
+    // The most any column may take for them all to fill the page, by halving.
+    var level = function (of) {
+      var low = 0, high = page;
+      for (var i = 0; i < 24; i++) {
+        var mid = (low + high) / 2;
+        if (sum(function (c) { return of(c, mid); }) > page) high = mid;
+        else low = mid;
+      }
+      return low;
+    };
+
+    var of = word;
+    if (least > page) {
+      var share = level(function (c, most) { return Math.min(word(c), most); });
+      if (share >= size * 4) of = function (c) { return Math.min(word(c), share); };
+    } else {
+      // Room to spare goes to the narrowest first, so short cells stay on one line.
+      var most = level(function (c, m) { return Math.max(word(c), Math.min(cell(c), m)); });
+      of = function (c) { return Math.max(word(c), Math.min(cell(c), most)); };
+    }
+    var widths = columns.map(of);
+    var total = widths.reduce(function (n, w) { return n + w; }, 0);
+    // Everything on one line with room left: spread over the page, as it was before.
+    if (total < page) widths = widths.map(function (w) { return w * page / total; });
+    return { size: size, widths: widths, total: Math.max(page, total) };
+  }
+
+  /**
+   * The widest word and the widest cell of each column, in ems; the row numbers
+   * are the first. A letter is measured once and its width looked up after that,
+   * because a large sheet has a hundred thousand cells.
+   */
+  function columnText(box) {
+    var family = window.getComputedStyle(box).fontFamily;
+    // The text of a sheet never changes, so only a new font asks again.
+    if (box.srColumns && box.srFamily === family) return box.srColumns;
+
+    var pen = document.createElement('canvas').getContext('2d');
+    pen.font = '100px ' + family;
+    var letters = {};
+    var measure = function (text) {
+      var wide = 0;
+      for (var i = 0; i < text.length; i++) {
+        var ch = text.charAt(i);
+        if (letters[ch] === undefined) letters[ch] = pen.measureText(ch).width / 100;
+        wide += letters[ch];
+      }
+      return wide;
+    };
+
+    var rows = box.querySelectorAll('tbody tr');
+    var columns = [];
+    var heads = box.querySelectorAll('thead th');
+    for (var h = 0; h < heads.length; h++) {
+      var name = measure(heads[h].textContent) * 1.1;
+      columns.push({ word: name, cell: name });
+    }
+    // Rows still to come that a merged cell above fills, by column.
+    var held = [];
+    for (var r = 0; r < rows.length; r++) {
+      var cells = rows[r].children;
+      var c = 0;
+      for (var k = 0; k < cells.length; k++) {
+        while (held[c] > 0) held[c++]--;
+        var across = cells[k].colSpan || 1;
+        for (var a = 0; a < across; a++) held[c + a] = (cells[k].rowSpan || 1) - 1;
+        // A merged cell has the room of all its columns, so it asks none for more.
+        if (across === 1 && columns[c]) {
+          // Row numbers are drawn a little bolder.
+          var bold = k === 0 ? 1.1 : 1;
+          var words = cells[k].textContent.split(/\s+/);
+          var full = 0;
+          for (var w = 0; w < words.length; w++) {
+            // A hyphen stays with what is before it, and the line may turn after it.
+            var parts = words[w].match(/[^-]*-+|[^-]+/g) || [];
+            for (var q = 0; q < parts.length; q++) {
+              var wide = measure(parts[q]) * bold;
+              full += wide;
+              if (wide > columns[c].word) columns[c].word = wide;
+            }
+            if (w) full += measure(' ');
+          }
+          if (full > columns[c].cell) columns[c].cell = full;
+        }
+        c += across;
+      }
+      while (c < held.length) { if (held[c] > 0) held[c]--; c++; }
+    }
+    box.srFamily = family;
+    box.srColumns = columns;
+    return columns;
+  }
+
+  /**
+   * The column letters, kept in sight down a long sheet.
+   *
+   * The table's own header cannot stay: the box it scrolls sideways in is a
+   * scroller, so that is what the header sticks to, and that box never moves up
+   * or down. So the letters are drawn again in a strip over it, which sticks to
+   * the page and follows the box sideways (markTableEnd).
+   *
+   * They come from an attribute and are not text, because Find and every saved
+   * place count the page's text.
+   */
+  function lettersOf(box) {
+    var strip = box.previousElementSibling;
+    return strip && strip.className === 'sr-letters' ? strip : null;
+  }
+
+  function placeLetters(box) {
+    var strip = lettersOf(box);
+    if (!strip) {
+      strip = document.createElement('div');
+      strip.className = 'sr-letters';
+      strip.setAttribute('aria-hidden', 'true');
+      strip.appendChild(document.createElement('div'));
+      box.parentNode.insertBefore(strip, box);
+    }
+    var row = strip.firstChild;
+    var head = box.querySelector('thead tr');
+    var at = head.getBoundingClientRect();
+    // The table has a margin inside its box; the strip starts where the box does.
+    var gap = at.top - box.getBoundingClientRect().top;
+
+    var lefts = [];
+    for (var i = 0; i < head.children.length; i++) lefts.push(head.children[i].getBoundingClientRect().left);
+    lefts.push(at.right);
+    row.textContent = '';
+    for (var c = 0; c < head.children.length; c++) {
+      var cell = document.createElement('span');
+      cell.setAttribute('data-letter', head.children[c].textContent);
+      cell.style.width = (lefts[c + 1] - lefts[c]) + 'px';
+      row.appendChild(cell);
+    }
+
+    var tabs = el.querySelector('.sr-tabs');
+    strip.style.top = 'calc(var(--sr-cover) + ' + ((tabs ? tabs.offsetHeight : 0) - gap) + 'px)';
+    row.style.top = gap + 'px';
+    row.style.height = at.height + 'px';
+    row.style.fontSize = window.getComputedStyle(head.parentNode.parentNode).fontSize;
+    row.scrollLeft = box.scrollLeft;
   }
 
   /**
@@ -236,6 +433,8 @@
   }
 
   function markTableEnd(box) {
+    var letters = lettersOf(box);
+    if (letters) letters.firstChild.scrollLeft = box.scrollLeft;
     box.classList.toggle('sr-at-end', box.scrollLeft + box.clientWidth >= box.scrollWidth - 2);
   }
 
@@ -1192,10 +1391,27 @@
       // the viewport reads as cut off, and gives no context above it.
       var top = mark.getBoundingClientRect().top + window.scrollY;
       window.scrollTo(0, Math.max(0, top - window.innerHeight * 0.4));
+      showColumn(mark);
     }
 
     postSearch();
     reportPosition(true);
+  }
+
+  /**
+   * Scrolls a wide table sideways to a match in a column that is out of sight.
+   * Moving down the page alone left the match found and nowhere to be seen.
+   */
+  function showColumn(mark) {
+    var box = mark.closest && mark.closest('.sr-scroll-x');
+    if (!box) return;
+    var at = mark.getBoundingClientRect();
+    var view = box.getBoundingClientRect();
+    var corner = box.querySelector('.sr-corner');
+    var left = view.left + (corner ? corner.getBoundingClientRect().width : 0);
+    if (at.left >= left && at.right <= view.right - EDGE) return;
+    box.scrollLeft += at.left - left - (view.right - left) * 0.3;
+    markTableEnd(box);
   }
 
   /* ==================== position anchors ====================
@@ -1417,9 +1633,10 @@
   function afterRelayout() {
     var was = moving;
     moving = null;
-    measure();
-    // A new width, type size or turn of the phone changes which tables are too wide.
+    // A new width, type size or turn of the phone changes which tables are too
+    // wide. First, as fitting a sheet changes how long it is.
     setupTables();
+    measure();
     // Not from under a finger: a font can finish loading as they start to read.
     if (was && was.touch === touchId && !restoring()) returnTo(was.spot);
     reportPosition(true);
@@ -1681,6 +1898,8 @@
     var root = document.documentElement.style;
     root.setProperty('--sr-cover', coverTop + 'px');
     root.setProperty('--sr-foot', (b.bottom || 0) + 'px');
+    // The phone's own buttons, when it is turned sideways.
+    root.setProperty('--sr-side', (b.side || 0) + 'px');
   }
 
   /**
@@ -1784,9 +2003,9 @@
     // Which text has a place on the page has changed, and with it the reader's.
     textIndexStale = true;
     spot = null;
-    measure();
-    // A sheet has no width until it is shown.
+    // A sheet has no width until it is shown. First, as fitting it changes its length.
     setupTables();
+    measure();
   }
 
   /**
